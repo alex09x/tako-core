@@ -238,7 +238,12 @@ fn a_daemon_ending_after_its_socket_was_replaced_leaves_the_new_one() {
     // SAFETY: the old session's own shell.
     unsafe { libc::kill(old_shell, libc::SIGKILL) };
     wait_until(Duration::from_secs(5), || process_gone(old_daemon.0));
-    assert!(dir.socket("r1").exists(), "the old daemon unlinked the new socket");
+    // Only a daemon that has ended can have unlinked anything.
+    assert!(process_gone(old_daemon.0), "the old daemon did not end");
+    assert!(
+        dir.socket("r1").exists(),
+        "the old daemon unlinked the new socket"
+    );
     assert_eq!(info(&dir, "r1").pid, new_shell);
     assert!(!process_gone(new_shell));
 }
