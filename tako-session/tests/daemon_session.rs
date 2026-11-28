@@ -194,6 +194,55 @@ fn a_second_attach_gets_the_screen_back() {
     second.wait_output("marker-replayed");
 }
 
+/// The daemon of a session's shell (`Info.pid` is the shell; the daemon
+/// started it).
+fn daemon_of(shell: i32) -> i32 {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "ppid=", "-p", &shell.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+}
+
+/// Kills a process when dropped, so a failed assertion cannot leave behind
+/// a daemon no socket leads to any more.
+struct KillOnDrop(i32);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if !process_gone(self.0) {
+            // SAFETY: a process this test started.
+            unsafe { libc::kill(self.0, libc::SIGKILL) };
+        }
+    }
+}
+
+#[test]
+fn a_daemon_ending_after_its_socket_was_replaced_leaves_the_new_one() {
+    let dir = Dir::new("replaced");
+    dir.create("r1");
+    let old_shell = info(&dir, "r1").pid;
+    let old_daemon = KillOnDrop(daemon_of(old_shell));
+    // Something else takes the name: the path now leads to a new daemon.
+    std::fs::remove_file(dir.socket("r1")).unwrap();
+    dir.create("r1");
+    let new_shell = info(&dir, "r1").pid;
+    assert_ne!(new_shell, old_shell);
+    // If the old daemon does unlink the path, the directory's cleanup can no
+    // longer reach this one either.
+    let _new_daemon = KillOnDrop(daemon_of(new_shell));
+
+    // The old session ends the usual way, its shell exiting. Its daemon
+    // closes the socket it holds and must not unlink the path, which is
+    // another daemon's by now.
+    // SAFETY: the old session's own shell.
+    unsafe { libc::kill(old_shell, libc::SIGKILL) };
+    wait_until(Duration::from_secs(5), || process_gone(old_daemon.0));
+    assert!(dir.socket("r1").exists(), "the old daemon unlinked the new socket");
+    assert_eq!(info(&dir, "r1").pid, new_shell);
+    assert!(!process_gone(new_shell));
+}
+
 #[test]
 fn labels_set_get_clear_and_guard() {
     let dir = Dir::new("labels");
