@@ -213,6 +213,39 @@ fn a_checkpoint_that_fits_keeps_the_held_lines() {
 }
 
 #[test]
+fn reapplying_the_same_limit_keeps_what_is_read() {
+    // A host reloading its configuration sets the limit it already had.
+    let mut term = reading_with_lines_held();
+    let shown = viewport_text(&term);
+    term.set_scrollback_capacity(100);
+    assert_eq!(term.active_grid().scrollback_len(), 140);
+    assert_eq!(term.viewport_offset(), 140);
+    assert_eq!(viewport_text(&term), shown);
+}
+
+#[test]
+fn a_higher_limit_keeps_the_held_lines_that_fit_under_it() {
+    let mut term = reading_with_lines_held();
+    let shown = viewport_text(&term);
+    term.set_scrollback_capacity(200);
+    assert_eq!(term.active_grid().scrollback_len(), 140);
+    assert_eq!(term.viewport_offset(), 140);
+    assert_eq!(viewport_text(&term), shown);
+}
+
+#[test]
+fn a_huge_scroll_up_holds_no_more_than_a_screenful() {
+    let mut term = full_history();
+    term.scroll_viewport_up(90);
+    let shown = viewport_text(&term);
+    // CSI 30000 S moves the 24 screen rows into history, no more.
+    term.feed(b"\x1b[30000S");
+    assert_eq!(term.viewport_offset(), 114);
+    assert_eq!(term.active_grid().scrollback_len(), 114);
+    assert_eq!(viewport_text(&term), shown);
+}
+
+#[test]
 fn a_history_of_no_lines_holds_none() {
     let mut term = Terminal::new(80, 24);
     term.set_scrollback_capacity(0);

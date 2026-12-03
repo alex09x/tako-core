@@ -76,15 +76,21 @@ impl Terminal {
     /// alternate screen keeps none). Shrinking it drops the oldest lines and
     /// pulls a viewport that was further back than that to the oldest line
     /// left. A new limit is the host's to set: it applies to what is held
-    /// for a reader too, and only output after it is held again.
+    /// for a reader too, and only output after it is held again. The same
+    /// limit again (a host reapplying its configuration) changes nothing.
     pub fn set_scrollback_capacity(&mut self, lines: usize) {
-        self.primary.set_scrollback_hold(0);
+        if lines == self.primary.scrollback_capacity() {
+            return;
+        }
+        // The new capacity first, so held lines that fit under a higher one
+        // stay; then what is held beyond it goes.
         self.primary.set_scrollback_capacity(lines);
-        self.sync_history_hold(0);
+        self.primary.set_scrollback_hold(0);
         let retained = self.active_grid().scrollback_len();
         if self.viewport_offset > retained {
             self.viewport_offset = retained;
         }
+        self.sync_history_hold(0);
         self.refresh_graphics_rows();
         self.active_grid_mut().mark_all_dirty();
     }

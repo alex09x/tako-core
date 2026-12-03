@@ -248,7 +248,9 @@ impl Terminal {
     }
 
     pub(crate) fn scroll_region_up(&mut self, n: usize) {
-        self.sync_history_hold(n);
+        // At most a screenful enters the history, however large `n` is.
+        let incoming = n.min(self.active_grid().rows());
+        self.sync_history_hold(incoming);
         let pushed_before = self.history_pushed();
         self.scroll_graphics_region(n, true);
         self.scroll_region_up_inner(n);
