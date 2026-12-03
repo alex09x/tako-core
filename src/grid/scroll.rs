@@ -14,6 +14,13 @@ use super::types::{Cell, Grid, RowOwner, ScrollbackRow, SemanticPrompt};
 /// in it: this many more times its capacity.
 pub(crate) const HISTORY_HOLD_FACTOR: usize = 3;
 
+/// The oldest history rows taken out for a while, with what they change,
+/// so that [`Grid::put_back`] restores the grid exactly.
+pub(crate) struct SetAside {
+    rows: Vec<ScrollbackRow>,
+    hold: usize,
+}
+
 impl Grid {
     /// Scroll the visible grid up by `n` lines: the top `n` rows are pushed
     /// into scrollback (oldest-first push order preserved), remaining rows
@@ -244,6 +251,26 @@ impl Grid {
     pub(crate) fn set_scrollback_hold(&mut self, extra: usize) {
         self.scrollback_hold = extra;
         self.trim_scrollback_to_limit();
+    }
+
+    /// Takes the `n` oldest history rows out, as if they had been dropped,
+    /// until [`Self::put_back`].
+    pub(crate) fn set_aside_oldest(&mut self, n: usize) -> SetAside {
+        let n = n.min(self.scrollback.len());
+        let rows: Vec<ScrollbackRow> = self.scrollback.drain(..n).collect();
+        self.history_evicted += n;
+        SetAside {
+            rows,
+            hold: std::mem::take(&mut self.scrollback_hold),
+        }
+    }
+
+    pub(crate) fn put_back(&mut self, aside: SetAside) {
+        self.history_evicted -= aside.rows.len();
+        for row in aside.rows.into_iter().rev() {
+            self.scrollback.push_front(row);
+        }
+        self.scrollback_hold = aside.hold;
     }
 
     fn trim_scrollback_to_limit(&mut self) {

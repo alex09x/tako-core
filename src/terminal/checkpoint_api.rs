@@ -41,6 +41,35 @@ impl Terminal {
         checkpoint::export_version(self, version, max_bytes)
     }
 
+    /// [`Self::export_checkpoint_version`] for a host saving a screen within
+    /// a size. Lines the history holds for a viewer reading back can make the
+    /// checkpoint too large where it would have fit without them; it is then
+    /// exported as if the viewer were back at the live screen: the newest
+    /// `capacity` lines of history, the viewport at most that far back. The
+    /// terminal itself is left exactly as it was.
+    pub fn export_checkpoint_fitting(
+        &mut self,
+        version: u32,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, CheckpointError> {
+        let held = self
+            .primary
+            .scrollback_len()
+            .saturating_sub(self.primary.scrollback_capacity());
+        match self.export_checkpoint_version(version, max_bytes) {
+            Err(CheckpointError::TooLarge { .. }) if held > 0 => {
+                let aside = self.primary.set_aside_oldest(held);
+                let offset = self.viewport_offset;
+                self.viewport_offset = offset.min(self.active_grid().scrollback_len());
+                let released = self.export_checkpoint_version(version, max_bytes);
+                self.viewport_offset = offset;
+                self.primary.put_back(aside);
+                released
+            }
+            result => result,
+        }
+    }
+
     /// How many bytes [`Self::export_checkpoint_version`] would produce.
     pub fn measure_checkpoint_version(
         &self,

@@ -16,8 +16,8 @@ use crate::terminal::Terminal;
 impl TakoCore {
     /// Export the terminal state as a native versioned binary checkpoint.
     pub fn checkpoint(&self) -> Vec<u8> {
-        let terminal = lock_recover(&self.inner);
-        terminal.export_checkpoint().unwrap_or_default()
+        let mut terminal = lock_recover(&self.inner);
+        terminal.export_checkpoint_fitting(0, 0).unwrap_or_default()
     }
 
     /// Restore the terminal state from a native checkpoint.
@@ -52,8 +52,10 @@ impl TakoCore {
                 reason: format!("unknown export flags {flags}"),
             });
         }
-        let terminal = lock_recover(&self.inner);
-        Ok(terminal.export_checkpoint_limited(max_bytes)?)
+        // A screen saved within a size: lines held for a reader are left out
+        // rather than the whole checkpoint refused.
+        let mut terminal = lock_recover(&self.inner);
+        Ok(terminal.export_checkpoint_fitting(0, max_bytes)?)
     }
 
     /// `checkpoint_export` in a chosen container version.
@@ -62,8 +64,8 @@ impl TakoCore {
         version: u32,
         max_bytes: u64,
     ) -> Result<Vec<u8>, TakoCheckpointError> {
-        let terminal = lock_recover(&self.inner);
-        Ok(terminal.export_checkpoint_version(version, max_bytes)?)
+        let mut terminal = lock_recover(&self.inner);
+        Ok(terminal.export_checkpoint_fitting(version, max_bytes)?)
     }
 
     /// Replace the terminal from a checkpoint, atomically.

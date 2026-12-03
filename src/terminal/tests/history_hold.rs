@@ -177,6 +177,42 @@ fn a_checkpoint_saved_while_reading_back_restores_the_held_lines() {
 }
 
 #[test]
+fn a_checkpoint_too_large_with_the_held_lines_is_saved_without_them() {
+    let mut term = reading_with_lines_held();
+    let full = term.export_checkpoint().expect("checkpoint");
+    // Room for everything but the held lines.
+    let budget = full.len() as u64 - 1;
+    assert!(term.export_checkpoint_limited(budget).is_err());
+
+    let saved = term
+        .export_checkpoint_fitting(0, budget)
+        .expect("fits without the held lines");
+    // The terminal is as it was.
+    assert_eq!(term.active_grid().scrollback_len(), 140);
+    assert_eq!(term.viewport_offset(), 140);
+    assert_eq!(term.export_checkpoint().expect("again"), full);
+
+    // As if the reader had come back to the live screen: the newest 100
+    // lines, the viewport at the oldest of them.
+    let mut restored = Terminal::new(80, 24);
+    restored.import_checkpoint(&saved).expect("restore");
+    assert_eq!(restored.active_grid().scrollback_len(), 100);
+    assert_eq!(restored.viewport_offset(), 100);
+    assert_eq!(oldest_line(&restored), "line 227");
+    assert_eq!(
+        restored.first_retained_line(),
+        term.first_retained_line() + 40
+    );
+}
+
+#[test]
+fn a_checkpoint_that_fits_keeps_the_held_lines() {
+    let mut term = reading_with_lines_held();
+    let full = term.export_checkpoint().expect("checkpoint");
+    assert_eq!(term.export_checkpoint_fitting(0, 0).expect("fits"), full);
+}
+
+#[test]
 fn a_history_of_no_lines_holds_none() {
     let mut term = Terminal::new(80, 24);
     term.set_scrollback_capacity(0);
