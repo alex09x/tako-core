@@ -65,8 +65,10 @@ impl Terminal {
     /// Changes how many lines of history the primary screen keeps (the
     /// alternate screen keeps none). Shrinking it drops the oldest lines and
     /// pulls a viewport that was further back than that to the oldest line
-    /// left.
+    /// left. A new limit is the host's to set: it applies to what is held
+    /// for a reader too, and only output after it is held again.
     pub fn set_scrollback_capacity(&mut self, lines: usize) {
+        self.primary.set_scrollback_hold(0);
         self.primary.set_scrollback_capacity(lines);
         self.sync_history_hold();
         let retained = self.active_grid().scrollback_len();
