@@ -19,8 +19,10 @@ impl Terminal {
         if cols == 0 || rows == 0 {
             return;
         }
-        // A reader's lines are held before the resize moves rows into history.
-        self.sync_history_hold();
+        // A reader's lines are held before the resize moves rows into
+        // history: at most the rows on screen now.
+        let on_screen = self.active_grid().rows();
+        self.sync_history_hold(on_screen);
         let cols_changed = cols != self.active_grid().cols();
         let cursor_pos = (self.cursor.row, self.cursor.col);
         let anchors = |screen| {
@@ -153,7 +155,7 @@ impl Terminal {
         // The held lines go while the screen being left is still active, so
         // its images on them are pruned with them.
         self.viewport_offset = 0;
-        self.sync_history_hold();
+        self.sync_history_hold(0);
         self.active = to;
         self.refresh_graphics_rows();
     }
@@ -246,7 +248,7 @@ impl Terminal {
     }
 
     pub(crate) fn scroll_region_up(&mut self, n: usize) {
-        self.sync_history_hold();
+        self.sync_history_hold(n);
         let pushed_before = self.history_pushed();
         self.scroll_graphics_region(n, true);
         self.scroll_region_up_inner(n);

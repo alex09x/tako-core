@@ -13,15 +13,25 @@ use super::types::ScreenBuffer;
 use crate::grid::Grid;
 
 impl Terminal {
-    /// While the viewport is scrolled back on the primary screen, output no
-    /// longer drops the oldest lines of history, which may be the ones being
-    /// read: the history grows instead, up to `HISTORY_HOLD_FACTOR` more
-    /// times its capacity. Past that, the oldest lines go again. Back at the
-    /// live screen, the lines held go at once.
-    pub(crate) fn sync_history_hold(&mut self) {
+    /// While the viewport is scrolled back on the primary screen, output does
+    /// not drop the line at its top, the one being read: history above it
+    /// goes as usual, and the history grows past its capacity only by what
+    /// keeps that line, at most `HISTORY_HOLD_FACTOR` more times its
+    /// capacity. Past that, the oldest lines go again. While reading, what is
+    /// held is not given back, so scrolling down and up again finds it.
+    /// `incoming` is how many rows are about to enter the history. Back at
+    /// the live screen, the lines held go at once.
+    pub(crate) fn sync_history_hold(&mut self, incoming: usize) {
         let reading = self.viewport_offset > 0 && self.active == ScreenBuffer::Primary;
+        let capacity = self.primary.scrollback_capacity();
         let extra = if reading {
-            Grid::scrollback_hold_limit(self.primary.scrollback_capacity())
+            // The viewport's top line stays while the history keeps at least
+            // as many lines as the viewport is (and will be) back from the bottom.
+            let needed = self.viewport_offset.saturating_add(incoming);
+            needed
+                .saturating_sub(capacity)
+                .max(self.primary.scrollback_hold())
+                .min(Grid::scrollback_hold_limit(capacity))
         } else {
             0
         };
@@ -40,14 +50,14 @@ impl Terminal {
     pub fn scroll_viewport_up(&mut self, n: usize) {
         let max = self.active_grid().scrollback_len();
         self.viewport_offset = (self.viewport_offset + n).min(max);
-        self.sync_history_hold();
+        self.sync_history_hold(0);
         self.active_grid_mut().mark_all_dirty();
     }
 
     /// Scroll the viewport back down toward the live screen.
     pub fn scroll_viewport_down(&mut self, n: usize) {
         self.viewport_offset = self.viewport_offset.saturating_sub(n);
-        self.sync_history_hold();
+        self.sync_history_hold(0);
         self.active_grid_mut().mark_all_dirty();
     }
 
@@ -58,7 +68,7 @@ impl Terminal {
             return;
         }
         self.viewport_offset = 0;
-        self.sync_history_hold();
+        self.sync_history_hold(0);
         self.active_grid_mut().mark_all_dirty();
     }
 
@@ -70,7 +80,7 @@ impl Terminal {
     pub fn set_scrollback_capacity(&mut self, lines: usize) {
         self.primary.set_scrollback_hold(0);
         self.primary.set_scrollback_capacity(lines);
-        self.sync_history_hold();
+        self.sync_history_hold(0);
         let retained = self.active_grid().scrollback_len();
         if self.viewport_offset > retained {
             self.viewport_offset = retained;
@@ -118,7 +128,7 @@ impl Terminal {
             return;
         }
         self.viewport_offset = offset;
-        self.sync_history_hold();
+        self.sync_history_hold(0);
         self.active_grid_mut().mark_all_dirty();
     }
 

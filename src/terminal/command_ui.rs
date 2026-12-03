@@ -124,7 +124,7 @@ impl Terminal {
             return false;
         }
         self.viewport_offset = target_offset;
-        self.sync_history_hold();
+        self.sync_history_hold(0);
         self.primary.mark_all_dirty();
         true
     }
@@ -142,7 +142,7 @@ impl Terminal {
         for i in (0..current_top).rev() {
             if self.primary.retained_semantic_prompt(i) == SemanticPrompt::Prompt {
                 self.viewport_offset = sb_len.saturating_sub(i);
-                self.sync_history_hold();
+                self.sync_history_hold(0);
                 self.primary.mark_all_dirty();
                 return true;
             }
@@ -165,7 +165,7 @@ impl Terminal {
                 } else {
                     self.viewport_offset = 0;
                 }
-                self.sync_history_hold();
+                self.sync_history_hold(0);
                 self.primary.mark_all_dirty();
                 return true;
             }
@@ -326,7 +326,7 @@ impl Terminal {
 
         if last_row < vp_top {
             self.viewport_offset = sb_len.saturating_sub(first_row);
-            self.sync_history_hold();
+            self.sync_history_hold(0);
         }
 
         self.primary.mark_all_dirty();

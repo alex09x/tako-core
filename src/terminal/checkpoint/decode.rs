@@ -235,6 +235,6 @@ pub fn import_traced_reserving(
     };
     offsets.allocated = r.alloc - reserved;
     // Lines held for a viewer reading back stay held while they still read.
-    terminal.sync_history_hold();
+    terminal.sync_history_hold(0);
     Ok((terminal, offsets))
 }

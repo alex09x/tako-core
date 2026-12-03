@@ -8,8 +8,9 @@
  * SPDX-License-Identifier: MIT
  */
 
-//! Reading back in a full history while a program keeps printing: what is
-//! read stays, up to a bound, and the lines held go once the reader is back.
+//! Reading back in a full history while a program keeps printing: the line
+//! being read stays, up to a bound, and what was held goes once the reader
+//! is back at the live screen.
 
 use crate::terminal::Terminal;
 
@@ -29,17 +30,34 @@ fn print_lines(term: &mut Terminal, lines: std::ops::Range<u32>) {
     }
 }
 
+fn text(cells: &[crate::grid::Cell]) -> String {
+    cells
+        .iter()
+        .map(|c| if c.char == '\0' { ' ' } else { c.char })
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
 fn viewport_text(term: &Terminal) -> Vec<String> {
     (0..term.active_grid().rows())
-        .map(|r| {
-            term.viewport_row(r)
-                .iter()
-                .map(|c| if c.char == '\0' { ' ' } else { c.char })
-                .collect::<String>()
-                .trim_end()
-                .to_string()
-        })
+        .map(|r| text(&term.viewport_row(r)))
         .collect()
+}
+
+fn oldest_line(term: &Terminal) -> String {
+    text(term.active_grid().scrollback_iter().next().unwrap_or(&[]))
+}
+
+/// Scrolled back 90 lines, then 50 more printed: the viewport is 140 lines
+/// back, past the capacity, so 40 lines are held.
+fn reading_with_lines_held() -> Terminal {
+    let mut term = full_history();
+    term.scroll_viewport_up(90);
+    print_lines(&mut term, 300..350);
+    assert_eq!(term.viewport_offset(), 140);
+    assert_eq!(term.active_grid().scrollback_len(), 140);
+    term
 }
 
 #[test]
@@ -51,7 +69,20 @@ fn what_is_read_back_survives_a_flood_of_output() {
     // More than the whole capacity again, while reading.
     print_lines(&mut term, 300..550);
     assert_eq!(viewport_text(&term), shown);
-    assert_eq!(term.active_grid().scrollback_len(), 350);
+    // Exactly what keeps the line read: it is now the oldest.
+    assert_eq!(term.active_grid().scrollback_len(), 330);
+    assert_eq!(oldest_line(&term), "line 197");
+}
+
+#[test]
+fn reading_near_the_live_screen_holds_nothing() {
+    let mut term = full_history();
+    term.scroll_viewport_up(10);
+    let shown = viewport_text(&term);
+    print_lines(&mut term, 300..350);
+    // The lines above the viewport went as usual; the viewport kept its own.
+    assert_eq!(viewport_text(&term), shown);
+    assert_eq!(term.active_grid().scrollback_len(), 100);
 }
 
 #[test]
@@ -68,10 +99,7 @@ fn history_held_for_a_reader_stops_at_four_times_its_capacity() {
 
 #[test]
 fn back_at_the_live_screen_the_held_lines_go() {
-    let mut term = full_history();
-    term.scroll_viewport_up(10);
-    print_lines(&mut term, 300..350);
-    assert_eq!(term.active_grid().scrollback_len(), 150);
+    let mut term = reading_with_lines_held();
     term.scroll_viewport_bottom();
     assert_eq!(term.active_grid().scrollback_len(), 100);
     print_lines(&mut term, 350..360);
@@ -79,24 +107,22 @@ fn back_at_the_live_screen_the_held_lines_go() {
 }
 
 #[test]
-fn scrolling_down_to_the_live_screen_gives_the_held_lines_back_too() {
-    let mut term = full_history();
-    term.scroll_viewport_up(10);
-    print_lines(&mut term, 300..350);
-    assert_eq!(term.viewport_offset(), 60);
-    term.scroll_viewport_down(30);
-    // Still reading: still held.
-    assert_eq!(term.active_grid().scrollback_len(), 150);
-    term.scroll_viewport_down(30);
+fn scrolling_down_keeps_what_was_held_until_the_live_screen() {
+    let mut term = reading_with_lines_held();
+    let oldest = oldest_line(&term);
+    term.scroll_viewport_down(100);
+    // Still reading: still held, and back up again finds it.
+    assert_eq!(term.active_grid().scrollback_len(), 140);
+    term.scroll_viewport_up(100);
+    assert_eq!(viewport_text(&term)[0], oldest);
+    term.scroll_viewport_down(140);
     assert_eq!(term.viewport_offset(), 0);
     assert_eq!(term.active_grid().scrollback_len(), 100);
 }
 
 #[test]
 fn switching_to_the_alternate_screen_gives_the_held_lines_back() {
-    let mut term = full_history();
-    term.scroll_viewport_up(10);
-    print_lines(&mut term, 300..350);
+    let mut term = reading_with_lines_held();
     term.feed(b"\x1b[?1049h");
     assert_eq!(term.viewport_offset(), 0);
     term.feed(b"\x1b[?1049l");
@@ -104,33 +130,19 @@ fn switching_to_the_alternate_screen_gives_the_held_lines_back() {
 }
 
 #[test]
-fn at_the_live_screen_nothing_is_held() {
-    let mut term = full_history();
-    print_lines(&mut term, 300..700);
+fn a_jump_to_the_live_screen_by_prompt_gives_the_held_lines_back() {
+    let mut term = reading_with_lines_held();
+    // A prompt on the live screen, then a jump down to it.
+    term.feed(b"\x1b]133;A\x07$ ");
+    assert!(term.scroll_to_next_prompt());
     assert_eq!(term.viewport_offset(), 0);
     assert_eq!(term.active_grid().scrollback_len(), 100);
 }
 
-fn oldest_line(term: &Terminal) -> String {
-    term.active_grid()
-        .scrollback_iter()
-        .next()
-        .unwrap_or(&[])
-        .iter()
-        .map(|c| if c.char == '\0' { ' ' } else { c.char })
-        .collect::<String>()
-        .trim_end()
-        .to_string()
-}
-
 #[test]
-fn a_jump_to_the_live_screen_by_prompt_gives_the_held_lines_back() {
+fn at_the_live_screen_nothing_is_held() {
     let mut term = full_history();
-    term.scroll_viewport_up(10);
-    print_lines(&mut term, 300..350);
-    // A prompt on the live screen, then a jump down to it.
-    term.feed(b"\x1b]133;A\x07$ ");
-    assert!(term.scroll_to_next_prompt());
+    print_lines(&mut term, 300..700);
     assert_eq!(term.viewport_offset(), 0);
     assert_eq!(term.active_grid().scrollback_len(), 100);
 }
@@ -148,21 +160,20 @@ fn a_resize_while_reading_back_drops_no_held_line() {
 
 #[test]
 fn a_checkpoint_saved_while_reading_back_restores_the_held_lines() {
-    let mut term = full_history();
-    term.scroll_viewport_up(10);
-    print_lines(&mut term, 300..350);
+    let term = reading_with_lines_held();
     let shown = viewport_text(&term);
     let saved = term.export_checkpoint().expect("checkpoint");
 
     let mut restored = Terminal::new(80, 24);
     restored.import_checkpoint(&saved).expect("restore");
-    assert_eq!(restored.active_grid().scrollback_len(), 150);
-    assert_eq!(restored.viewport_offset(), 60);
+    assert_eq!(restored.active_grid().scrollback_len(), 140);
+    assert_eq!(restored.viewport_offset(), 140);
     assert_eq!(viewport_text(&restored), shown);
+    assert_eq!(restored.export_checkpoint().expect("again"), saved);
     // Still reading: still held.
     print_lines(&mut restored, 350..360);
     assert_eq!(viewport_text(&restored), shown);
-    assert_eq!(restored.active_grid().scrollback_len(), 160);
+    assert_eq!(restored.active_grid().scrollback_len(), 150);
 }
 
 #[test]
