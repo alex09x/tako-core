@@ -177,20 +177,21 @@ fn scrolled_back_viewport_stays_on_its_lines_once_history_is_full() {
 }
 
 #[test]
-fn viewport_on_the_oldest_line_stays_there_as_history_drops_lines() {
-    // Lines dropped from the full history cannot stay on screen; the
-    // viewport waits at the oldest line left rather than jumping away.
+fn viewport_on_the_oldest_line_keeps_it_while_output_streams() {
+    // Reading the oldest line of a full history, the viewer keeps it: the
+    // history grows past its capacity instead of dropping what is read.
     let mut term = Terminal::new(80, 24);
     term.set_scrollback_capacity(100);
     for i in 0..300u32 {
         term.feed(format!("line {i}\r\n").as_bytes());
     }
     term.scroll_viewport_up(100);
+    assert_eq!(viewport_top_line(&term), "line 177");
     for i in 300..310u32 {
         term.feed(format!("line {i}\r\n").as_bytes());
     }
-    assert_eq!(term.viewport_offset(), 100);
-    assert_eq!(viewport_top_line(&term), "line 187");
+    assert_eq!(term.viewport_offset(), 110);
+    assert_eq!(viewport_top_line(&term), "line 177");
 }
 
 #[test]

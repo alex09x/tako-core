@@ -187,6 +187,9 @@ pub struct Grid {
     pub(crate) row_slots: Vec<usize>,
     pub(crate) scrollback: VecDeque<ScrollbackRow>,
     pub(crate) scrollback_capacity: usize,
+    /// Lines the history may keep beyond its capacity for now: while the
+    /// viewer reads back in it, output does not drop what they are reading.
+    pub(crate) scrollback_hold: usize,
     pub(crate) history_evicted: usize,
     pub(crate) graphemes: GraphemeTable,
 }

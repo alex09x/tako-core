@@ -220,6 +220,9 @@ fn test_scrollback_soft_wrap_selection_eviction_forward_reverse() {
     let reverse_selected = term.selected_text().unwrap();
     assert_eq!(reverse_selected, "ABCDEFGHIJKLMNOPQRST");
 
+    // Back at the live screen, new output drops the oldest lines again
+    // (scrolled back, the history would hold them for the reader).
+    term.scroll_viewport_bottom();
     term.feed(b"\r\nUVWXYZ");
     assert_eq!(term.active_grid().scrollback_len(), 2);
 

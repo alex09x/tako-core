@@ -38,6 +38,7 @@ impl Grid {
             row_slots: (0..rows).collect(),
             scrollback: VecDeque::new(),
             scrollback_capacity,
+            scrollback_hold: 0,
             history_evicted: 0,
             graphemes: GraphemeTable::default(),
         }

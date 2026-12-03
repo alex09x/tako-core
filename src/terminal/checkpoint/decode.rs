@@ -164,7 +164,7 @@ pub fn import_traced_reserving(
 
     let program_status = super::program_status::read_program_status(&mut r, version)?;
 
-    let terminal = Terminal {
+    let mut terminal = Terminal {
         primary,
         alternate,
         active: active_screen,
@@ -234,5 +234,7 @@ pub fn import_traced_reserving(
         program_status,
     };
     offsets.allocated = r.alloc - reserved;
+    // Lines held for a viewer reading back stay held while they still read.
+    terminal.sync_history_hold();
     Ok((terminal, offsets))
 }

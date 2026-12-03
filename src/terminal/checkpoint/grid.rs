@@ -179,7 +179,7 @@ pub(crate) fn read_grid(
         });
         grid_cells.push(r.read_cells(cols)?);
     }
-    let grid = Grid::from_raw_parts(
+    let grid = Grid::from_raw_parts_held(
         cols,
         rows,
         cap,

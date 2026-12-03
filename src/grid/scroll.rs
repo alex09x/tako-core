@@ -10,6 +10,10 @@
 
 use super::types::{Cell, Grid, RowOwner, ScrollbackRow, SemanticPrompt};
 
+/// How far past its capacity a history may grow while the viewer reads back
+/// in it: this many more times its capacity.
+pub(crate) const HISTORY_HOLD_FACTOR: usize = 3;
+
 impl Grid {
     /// Scroll the visible grid up by `n` lines: the top `n` rows are pushed
     /// into scrollback (oldest-first push order preserved), remaining rows
@@ -97,7 +101,7 @@ impl Grid {
             return;
         }
 
-        let mut entry = if self.scrollback.len() >= self.scrollback_capacity {
+        let mut entry = if self.scrollback.len() >= self.scrollback_limit() {
             self.history_evicted += 1;
             self.scrollback.pop_front().unwrap()
         } else {
@@ -127,7 +131,7 @@ impl Grid {
             return;
         }
 
-        let mut replacement = if self.scrollback.len() >= self.scrollback_capacity {
+        let mut replacement = if self.scrollback.len() >= self.scrollback_limit() {
             self.history_evicted += 1;
             self.scrollback.pop_front().unwrap().cells
         } else {
@@ -156,7 +160,7 @@ impl Grid {
             self.history_evicted += 1;
             return;
         }
-        if self.scrollback.len() >= self.scrollback_capacity {
+        if self.scrollback.len() >= self.scrollback_limit() {
             self.scrollback.pop_front();
             self.history_evicted += 1;
         }
@@ -212,13 +216,42 @@ impl Grid {
         self.scrollback_capacity
     }
 
+    /// The most lines a history may hold beyond its capacity for a viewer
+    /// reading back in it: this many more times its capacity.
+    pub fn scrollback_hold_limit(capacity: usize) -> usize {
+        capacity.saturating_mul(HISTORY_HOLD_FACTOR)
+    }
+
     /// Changes how many lines of history the scrollback keeps.
     pub fn set_scrollback_capacity(&mut self, capacity: usize) {
-        while self.scrollback.len() > capacity {
+        self.scrollback_capacity = capacity;
+        self.trim_scrollback_to_limit();
+    }
+
+    /// The most lines the history keeps right now: its capacity, plus any
+    /// lines held for a viewer reading back in it.
+    pub(crate) fn scrollback_limit(&self) -> usize {
+        self.scrollback_capacity
+            .saturating_add(self.scrollback_hold)
+    }
+
+    pub(crate) fn scrollback_hold(&self) -> usize {
+        self.scrollback_hold
+    }
+
+    /// Lets the history keep `extra` lines beyond its capacity, or takes
+    /// them back: whatever is past the new limit goes at once, oldest first.
+    pub(crate) fn set_scrollback_hold(&mut self, extra: usize) {
+        self.scrollback_hold = extra;
+        self.trim_scrollback_to_limit();
+    }
+
+    fn trim_scrollback_to_limit(&mut self) {
+        let limit = self.scrollback_limit();
+        while self.scrollback.len() > limit {
             self.scrollback.pop_front();
             self.history_evicted += 1;
         }
-        self.scrollback_capacity = capacity;
     }
 
     /// The scrollback, borrowed oldest-first, with each row's wrap flag intact.

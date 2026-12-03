@@ -136,11 +136,53 @@ impl Grid {
         rows: usize,
         scrollback_capacity: usize,
         history_evicted: usize,
+        visible_cells: Vec<Vec<Cell>>,
+        line_wrapped: Vec<bool>,
+        row_semantic: Vec<SemanticPrompt>,
+        scrollback: Vec<ScrollbackRow>,
+    ) -> Self {
+        Self::assemble(
+            (cols, rows, scrollback_capacity, 0, history_evicted),
+            visible_cells,
+            line_wrapped,
+            row_semantic,
+            scrollback,
+        )
+    }
+
+    /// `from_raw_parts` for a checkpoint. A history saved while a viewer read
+    /// back may hold more than its capacity, up to what a hold allows; the
+    /// terminal decides once it is assembled whether those lines stay held.
+    pub(crate) fn from_raw_parts_held(
+        cols: usize,
+        rows: usize,
+        scrollback_capacity: usize,
+        history_evicted: usize,
+        visible_cells: Vec<Vec<Cell>>,
+        line_wrapped: Vec<bool>,
+        row_semantic: Vec<SemanticPrompt>,
+        scrollback: Vec<ScrollbackRow>,
+    ) -> Self {
+        let most_held = Self::scrollback_hold_limit(scrollback_capacity);
+        Self::assemble(
+            (cols, rows, scrollback_capacity, most_held, history_evicted),
+            visible_cells,
+            line_wrapped,
+            row_semantic,
+            scrollback,
+        )
+    }
+
+    /// `shape` is (cols, rows, capacity, the most lines kept beyond the
+    /// capacity, lines evicted before).
+    fn assemble(
+        shape: (usize, usize, usize, usize, usize),
         mut visible_cells: Vec<Vec<Cell>>,
         mut line_wrapped: Vec<bool>,
         mut row_semantic: Vec<SemanticPrompt>,
         scrollback: Vec<ScrollbackRow>,
     ) -> Self {
+        let (cols, rows, scrollback_capacity, most_held, history_evicted) = shape;
         let cols = cols.max(1);
         let rows = rows.max(1);
         visible_cells.resize_with(rows, || vec![Cell::default(); cols]);
@@ -161,9 +203,15 @@ impl Grid {
             }
         }
         let mut sb: VecDeque<ScrollbackRow> = scrollback.into();
-        while sb.len() > scrollback_capacity && scrollback_capacity > 0 {
+        let most = scrollback_capacity.saturating_add(most_held);
+        while sb.len() > most && scrollback_capacity > 0 {
             sb.pop_front();
         }
+        let scrollback_hold = if scrollback_capacity == 0 {
+            0
+        } else {
+            sb.len().saturating_sub(scrollback_capacity)
+        };
         Self {
             cols,
             rows,
@@ -178,6 +226,7 @@ impl Grid {
             row_slots: (0..rows).collect(),
             scrollback: sb,
             scrollback_capacity,
+            scrollback_hold,
             history_evicted,
             graphemes: GraphemeTable::default(),
         }

@@ -9,19 +9,45 @@
  */
 
 use super::state::Terminal;
+use super::types::ScreenBuffer;
+use crate::grid::Grid;
 
 impl Terminal {
+    /// While the viewport is scrolled back on the primary screen, output no
+    /// longer drops the oldest lines of history, which may be the ones being
+    /// read: the history grows instead, up to `HISTORY_HOLD_FACTOR` more
+    /// times its capacity. Past that, the oldest lines go again. Back at the
+    /// live screen, the lines held go at once.
+    pub(crate) fn sync_history_hold(&mut self) {
+        let reading = self.viewport_offset > 0 && self.active == ScreenBuffer::Primary;
+        let extra = if reading {
+            Grid::scrollback_hold_limit(self.primary.scrollback_capacity())
+        } else {
+            0
+        };
+        if self.primary.scrollback_hold() == extra {
+            return;
+        }
+        let retained = self.primary.scrollback_len();
+        self.primary.set_scrollback_hold(extra);
+        if self.primary.scrollback_len() != retained {
+            self.refresh_graphics_rows();
+        }
+    }
+
     /// Scroll the viewport back in history by `n` lines, clamped by
     /// the amount of scrollback available.
     pub fn scroll_viewport_up(&mut self, n: usize) {
         let max = self.active_grid().scrollback_len();
         self.viewport_offset = (self.viewport_offset + n).min(max);
+        self.sync_history_hold();
         self.active_grid_mut().mark_all_dirty();
     }
 
     /// Scroll the viewport back down toward the live screen.
     pub fn scroll_viewport_down(&mut self, n: usize) {
         self.viewport_offset = self.viewport_offset.saturating_sub(n);
+        self.sync_history_hold();
         self.active_grid_mut().mark_all_dirty();
     }
 
@@ -32,6 +58,7 @@ impl Terminal {
             return;
         }
         self.viewport_offset = 0;
+        self.sync_history_hold();
         self.active_grid_mut().mark_all_dirty();
     }
 
@@ -41,6 +68,7 @@ impl Terminal {
     /// left.
     pub fn set_scrollback_capacity(&mut self, lines: usize) {
         self.primary.set_scrollback_capacity(lines);
+        self.sync_history_hold();
         let retained = self.active_grid().scrollback_len();
         if self.viewport_offset > retained {
             self.viewport_offset = retained;
@@ -88,6 +116,7 @@ impl Terminal {
             return;
         }
         self.viewport_offset = offset;
+        self.sync_history_hold();
         self.active_grid_mut().mark_all_dirty();
     }
 
