@@ -40,8 +40,8 @@ let package = Package(
                 // The Rust engine for macOS arm64, iOS device and iOS Simulator,
                 // published as a release asset rather than committed. Both values
                 // are rewritten by scripts/package-xcframework.sh.
-                url: "https://github.com/alex09x/tako-core/releases/download/v0.1.2/TakoCore.xcframework.zip",
-                checksum: "f43fd591bbc562f95d2722754e1b6d96151dc351214e952702e259057638f6ec"
+                url: "https://github.com/alex09x/tako-core/releases/download/v0.1.3/TakoCore.xcframework.zip",
+                checksum: "86911e28bc78497983d01a5b47907d1526596fb7b4e628a49fcb2082f2775906"
             ),
         .target(
             name: "TakoCoreUI",
