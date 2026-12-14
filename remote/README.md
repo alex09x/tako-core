@@ -7,7 +7,7 @@ process owns each PTY. Its private protocol 3 is separate from TRP.
 
 ## Install the host tools
 
-The [0.2.0 release](https://github.com/alex09x/tako-core/releases/tag/v0.2.0)
+The [0.2.2 release](https://github.com/alex09x/tako-core/releases/tag/v0.2.2)
 includes a pair of executables for each platform. Choose macOS arm64,
 Linux x86_64 or Linux arm64. Check the archive against `SHA256SUMS` before
 extracting it. Keep both files in the same directory. The SSH bridge
@@ -21,8 +21,25 @@ session runtime. From this directory build the server with
 `cargo build --locked --release -p tako-server`. Install the resulting
 `target/release/tako-server` as `~/.local/bin/tako` on an SSH host or as
 `tako-server` next to a local client. Put the matching `tako-session`
-executable beside it. The app bundle keeps both helpers in Contents/Helpers
-and uses the legacy name zmx for the runtime.
+executable beside it. The app bundle keeps both helpers in Contents/Helpers.
+
+## Shared layouts
+
+Read the [layout schema](../docs/trp-v1.md#shared-layout-optional-feature-layoutv1).
+Run `tako --json server layout get` or `tako --json remote layout HOST get`.
+Pipe the document into `tako --json server layout set BASE` using the revision
+from the previous read. Rust exposes `Client::layout` and `Client::set_layout`.
+The Swift client accepts a Codable document via `layout(as:)` and
+`setLayout(_:base:)`.
+
+## Ending a confirmed set of sessions
+
+Read `session.list` and show the host and sessions before asking for confirmation.
+Use `Client::close_all` in Rust or `closeAll(confirmed:)` in Swift with the
+confirmed list. The CLI accepts the saved JSON output from
+`tako --json remote list HOST` on stdin for `tako remote close-all HOST --confirmed`.
+Only servers advertising `session.closeAll` support this operation. If it fails,
+check the live sessions again. Some may have already ended.
 
 ## Rust
 
@@ -50,7 +67,7 @@ connections.
 
 ## Swift
 
-The root Swift package exposes `TakoRemote` from version 0.2.0.
+The root Swift package exposes `TakoRemote` from version 0.2.2.
 For a standalone local build, point SwiftPM at `tako-core/remote`.
 The library uses Foundation and has no AppKit dependency.
 A caller can use `RemoteCLI` with the installed app CLI or run TRP directly

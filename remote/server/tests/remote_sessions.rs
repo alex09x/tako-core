@@ -23,6 +23,9 @@ mod attach_signal;
 #[path = "common/reuse.rs"]
 mod reuse;
 
+#[path = "common/forget.rs"]
+mod forget;
+
 impl Fixture {
     fn new() -> Self {
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

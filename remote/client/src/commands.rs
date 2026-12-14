@@ -29,6 +29,8 @@ pub fn from_session(args: &[&str]) -> Option<Result<Value>> {
 pub const HELP: &str = r#"Tako Remote · TRP 1
 
   tako server start|status|stop|serve|connect
+  tako server layout get|set BASE    tako remote layout HOST get|set BASE
+  set reads the layout document from stdin
   tako server bench [SAMPLES]    tako remote bench HOST [SAMPLES]
   tako session list|info-live NAME|snapshot NAME|attach NAME|close NAME
   tako session create NAME [--cwd /path] [-- PROGRAM ARG...]
@@ -41,6 +43,7 @@ pub const HELP: &str = r#"Tako Remote · TRP 1
   tako remote attach HOST NAME [--reconnect]
   tako remote snapshot HOST NAME
   tako remote close HOST NAME
+  tako remote close-all HOST --confirmed    reads confirmed session list from stdin
   tako connect HOST [NAME]
   tako --share-ssh remote list HOST    reuse SSH for 30s after the last channel closes
 
@@ -58,7 +61,8 @@ pub fn dispatch(argv: &[String], callback: fn(&Value)) -> Option<ExitCode> {
         ["server" | "remote" | "connect" | "agent", ..]
         | [
             "session",
-            "list" | "create" | "run" | "attach" | "close" | "snapshot" | "info-live" | "remote",
+            "list" | "create" | "run" | "attach" | "close" | "close-all" | "snapshot" | "info-live"
+            | "remote",
             ..,
         ] => {}
         _ => return None,
@@ -116,6 +120,7 @@ fn dispatch_inner(args: &[&str], callback: fn(&Value)) -> Result<Option<Value>> 
         }
         ["server", "bench", args @ ..] => (None, "bench", args),
         ["server", "list"] => (None, "list", &[][..]),
+        ["server", "layout", rest @ ..] => (None, "layout", rest),
         ["connect", host] => (Some(*host), "list", &[][..]),
         ["connect", host, rest @ ..] => (Some(*host), "attach", rest),
         ["remote", op, host, rest @ ..] | ["session", "remote", op, host, rest @ ..] => {
@@ -134,6 +139,37 @@ fn dispatch_inner(args: &[&str], callback: fn(&Value)) -> Result<Option<Value>> 
     }
     let mut cli = Client::open(host, true)?.with_signals(callback);
     match (action, params) {
+        ("close-all", ["--confirmed"]) => {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .take((wire::LIMIT + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(error)?;
+            if bytes.len() > wire::LIMIT {
+                return Err("confirmation exceeds the TRP message limit".into());
+            }
+            let mut sessions: Value = serde_json::from_slice(&bytes).map_err(error)?;
+            if sessions["ok"] == true && sessions["result"].is_array() {
+                sessions = sessions["result"].take();
+            }
+            cli.close_all(sessions).map(Some)
+        }
+        ("layout", ["get"]) => cli.layout().map(Some),
+        ("layout", ["set", base]) => {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .take(786433)
+                .read_to_end(&mut bytes)
+                .map_err(error)?;
+            if bytes.len() > 786432 {
+                return Err("layout exceeds 768 KiB".into());
+            }
+            let value = serde_json::from_slice(&bytes).map_err(error)?;
+            cli.set_layout(base.parse().map_err(error)?, value)
+                .map(Some)
+        }
         ("list", []) => cli.call("session.list", json!({})).map(Some),
         ("status", []) => Ok(Some(cli.hello.clone())),
         ("attach", [name]) => cli.attach(name).map(|_| None),

@@ -6,6 +6,19 @@
 // SPDX-License-Identifier: MIT
 
 #[test]
+fn later_arrivals_do_not_block_confirmed_closure() {
+    use super::runtime::confirm_exit;
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    let (mut client, original) = UnixStream::pair().unwrap();
+    let (mut other, mut replacement) = UnixStream::pair().unwrap();
+    drop(original);
+    replacement.write_all(b"live").unwrap();
+    assert!(confirm_exit(&mut client).is_ok());
+    assert!(confirm_exit(&mut other).is_err());
+}
+
+#[test]
 fn attach_and_status_updates_share_a_gate_only_within_a_session() {
     let attach = super::signals::gate("a");
     let _guard = attach.lock().unwrap();

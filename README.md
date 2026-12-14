@@ -2,7 +2,7 @@
 
 [Tako](https://github.com/alex09x/tako) uses this Rust engine to interpret terminal output and draw it through a Metal view on macOS and iOS. With Tako Remote, a shell can keep running on a Mac or Linux host while your laptop disconnects.
 
-[Tako Remote quick start](#tako-remote) · [TRP 1 specification (Draft 1)](docs/trp-v1.md) · [Rust and Swift SDKs](remote/README.md) · [Downloads](https://github.com/alex09x/tako-core/releases)
+[Tako Remote quick start](#tako-remote) · [TRP 1 specification (Draft 2)](docs/trp-v1.md) · [Rust and Swift SDKs](remote/README.md) · [Downloads](https://github.com/alex09x/tako-core/releases)
 
 [![CI](https://github.com/alex09x/tako-core/actions/workflows/ci.yml/badge.svg)](https://github.com/alex09x/tako-core/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -31,7 +31,7 @@ Details, limits and the versioning rules are in [docs/takocore.md](docs/takocore
 
 ## Tako Remote
 
-Download the [host tools](https://github.com/alex09x/tako-core/releases/tag/v0.2.0) for macOS arm64, Linux x86_64 or Linux arm64. Verify the archive against `SHA256SUMS`. On the host, put the matching `tako` and `tako-session` executables together in `~/.local/bin`. On the client, use the `tako` command from the archive for your platform. Check for an existing command before installing.
+Download the [host tools](https://github.com/alex09x/tako-core/releases/tag/v0.2.2) for macOS arm64, Linux x86_64 or Linux arm64. Verify the archive against `SHA256SUMS`. On the host, put the matching `tako` and `tako-session` executables together in `~/.local/bin`. On the client, use the `tako` command from the archive for your platform. Check for an existing command before installing.
 
 If `ssh build-mac` already works, try a persistent shell.
 
@@ -50,6 +50,8 @@ tako remote close build-mac demo
 
 The last command ends the session. Only one interactive client can control a session at a time. A host reboot ends its processes.
 
+Run `tako --json remote layout build-mac get` to see the saved windows, tabs and splits. A client can restore these after you add the same host on another Mac. Check for `layout.v1` in the server's feature list before writing a layout.
+
 ### How the protocol works
 
 SSH authenticates the connection and carries [Tako Remote Protocol 1](docs/trp-v1.md). The host starts a broker on demand. Each `tako-session` process owns a PTY and keeps the screen current while the client is away. On reconnect the client receives terminal sequences that restore the screen, then live output. Agent status and progress travel separately.
@@ -64,7 +66,7 @@ Client authors can start with the [Rust and Swift examples](remote/README.md), [
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/alex09x/tako-core", exact: "0.2.0"),
+    .package(url: "https://github.com/alex09x/tako-core", exact: "0.2.2"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -79,7 +81,7 @@ SwiftPM downloads `TakoCore.xcframework` from the release and checks it against 
 
 ```toml
 [dependencies]
-tako-core = { git = "https://github.com/alex09x/tako-core", tag = "v0.2.0" }
+tako-core = { git = "https://github.com/alex09x/tako-core", tag = "v0.2.2" }
 ```
 
 ```rust
@@ -98,12 +100,12 @@ println!("{}", term.dump());
 
 ### tako-session
 
-The [current host archives](https://github.com/alex09x/tako-core/releases/tag/v0.2.0) include `tako-session` for macOS arm64, Linux x86_64 and Linux arm64. On an Apple silicon Mac, run the following in a new directory. The example verifies the archive and runs the bundled tool without replacing an existing installation.
+The [current host archives](https://github.com/alex09x/tako-core/releases/tag/v0.2.2) include `tako-session` for macOS arm64, Linux x86_64 and Linux arm64. On an Apple silicon Mac, run the following in a new directory. The example verifies the archive and runs the bundled tool without replacing an existing installation.
 
 ```sh
 set -e
-release=https://github.com/alex09x/tako-core/releases/download/v0.2.0
-archive=tako-remote-0.2.0-macos-arm64.zip
+release=https://github.com/alex09x/tako-core/releases/download/v0.2.2
+archive=tako-remote-0.2.2-macos-arm64.zip
 curl -fLO "$release/$archive"
 curl -fLO "$release/SHA256SUMS"
 awk -v name="$archive" '$2 == name' SHA256SUMS | shasum -a 256 -c -

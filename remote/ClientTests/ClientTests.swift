@@ -62,6 +62,13 @@ final class ClientTests: XCTestCase {
             if proc.isRunning {proc.terminate()}
         }
         let client = try TRPClient(read:stdout.fileHandleForReading,write:stdin.fileHandleForWriting)
+        struct Document: Codable, Equatable { let version: Int; let windows: [String] }
+        let initial = try client.layout(as: Document.self)
+        XCTAssertNil(initial.layout)
+        let document = Document(version: 1, windows: [])
+        XCTAssertEqual(try client.setLayout(document, base: initial.revision), 1)
+        XCTAssertEqual(try client.layout(as: Document.self).layout, document)
+        XCTAssertThrowsError(try client.setLayout(document, base: 0))
         XCTAssertTrue(try client.list().isEmpty)
         let s = try client.create("swift",argv:["/bin/cat"])
         XCTAssertEqual(try client.info("swift").pid,s.pid)
@@ -92,5 +99,9 @@ final class ClientTests: XCTestCase {
         while client.attached { last = try client.receive() }
         XCTAssertEqual(last?.payload,Data([37]))
         XCTAssertEqual(last?.stream,3)
+        let target = try client.create("confirmed", argv: ["/bin/cat"])
+        XCTAssertThrowsError(try client.closeAll(confirmed: [s]))
+        XCTAssertEqual(try client.closeAll(confirmed: [target]), 1)
+        XCTAssertTrue(try client.list().isEmpty)
     }
 }

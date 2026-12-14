@@ -11,6 +11,7 @@ use tako_client::commands;
 use tako_protocol as wire;
 mod batch;
 mod launch;
+mod layout;
 mod runtime;
 mod server;
 mod signals;

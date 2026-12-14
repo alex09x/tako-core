@@ -64,7 +64,38 @@ public final class TRPClient {
         hello = reply
     }
 
+    public struct LayoutRecord<Document: Decodable>: Decodable {
+        public let revision: UInt64
+        public let layout: Document?
+    }
+
+    private struct LayoutWrite: Decodable { let revision: UInt64 }
+
+    public func layout<Document: Decodable>(as type: Document.Type) throws -> LayoutRecord<Document> {
+        try request("layout.get", [:])
+    }
+
+    public func setLayout<Document: Encodable>(_ document: Document, base: UInt64) throws -> UInt64 {
+        let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(document))
+        let response: LayoutWrite = try request("layout.set", ["layout": object, "base": base])
+        return response.revision
+    }
+
     public func list() throws -> [RemoteSession] { try request("session.list", [:]) }
+
+    private struct CloseResult: Decodable { let closed: Int }
+
+    public func closeAll(confirmed sessions: [RemoteSession]) throws -> Int {
+        guard hello?.features?.contains("session.closeAll") == true, !sessions.isEmpty else {
+            throw TRPError.invalidPayload
+        }
+        let rows = try sessions.map { row -> [String: Any] in
+            guard let created = row.created else { throw TRPError.invalidPayload }
+            return ["name": row.name, "pid": row.pid, "created": created]
+        }
+        let result: CloseResult = try request("session.closeAll", ["sessions": rows])
+        return result.closed
+    }
     public func info(_ name: String) throws -> RemoteSession { try request("session.info", ["name":name]) }
     public func snapshot(_ name: String) throws -> RemoteSnapshot { try request("session.snapshot", ["name":name]) }
     public func close(_ name: String) throws -> RemoteClosure { try request("session.close", ["name":name]) }

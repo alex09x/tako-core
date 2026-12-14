@@ -177,11 +177,14 @@ impl Connection {
                 Ok(
                     json!({"version":VERSION,"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
                     "pid":std::process::id(),"streams":LIMIT_STREAMS,"runtime":rt::executable().is_ok(),
-                    "features":["session.run","session.signal","agent.event","attach.identity"]}),
+                    "features":["session.run","session.signal","agent.event","attach.identity","layout.v1","session.closeAll"]}),
                 )
             }
             _ if !self.hello => Err("expected TRP v1 hello".into()),
+            "layout.get" if n == 0 => super::layout::get(),
+            "layout.set" if n == 0 => super::layout::set(p),
             "session.list" => rt::list(),
+            "session.closeAll" if n == 0 => rt::close_all(&p["sessions"]),
             "session.signal" if valid_name(name) => super::signals::update(name, p),
             "session.create" => rt::create(name, p),
             "session.info" if valid_name(name) => rt::info(name),

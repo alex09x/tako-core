@@ -1,6 +1,6 @@
 # Tako Remote Protocol 1
 
-**Draft 1 · 2026-12-13 · tako-core 0.2.0 · wire version 1**
+**Draft 2 · 2026-12-14 · tako-core 0.2.2 · wire version 1**
 
 TRP connects a terminal to a user account that can run programs on another
 machine. It carries an interactive PTY and control messages over one ordered
@@ -19,6 +19,50 @@ if needed. Anyone with access to this endpoint can execute commands as the
 account, read terminal output and close sessions. TRP has no separate login,
 permission grants or encryption. Do not expose the socket as a network service.
 Treat terminal output as untrusted, including escape sequences.
+
+## Shared layout (optional feature `layout.v1`)
+
+A server advertising `layout.v1` stores one document per broker namespace.
+Use JSON-RPC on stream zero after hello. Older servers may omit this feature.
+A second client can read the tree without attaching to a PTY or taking input
+ownership. Use `session.list` to distinguish live, busy and missing leaves.
+
+* `layout.get` takes `{}` and returns `{"revision":0,"layout":null}` until
+  the first save, then the revision and the complete layout object.
+* `layout.set` takes `{"base":N,"layout":DOCUMENT}` and returns
+  `{"revision":N+1}` after an atomic durable replacement. A stale base or
+  invalid document returns an error and leaves the previous revision intact.
+  Read again before reconciling a conflict. Do not blindly overwrite it.
+  To clear the layout, save a document with an empty windows array.
+* Revisions are unsigned integers. The document limit is 768 KiB of compact
+  JSON, 64 windows, 256 tabs, 1024 panes and 64 split levels.
+
+The document has `version: 1` and an ordered `windows` array. Each window
+has a `frame` of [x,y,width,height] in desktop points, a Boolean `key`,
+a zero-based `selectedTab` and a nonempty `tabs` array. Each tab has a
+unique string `id`, optional `title`, `color`, `fullscreen`, `collapsed`,
+`zoomed` path and `focus` pane ID, plus `root`, `panes` and `tiled`.
+
+A root is a single `{"view":{"id":"a","session":"build"}}` or a recursive
+`{"split":{"direction":"horizontal","ratio":0.5,"left":NODE,"right":NODE}}`.
+Horizontal means left/right, vertical means top/bottom. The ratio is the
+first child's share, strictly between zero and one. Use unique pane IDs
+and session names. Optional view fields are `title`, `pid` and `created`.
+Check the latter pair against session.info before restoring a live process.
+
+Every leaf has one entry in `panes` with `id`, `rect` in canvas points,
+integer `zOrder`, `mode` (normal, maximized or minimized), and `restoreMode`
+(normal or maximized). Preserve array order for the minimized shelf.
+`tiled` lists tiled pane IDs. Other panes float. Scale to the client viewport
+without modifying the stored geometry. Preserve unknown presentation fields.
+
+Optional document fields include `activeWorkspace`, ordered `workspaces`
+(id, name, tabs, selected, color, icon, collapsed), `collapsed` for the host
+section and `sidebar` (style, width, grouping, icon). Each host receives its
+own subtree. Never copy another host's sessions or local launch commands
+into a server layout. A layout is data only. Saving it never starts or stops
+a session. The broker stores it in ~/.tako-layout/layout.json or inside
+TAKO_SERVER_DIR when set.
 
 ## Framing
 
@@ -68,7 +112,7 @@ resize request or normal END on that stream. An independent notification
 can arrive while output is pending. There is no global order across streams.
 On a transport failure a final flush cannot be guaranteed.
 
-The 0.2.0 implementation sends the first output immediately, then groups
+The 0.2.2 implementation sends the first output immediately, then groups
 bursts up to 32 KiB or a target of 500 microseconds from the first buffered
 byte. Further writes do not extend that deadline. After 2 ms of inactivity,
 or when the client sends input or resizes, the next output bypasses batching.
@@ -134,12 +178,27 @@ strings in `argv`, with the executable first. No shell quoting is applied.
 | `session.snapshot` | `name` | `{"text":"…"}` with plain screen and scrollback, up to 174,762 UTF-8 bytes. Larger histories fail |
 | `session.signal` | `name` and signal fields below | `{"queued":true}` or `{"queued":false}` |
 | `session.close` | `name` | `{"closed":"NAME"}`. Ends the managed session by name |
+| `session.closeAll` | `sessions`, a nonempty array of confirmed `{name,pid,created}` records on stream 0 | `{"closed":N}` once all confirmed identities are gone |
 | `server.stop` | `{}` on a separate idle control connection | `{"stopping":true}`. Disconnects broker clients. PTYs live separately |
 
 A session record has string `name`, integer `pid`, integer `created` (Unix
 seconds), integer `clients`, string `cwd` and an object `signal`. Treat cwd as
 display text. It can be a file URI. Use the session PID and creation time as
 a pair for reconnect. A run may report the wrapper PID.
+
+### Ending sessions on one server
+
+Check for `session.closeAll` in `hello.features`. Show the user a fresh
+`session.list` count including detached sessions and other clients. Send
+only the identities from that confirmed snapshot. The broker checks the
+entire name set and every PID and creation time before closing any session.
+Each close uses the same runtime connection as its identity check.
+Sessions created after validation are outside the request.
+
+Close is irreversible. Transport failure or a runtime exit can leave a
+partial result. Read the list again and require fresh confirmation before
+retrying. Never fall back to closing by name. The broker remains running.
+Forgetting an address locally sends no close request.
 
 ## Terminal lifecycle
 
@@ -208,6 +267,7 @@ There is no TRP permission grant, prompt forwarding or file transfer method.
 | 924 | Same wire behavior. The macOS launcher forwards `--share-ssh` |
 | 925–926 | Separate broker and SDKs, then per-stream output buffering. Same wire format |
 | tako-core 0.2.0 | First tagged draft. Detaching a run returns an empty END without waiting for the program to exit |
+| tako-core 0.2.2 | Adds revisioned layouts and confirmed session shutdown. The frame format is unchanged. |
 
 When present, consult the feature strings before using extensions.
 `attach.identity` means the server checks the supplied pair. `agent.event`

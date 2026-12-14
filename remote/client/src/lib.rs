@@ -13,6 +13,21 @@ pub use client::{Client, host_ok, ssh};
 pub mod agent;
 pub mod bench;
 pub mod commands;
+mod layout;
+
+impl Client {
+    pub fn close_all(&mut self, sessions: serde_json::Value) -> wire::Result<serde_json::Value> {
+        if !self.hello["features"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|f| f == "session.closeAll"))
+        {
+            return Err(
+                "Update Tako Server to end all sessions. Forget Only is still available.".into(),
+            );
+        }
+        self.call("session.closeAll", serde_json::json!({"sessions":sessions}))
+    }
+}
 pub mod local;
 #[cfg(test)]
 mod tests;
