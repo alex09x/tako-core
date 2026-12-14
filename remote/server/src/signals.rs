@@ -10,13 +10,28 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     os::unix::net::UnixStream,
-    sync::{Mutex, OnceLock, mpsc::SyncSender},
+    sync::{Arc, Mutex, OnceLock, Weak, mpsc::SyncSender},
 };
 
 type Targets = HashMap<String, (u32, SyncSender<Frame>)>;
 static CLIENTS: OnceLock<Mutex<Targets>> = OnceLock::new();
 fn targets() -> &'static Mutex<Targets> {
     CLIENTS.get_or_init(Default::default)
+}
+
+// Serialize snapshot + reply + subscribe with label write + notification
+// for this session only. Never hold the shared map lock during runtime I/O.
+type Gates = HashMap<String, Weak<Mutex<()>>>;
+pub fn gate(name: &str) -> Arc<Mutex<()>> {
+    static GATES: OnceLock<Mutex<Gates>> = OnceLock::new();
+    let mut gates = GATES.get_or_init(Default::default).lock().unwrap();
+    if let Some(lock) = gates.get(name).and_then(Weak::upgrade) {
+        return lock;
+    }
+    gates.retain(|_, lock| lock.strong_count() != 0);
+    let lock = Arc::new(Mutex::new(()));
+    gates.insert(name.into(), Arc::downgrade(&lock));
+    lock
 }
 
 pub struct Subscription(String);
@@ -53,6 +68,8 @@ pub fn initial(s: &mut UnixStream) -> Result<Value> {
 }
 
 pub fn update(name: &str, p: &Value) -> Result<Value> {
+    let lock = gate(name);
+    let _guard = lock.lock().unwrap();
     let mut stream = rt::guarded(name, false)?;
     let mut event = json!({});
     let text = p["text"].as_str().unwrap_or("");

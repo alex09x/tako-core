@@ -5,6 +5,7 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
+use super::terminal::{Raw, terminal_size};
 use super::{local, wire::*};
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
@@ -19,10 +20,15 @@ pub struct Client {
     stream: UnixStream,
     child: Option<Child>,
     id: u64,
+    channel: u32,
     pub hello: Value,
     pub lost: bool,
     on_signal: fn(&Value),
 }
+
+#[cfg(test)]
+#[path = "output_tests.rs"]
+mod output_tests;
 
 pub fn host_ok(host: &str) -> bool {
     !host.is_empty()
@@ -140,6 +146,7 @@ impl Client {
             stream,
             child,
             id: 0,
+            channel: 0,
             hello: Value::Null,
             lost: false,
             on_signal: |_| {},
@@ -154,7 +161,11 @@ impl Client {
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         self.id += 1;
         let n = if matches!(method, "session.attach" | "session.run") {
-            1
+            self.channel = self
+                .channel
+                .checked_add(1)
+                .ok_or("reconnect: no stream IDs left")?;
+            self.channel
         } else {
             0
         };
@@ -179,18 +190,33 @@ impl Client {
     }
 
     pub fn input(&mut self, data: &[u8]) -> Result<()> {
-        Frame::packet(1, INPUT, data)
+        Frame::packet(self.channel, INPUT, data)
             .write(&mut self.stream)
             .map_err(error)
     }
 
     pub fn output(&mut self) -> Result<Vec<u8>> {
-        let frame = Frame::read(&mut self.stream).map_err(error)?;
-        match frame.kind {
-            OUTPUT => Ok(frame.data),
-            RESIZE => Ok(Vec::new()),
-            _ => Err("session ended".into()),
+        loop {
+            let frame = Frame::read(&mut self.stream).map_err(error)?;
+            if frame.stream != self.channel {
+                return Err("unexpected stream".into());
+            }
+            match frame.kind {
+                OUTPUT => return Ok(frame.data),
+                RESIZE => return Ok(Vec::new()),
+                JSON => self.signal(&frame)?,
+                END => return Err("session ended".into()),
+                _ => return Err("unexpected stream response".into()),
+            }
         }
+    }
+
+    fn signal(&self, frame: &Frame) -> Result<()> {
+        let message: Value = serde_json::from_slice(&frame.data).map_err(error)?;
+        if message["method"] == "session.signal" && message["jsonrpc"] == "2.0" {
+            (self.on_signal)(&message["params"]);
+        }
+        Ok(())
     }
 
     pub fn attach(&mut self, name: &str) -> Result<()> {
@@ -287,13 +313,11 @@ impl Client {
                     self.lost = true;
                     error(e)
                 })?;
+                if frame.stream != self.channel {
+                    return Err("unexpected stream".into());
+                }
                 match frame.kind {
-                    JSON => {
-                        let message: Value = serde_json::from_slice(&frame.data).map_err(error)?;
-                        if message["method"] == "session.signal" && frame.stream == 1 {
-                            (self.on_signal)(&message["params"]);
-                        }
-                    }
+                    JSON => self.signal(&frame)?,
                     OUTPUT => {
                         stdout
                             .write_all(&frame.data)
@@ -319,7 +343,7 @@ impl Client {
                     // In canonical mode VEOF first flushes pending bytes.
                     // A second VEOF on an empty line ends the reader.
                     let eof: &[u8] = if partial_line { &[4, 4] } else { &[4] };
-                    Frame::packet(1, INPUT, eof)
+                    Frame::packet(self.channel, INPUT, eof)
                         .write(&mut self.stream)
                         .map_err(error)?;
                     continue;
@@ -327,71 +351,22 @@ impl Client {
                 if count == 0
                     || (input[..count] == [0x1c] && (!running || unsafe { libc::isatty(0) } == 1))
                 {
-                    Frame::packet(1, END, &[])
+                    Frame::packet(self.channel, END, &[])
                         .write(&mut self.stream)
                         .map_err(error)?;
                     return Ok(0);
                 }
                 partial_line = !matches!(input[count - 1], b'\n' | b'\r' | 4);
-                Frame::packet(1, INPUT, &input[..count])
+                Frame::packet(self.channel, INPUT, &input[..count])
                     .write(&mut self.stream)
                     .map_err(error)?;
             }
             let next = terminal_size();
             if resize || next != size {
                 size = next;
-                Frame::packet(1, RESIZE, &size)
+                Frame::packet(self.channel, RESIZE, &size)
                     .write(&mut self.stream)
                     .map_err(error)?;
-            }
-        }
-    }
-}
-
-fn terminal_size() -> [u8; 8] {
-    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
-    unsafe {
-        libc::ioctl(1, libc::TIOCGWINSZ, &mut ws);
-    }
-    let mut size = [0; 8];
-    for (field, n) in size
-        .chunks_mut(2)
-        .zip([ws.ws_row, ws.ws_col, ws.ws_xpixel, ws.ws_ypixel])
-    {
-        field.copy_from_slice(&n.to_le_bytes());
-    }
-    if valid_size(&size) {
-        size
-    } else {
-        [24, 0, 80, 0, 0, 0, 0, 0]
-    }
-}
-
-struct Raw(Option<libc::termios>);
-impl Raw {
-    fn enter() -> Result<Self> {
-        unsafe {
-            if libc::isatty(0) != 1 {
-                return Ok(Self(None));
-            }
-            let mut old = std::mem::zeroed();
-            if libc::tcgetattr(0, &mut old) != 0 {
-                return Err(error(io::Error::last_os_error()));
-            }
-            let mut raw = old;
-            libc::cfmakeraw(&mut raw);
-            if libc::tcsetattr(0, libc::TCSANOW, &raw) != 0 {
-                return Err(error(io::Error::last_os_error()));
-            }
-            Ok(Self(Some(old)))
-        }
-    }
-}
-impl Drop for Raw {
-    fn drop(&mut self) {
-        if let Some(old) = &self.0 {
-            unsafe {
-                libc::tcsetattr(0, libc::TCSANOW, old);
             }
         }
     }

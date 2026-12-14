@@ -83,6 +83,8 @@ impl Connection {
                 return Err("session replaced; reconnect refused".into());
             }
         }
+        let lock = super::signals::gate(name);
+        let publishing = lock.lock().unwrap();
         let initial = super::signals::initial(&mut s)?;
         s.set_read_timeout(None).map_err(error)?;
         rt::write(&mut s, 7, &size)?;
@@ -107,6 +109,7 @@ impl Connection {
             Ok(json!({"attached":name,"signal":initial})),
         ))?;
         let subscription = super::signals::subscribe(name, n, self.tx.clone());
+        drop(publishing);
         if let Some(gate) = launch.as_mut()
             && gate.write_all(&[1]).is_err()
         {

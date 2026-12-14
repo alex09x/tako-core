@@ -8,6 +8,7 @@
 //! Blocking TRP client. No embedded broker or dependency on the macOS app.
 pub use tako_protocol as wire;
 mod client;
+mod terminal;
 pub use client::{Client, host_ok, ssh};
 pub mod agent;
 pub mod bench;

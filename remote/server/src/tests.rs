@@ -6,6 +6,14 @@
 // SPDX-License-Identifier: MIT
 
 #[test]
+fn attach_and_status_updates_share_a_gate_only_within_a_session() {
+    let attach = super::signals::gate("a");
+    let _guard = attach.lock().unwrap();
+    assert!(super::signals::gate("a").try_lock().is_err());
+    assert!(super::signals::gate("b").try_lock().is_ok());
+}
+
+#[test]
 fn only_supported_status_and_progress_are_mirrored() {
     assert_eq!(
         super::signals::labels(b"tako=remote status=working progress=42"),

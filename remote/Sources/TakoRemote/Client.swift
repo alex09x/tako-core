@@ -46,6 +46,13 @@ public final class TRPClient {
     private var decoder = TRPDecoder()
     private var pending: [TRPFrame] = []
     private var id: UInt64 = 0
+    private var channel: UInt32 = 0
+
+    private func nextChannel() throws -> UInt32 {
+        guard !attached, channel < .max else { throw TRPError.invalidPayload }
+        channel += 1
+        return channel
+    }
     public private(set) var hello: RemoteHello?
     public private(set) var attached = false
 
@@ -73,7 +80,7 @@ public final class TRPClient {
             guard identity.name == name, let created = identity.created else { throw TRPError.invalidPayload }
             p["identity"] = ["pid":identity.pid,"created":created] as [String:Any]
         }
-        let result: RemoteAttachment = try request("session.attach", p, stream: 1)
+        let result: RemoteAttachment = try request("session.attach", p, stream: nextChannel())
         attached = true
         return result
     }
@@ -81,7 +88,7 @@ public final class TRPClient {
     public func run(_ name: String, argv: [String], size: TerminalSize) throws -> RemoteAttachment {
         guard !argv.isEmpty else { throw TRPError.invalidPayload }
         let result: RemoteAttachment = try request("session.run",
-            ["name":name,"argv":argv,"size":size.bytes], stream: 1)
+            ["name":name,"argv":argv,"size":size.bytes], stream: nextChannel())
         attached = true
         return result
     }
@@ -93,14 +100,14 @@ public final class TRPClient {
     public func receive() throws -> TRPFrame {
         guard attached else { throw TRPError.invalidReply }
         let frame = try read()
-        guard frame.stream == 1 else { throw TRPError.invalidReply }
+        guard frame.stream == channel else { throw TRPError.invalidReply }
         if frame.kind == .end { attached = false }
         return frame
     }
 
     private func write(_ kind: TRPFrame.Kind, _ data: Data) throws {
         guard attached else { throw TRPError.invalidPayload }
-        try output.write(contentsOf: TRPFrame(kind, stream: 1, payload: data).encoded)
+        try output.write(contentsOf: TRPFrame(kind, stream: channel, payload: data).encoded)
     }
 
     private func read() throws -> TRPFrame {

@@ -75,11 +75,22 @@ final class ClientTests: XCTestCase {
         }
         try client.detach()
         while client.attached {_ = try client.receive()}
+        _ = try client.attach("swift",size:size,identity:s)
+        try client.send(Data("again\n".utf8))
+        var second = Data()
+        while !String(decoding:second,as:UTF8.self).contains("again") {
+            let frame = try client.receive()
+            XCTAssertEqual(frame.stream, 2)
+            if frame.kind == .output { second.append(frame.payload) }
+        }
+        try client.detach()
+        while client.attached { _ = try client.receive() }
         XCTAssertTrue(try client.snapshot("swift").text.contains("from-swift"))
         XCTAssertEqual(try client.close("swift").closed,"swift")
         _ = try client.run("exit",argv:["/bin/sh","-c","exit 37"],size:size)
         var last: TRPFrame?
         while client.attached { last = try client.receive() }
         XCTAssertEqual(last?.payload,Data([37]))
+        XCTAssertEqual(last?.stream,3)
     }
 }
