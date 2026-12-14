@@ -1,0 +1,19 @@
+{
+  "hook_field": "tako-status",
+  "hooks": {
+    "PreInvocation": [
+      {
+        "command": "",
+        "timeout": 5,
+        "type": "command"
+      }
+    ],
+    "Stop": [
+      {
+        "command": "",
+        "timeout": 5,
+        "type": "command"
+      }
+    ]
+  }
+}

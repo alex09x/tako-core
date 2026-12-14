@@ -12,6 +12,7 @@ The terminal engine behind [Tako](https://github.com/alex09x/tako), as a library
 | **`tako_core`** | The engine, in Rust. It parses what a program writes, keeps the screen and scrollback, and encodes keys and mouse input. It draws nothing and starts no processes. | the root crate, `src/` |
 | **`TakoCoreUI`** | Swift views drawn with Metal: `TakoTerminalNSView` (AppKit) and `TakoTerminalView` (UIKit). The engine comes in as a prebuilt `TakoCore.xcframework`. | the root `Package.swift`, `swift/Sources/TakoCoreUI` |
 | **`tako-session`** | One small daemon per session owns the PTY and the screen. Clients attach, detach and come back to the same screen, across window closes and app relaunches. | [`tako-session/`](tako-session/README.md) |
+| **Tako Remote** | A host broker, a Rust client and a Swift client for persistent terminal sessions over SSH. | [SDKs and server](remote/README.md) · [TRP 1 draft](docs/trp-v1.md) |
 
 The engine supports:
 
@@ -32,7 +33,7 @@ Details, limits and the versioning rules are in [docs/takocore.md](docs/takocore
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/alex09x/tako-core", exact: "0.1.3"),
+    .package(url: "https://github.com/alex09x/tako-core", exact: "0.2.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -47,7 +48,7 @@ SwiftPM downloads `TakoCore.xcframework` from the release and checks it against 
 
 ```toml
 [dependencies]
-tako-core = { git = "https://github.com/alex09x/tako-core", tag = "v0.1.3" }
+tako-core = { git = "https://github.com/alex09x/tako-core", tag = "v0.2.0" }
 ```
 
 ```rust

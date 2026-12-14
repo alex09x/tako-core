@@ -1,0 +1,84 @@
+# Tako Remote
+
+This directory in tako-core owns the [TRP 1 specification](../docs/trp-v1.md),
+[wire examples](tests/trp-v1-vectors.json), server, client libraries and
+[service templates](services/). The existing [tako-session](../tako-session/)
+process owns each PTY. Its private protocol 3 is separate from TRP.
+
+## Install the host tools
+
+The [0.2.0 release](https://github.com/alex09x/tako-core/releases/tag/v0.2.0)
+includes a pair of executables for each platform. Choose macOS arm64,
+Linux x86_64 or Linux arm64. Check the archive against `SHA256SUMS` before
+extracting it. Keep both files in the same directory. The SSH bridge
+expects `~/.local/bin/tako` and `~/.local/bin/tako-session` on the host.
+Check for existing commands before installing. Start with `tako server status`
+to check for a running broker or `tako server start` to start one.
+
+The remote crates use a small Cargo workspace with a separate lockfile. A host
+build does not compile the GUI or the terminal engine when using a released
+session runtime. From this directory build the server with
+`cargo build --locked --release -p tako-server`. Install the resulting
+`target/release/tako-server` as `~/.local/bin/tako` on an SSH host or as
+`tako-server` next to a local client. Put the matching `tako-session`
+executable beside it. The app bundle keeps both helpers in Contents/Helpers
+and uses the legacy name zmx for the runtime.
+
+## Rust
+
+Depend on the client alone with
+`tako-client = { path = "../tako-core/remote/client" }` (adjust the relative
+path to the consumer manifest). The protocol crate provides the framing API.
+The client does not link the broker. A terminal client can connect through
+OpenSSH or to a local broker. Interactive attach owns the calling terminal
+until detach or disconnect.
+
+```rust
+use tako_client::Client;
+
+fn main() -> Result<(), String> {
+    let mut host = Client::open(Some("build-mac"), true)?;
+    println!("{}", host.list()?);
+    Ok(())
+}
+```
+
+Use a separate client for control requests during attachment. The high-level
+client uses one interactive stream. The server also handles independent
+streams from a custom multiplexer. A single SSH master can carry several TRP
+connections.
+
+## Swift
+
+The root Swift package exposes `TakoRemote` from version 0.2.0.
+For a standalone local build, point SwiftPM at `tako-core/remote`.
+The library uses Foundation and has no AppKit dependency.
+A caller can use `RemoteCLI` with the installed app CLI or run TRP directly
+over connected handles. The example assumes the caller started SSH with
+the fixed bridge command documented in TRP 1 and owns the subprocess.
+Use a background thread, serialize calls and close the handles on cancellation.
+
+```swift
+import Foundation
+import TakoRemote
+
+func sessions(stdout: FileHandle, stdin: FileHandle) throws -> [RemoteSession] {
+    let client = try TRPClient(read: stdout, write: stdin)
+    return try client.list()
+}
+```
+
+Use `attach` or `run` to open one interactive stream. Process `receive()`
+frames until END. To detach, send `detach()` and wait for END. Create a
+fresh client after a transport failure. Do not replay input or retry run.
+
+## Focused checks
+
+- Rust wire and client tests: `cargo test --locked --lib --bins`.
+- Set `TAKO_TEST_SESSION` to an absolute protocol 3 executable path.
+  Run `cargo test --locked -p tako-server --test remote_sessions -- --ignored`.
+- For the Swift interoperability test set `TAKO_TEST_SERVER` to the full
+  path to the Rust test server binary and keep `TAKO_TEST_SESSION` set.
+  Run `swift test --filter ClientTests`. Without a server the live test skips.
+- The opt-in scale test creates up to 500 PTYs. See the app's operator guide
+  for sizing. Never run it on a host without enough spare PTYs and processes.

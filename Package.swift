@@ -28,6 +28,7 @@ let package = Package(
     ],
     products: [
         .library(name: "TakoCoreUI", targets: ["TakoCoreUI"]),
+        .library(name: "TakoRemote", targets: ["TakoRemote"]),
     ],
     targets: [
         // This repository's own tests set TAKOCORE_LOCAL_XCFRAMEWORK=1 and link
@@ -40,9 +41,10 @@ let package = Package(
                 // The Rust engine for macOS arm64, iOS device and iOS Simulator,
                 // published as a release asset rather than committed. Both values
                 // are rewritten by scripts/package-xcframework.sh.
-                url: "https://github.com/alex09x/tako-core/releases/download/v0.1.3/TakoCore.xcframework.zip",
-                checksum: "86911e28bc78497983d01a5b47907d1526596fb7b4e628a49fcb2082f2775906"
+                url: "https://github.com/alex09x/tako-core/releases/download/v0.2.0/TakoCore.xcframework.zip",
+                checksum: "19eb821b9fb6009f6f52a0737f6b61c99f9b2c88acde60b16c085a2e80634c99"
             ),
+        .target(name: "TakoRemote", path: "remote/Sources/TakoRemote"),
         .target(
             name: "TakoCoreUI",
             dependencies: ["TakoCoreXCFramework"],

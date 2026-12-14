@@ -1,0 +1,29 @@
+{
+  "hook_field": "hooks",
+  "hooks": {
+    "BeforeAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
