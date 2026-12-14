@@ -1,6 +1,8 @@
 # tako-core
 
-The terminal engine behind [Tako](https://github.com/alex09x/tako), as a library: a Rust VT core, a Metal terminal view for macOS and iOS, and a session runtime that keeps shells alive when the window goes away.
+[Tako](https://github.com/alex09x/tako) uses this Rust engine to interpret terminal output and draw it through a Metal view on macOS and iOS. With Tako Remote, a shell can keep running on a Mac or Linux host while your laptop disconnects.
+
+[Tako Remote quick start](#tako-remote) · [TRP 1 specification (Draft 1)](docs/trp-v1.md) · [Rust and Swift SDKs](remote/README.md) · [Downloads](https://github.com/alex09x/tako-core/releases)
 
 [![CI](https://github.com/alex09x/tako-core/actions/workflows/ci.yml/badge.svg)](https://github.com/alex09x/tako-core/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -27,7 +29,36 @@ The engine supports:
 
 Details, limits and the versioning rules are in [docs/takocore.md](docs/takocore.md). Which escape sequences are supported and why: [docs/escape-sequence-policy.md](docs/escape-sequence-policy.md).
 
-## Use it
+## Tako Remote
+
+Download the [host tools](https://github.com/alex09x/tako-core/releases/tag/v0.2.0) for macOS arm64, Linux x86_64 or Linux arm64. Verify the archive against `SHA256SUMS`. On the host, put the matching `tako` and `tako-session` executables together in `~/.local/bin`. On the client, use the `tako` command from the archive for your platform. Check for an existing command before installing.
+
+If `ssh build-mac` already works, try a persistent shell.
+
+```sh
+tako remote create build-mac demo -- /bin/sh
+tako remote list build-mac
+tako remote attach build-mac demo --reconnect
+```
+
+Press **Ctrl+\\** to detach. The shell keeps running. Attach again to pick up where you left off, or inspect the screen without taking control.
+
+```sh
+tako remote snapshot build-mac demo
+tako remote close build-mac demo
+```
+
+The last command ends the session. Only one interactive client can control a session at a time. A host reboot ends its processes.
+
+### How the protocol works
+
+SSH authenticates the connection and carries [Tako Remote Protocol 1](docs/trp-v1.md). The host starts a broker on demand. Each `tako-session` process owns a PTY and keeps the screen current while the client is away. On reconnect the client receives terminal sequences that restore the screen, then live output. Agent status and progress travel separately.
+
+TRP uses a 12-byte header, JSON-RPC for control and binary frames for input, output and resize. The sender batches output per stream up to 32 KiB with a 500 µs target. The first output after idle and replies to input bypass the batching delay. The [local PTY protocol](docs/session-protocol.md) stays at version 3.
+
+Client authors can start with the [Rust and Swift examples](remote/README.md), [method reference](docs/trp-v1.md#method-reference) and [wire test vectors](remote/tests/trp-v1-vectors.json). The Swift package exports `TakoRemote`. Rust clients depend on `tako-client`. TRP 1 is a draft.
+
+## Use the engine
 
 ### Swift (macOS 14+, iOS 17+, Apple silicon)
 
@@ -85,14 +116,14 @@ The commands, environment variables and behaviour are described in [tako-session
 
 | Tag | Contains |
 | --- | --- |
-| `vX.Y.Z` | The Swift package and the Rust crate. `TakoCore.xcframework.zip` holds macOS arm64, iOS and iOS Simulator slices. |
+| `vX.Y.Z` | Swift and Rust libraries, the XCFramework for macOS arm64, iOS and iOS Simulator, and from 0.2.0 the Tako Remote host archives. |
 | `session-vX.Y.Z` | The `tako-session` binaries, built by [`release-session.yml`](.github/workflows/release-session.yml) when the tag is pushed. |
 
 To cut an engine release, run `scripts/package-xcframework.sh vX.Y.Z`. It builds the xcframework, regenerates `swift/Sources/TakoCoreUI/Generated/tako_core.swift`, and writes the release URL and checksum into `Package.swift`. Commit those changes, tag the commit, and attach `target/TakoCore.xcframework.zip` to the release. A session release is a `session-vX.Y.Z` tag on a commit whose `tako-session/Cargo.toml` has that version.
 
 ## Develop
 
-Builds and tests go through [Mitts](https://mittsbuild.com), not cargo.
+Use [Mitts](https://mittsbuild.com) for the engine. The [remote workspace](remote/README.md#focused-checks) has its own Cargo lockfile and a standalone Swift package.
 
 | What | Command |
 | --- | --- |
@@ -106,6 +137,7 @@ Builds and tests go through [Mitts](https://mittsbuild.com), not cargo.
 Every pull request runs these on GitHub Actions:
 - the lints;
 - the engine and session tests on macOS arm64 and Linux x86_64;
+- TRP framing and live PTY tests on macOS arm64, Linux x86_64 and Linux arm64, plus Swift client interoperability on macOS;
 - a session benchmark gate on Linux;
 - the TakoCoreUI tests on macOS;
 - an iOS Simulator build and test run.

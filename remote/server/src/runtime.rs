@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -123,6 +123,30 @@ pub fn create(name: &str, params: &Value) -> Result<Value> {
     create_inner(name, params, None)
 }
 
+// Protocol 3 deliberately leaves the socket pathname on exit. Only the
+// broker creates sessions in this private directory, under the name lock.
+fn reclaim_refused_socket(name: &str) -> Result<()> {
+    let path = directory()?.join("s").join(name);
+    let before = match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(error(e)),
+        Ok(meta) => meta,
+    };
+    if !before.file_type().is_socket() || before.uid() != unsafe { libc::geteuid() } {
+        return Err("session path is occupied".into());
+    }
+    match UnixStream::connect(&path) {
+        Ok(_) => return Err("session already exists".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => (),
+        Err(e) => return Err(error(e)),
+    }
+    let after = path.symlink_metadata().map_err(error)?;
+    if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
+        return Err("session changed during creation".into());
+    }
+    fs::remove_file(path).map_err(error)
+}
+
 pub fn create_inner(
     name: &str,
     params: &Value,
@@ -141,6 +165,8 @@ pub fn create_inner(
         return Err("empty executable".into());
     }
     let mut cmd = Command::new(executable()?);
+    let _creation = lock(&directory()?.join(format!("create-{name}")))?;
+    reclaim_refused_socket(name)?;
     if let Some(path) = params["cwd"].as_str() {
         if !Path::new(path).is_absolute() {
             return Err("working directory must be absolute".into());

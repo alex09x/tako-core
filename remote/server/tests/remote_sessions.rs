@@ -20,6 +20,9 @@ struct Fixture(PathBuf);
 #[path = "common/attach_signal.rs"]
 mod attach_signal;
 
+#[path = "common/reuse.rs"]
+mod reuse;
+
 impl Fixture {
     fn new() -> Self {
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
