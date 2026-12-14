@@ -98,16 +98,20 @@ println!("{}", term.dump());
 
 ### tako-session
 
-Prebuilt binaries for macOS arm64 and Linux x86_64 are on the [`session-v*` releases](https://github.com/alex09x/tako-core/releases), each with a `.sha256` file:
+The [current host archives](https://github.com/alex09x/tako-core/releases/tag/v0.2.0) include `tako-session` for macOS arm64, Linux x86_64 and Linux arm64. On an Apple silicon Mac, run the following in a new directory. The example verifies the archive and runs the bundled tool without replacing an existing installation.
 
 ```sh
-curl -fLO https://github.com/alex09x/tako-core/releases/download/session-v0.1.0/tako-session-macos-arm64
-curl -fLO https://github.com/alex09x/tako-core/releases/download/session-v0.1.0/tako-session-macos-arm64.sha256
-shasum -a 256 -c tako-session-macos-arm64.sha256
-install -m 755 tako-session-macos-arm64 ~/.local/bin/tako-session
+set -e
+release=https://github.com/alex09x/tako-core/releases/download/v0.2.0
+archive=tako-remote-0.2.0-macos-arm64.zip
+curl -fLO "$release/$archive"
+curl -fLO "$release/SHA256SUMS"
+awk -v name="$archive" '$2 == name' SHA256SUMS | shasum -a 256 -c -
+ditto -xk "$archive" .
+cd "${archive%.zip}"
 
-tako-session attach dev      # a shell that survives the terminal; ctrl+\ detaches
-tako-session list
+./tako-session attach dev      # a shell that survives the terminal; ctrl+\ detaches
+./tako-session list
 ```
 
 The commands, environment variables and behaviour are described in [tako-session/README.md](tako-session/README.md). The wire protocol is in [docs/session-protocol.md](docs/session-protocol.md).
@@ -116,7 +120,7 @@ The commands, environment variables and behaviour are described in [tako-session
 
 | Tag | Contains |
 | --- | --- |
-| `vX.Y.Z` | Swift and Rust libraries, the XCFramework for macOS arm64, iOS and iOS Simulator, and from 0.2.0 the Tako Remote host archives. |
+| `vX.Y.Z` | Swift and Rust libraries, the XCFramework for macOS arm64, iOS and iOS Simulator, and the Tako Remote host archives. |
 | `session-vX.Y.Z` | The `tako-session` binaries, built by [`release-session.yml`](.github/workflows/release-session.yml) when the tag is pushed. |
 
 To cut an engine release, run `scripts/package-xcframework.sh vX.Y.Z`. It builds the xcframework, regenerates `swift/Sources/TakoCoreUI/Generated/tako_core.swift`, and writes the release URL and checksum into `Package.swift`. Commit those changes, tag the commit, and attach `target/TakoCore.xcframework.zip` to the release. A session release is a `session-vX.Y.Z` tag on a commit whose `tako-session/Cargo.toml` has that version.
@@ -127,6 +131,7 @@ Use [Mitts](https://mittsbuild.com) for the engine. The [remote workspace](remot
 
 | What | Command |
 | --- | --- |
+| README release links and examples (Python 3.11+) | `python3 scripts/check_readme_versions.py` |
 | Engine and session tests | `mitts test --workspace --features pty,ssh` |
 | Lints | `mitts fmt --all --check`, `mitts clippy --workspace --all-targets --features pty,ssh -- -D warnings` |
 | TakoCoreUI tests on macOS | `scripts/swift-test.sh` |

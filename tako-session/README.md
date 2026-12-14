@@ -11,7 +11,7 @@ mitts build --release -p tako-session      # -> target/release/tako-session
 install -m 755 target/release/tako-session ~/.local/bin/
 ```
 
-It needs only libc. It builds and is tested on macOS (arm64) and Linux (x86_64).
+It needs only libc. The [host archives](../README.md#tako-session) include tested builds for macOS arm64, Linux x86_64 and Linux arm64.
 
 ## Use
 

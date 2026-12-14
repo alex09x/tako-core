@@ -1,0 +1,41 @@
+# tako-core — release documentation checks
+# Copyright (c) 2026 Alexander Panasenko
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+# Project: https://github.com/alex09x/tako-core
+# SPDX-License-Identifier: MIT
+name: README release examples
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  schedule:
+    - cron: "15 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  examples:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
+      - name: Validate install examples against the candidate
+        run: |
+          python3 scripts/check_readme_versions.py
+          python3 -m unittest discover -s scripts -p test_readme_versions.py
+      - name: Compare main with the latest published SDK and assets
+        if: github.event_name == 'release' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/latest.json"
+          python3 scripts/check_readme_versions.py --release-json "$RUNNER_TEMP/latest.json"

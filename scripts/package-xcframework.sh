@@ -14,6 +14,8 @@ VERSION="${1:?usage: $0 <version tag, e.g. v0.2.0>}"
 REPO="${TAKO_GITHUB_REPO:-alex09x/tako-core}"
 cd "$(dirname "$0")/.."
 
+python3 scripts/check_readme_versions.py --tag "$VERSION" --before-packaging
+
 ./scripts/build-xcframework.sh
 rm -f target/TakoCore.xcframework.zip
 ditto -c -k --sequesterRsrc --keepParent TakoCore.xcframework target/TakoCore.xcframework.zip
@@ -25,3 +27,4 @@ perl -0pi -e "s#url: \"[^\"]*TakoCore\.xcframework\.zip\"#url: \"$URL\"#; s#chec
 echo "zip:      target/TakoCore.xcframework.zip"
 echo "url:      $URL"
 echo "checksum: $SUM"
+python3 scripts/check_readme_versions.py --tag "$VERSION"
