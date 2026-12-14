@@ -21,6 +21,7 @@ pub struct Client {
     child: Option<Child>,
     id: u64,
     channel: u32,
+    attached: bool,
     pub hello: Value,
     pub lost: bool,
     on_signal: fn(&Value),
@@ -147,6 +148,7 @@ impl Client {
             child,
             id: 0,
             channel: 0,
+            attached: false,
             hello: Value::Null,
             lost: false,
             on_signal: |_| {},
@@ -159,6 +161,9 @@ impl Client {
     }
 
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        if self.attached {
+            return Err("stream active: use another client or drain through END".into());
+        }
         self.id += 1;
         let n = if matches!(method, "session.attach" | "session.run") {
             self.channel = self
@@ -186,16 +191,24 @@ impl Client {
         if let Some(msg) = value["error"]["message"].as_str() {
             return Err(msg.to_owned());
         }
-        value.get("result").cloned().ok_or("missing result".into())
+        let result = value.get("result").cloned().ok_or("missing result")?;
+        self.attached = n != 0;
+        Ok(result)
     }
 
     pub fn input(&mut self, data: &[u8]) -> Result<()> {
+        if !self.attached {
+            return Err("no active terminal".into());
+        }
         Frame::packet(self.channel, INPUT, data)
             .write(&mut self.stream)
             .map_err(error)
     }
 
     pub fn output(&mut self) -> Result<Vec<u8>> {
+        if !self.attached {
+            return Err("no active terminal".into());
+        }
         loop {
             let frame = Frame::read(&mut self.stream).map_err(error)?;
             if frame.stream != self.channel {
@@ -205,7 +218,10 @@ impl Client {
                 OUTPUT => return Ok(frame.data),
                 RESIZE => return Ok(Vec::new()),
                 JSON => self.signal(&frame)?,
-                END => return Err("session ended".into()),
+                END => {
+                    self.attached = false;
+                    return Err("session ended".into());
+                }
                 _ => return Err("unexpected stream response".into()),
             }
         }
@@ -315,6 +331,9 @@ impl Client {
                 })?;
                 if frame.stream != self.channel {
                     return Err("unexpected stream".into());
+                }
+                if frame.kind == END {
+                    self.attached = false;
                 }
                 match frame.kind {
                     JSON => self.signal(&frame)?,
