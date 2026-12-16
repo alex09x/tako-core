@@ -48,6 +48,7 @@ impl Terminal {
     /// Placements intersecting the viewport and their signed row offsets.
     /// A negative offset keeps the top of a partially visible image outside
     /// the viewport, where the renderer clips it rather than rescaling it.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn viewport_graphics_placements(&self) -> Vec<(GraphicsPlacement, i32)> {
         let top = self
             .graphics_live_top()

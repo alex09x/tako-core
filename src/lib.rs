@@ -8,9 +8,11 @@
  * SPDX-License-Identifier: MIT
  */
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod capi;
 pub mod charset;
 pub mod cursor_style;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ffi;
 pub mod graphics;
 pub mod grid;
@@ -30,4 +32,8 @@ pub mod tabstops;
 pub mod terminal;
 pub mod title_stack;
 
+#[cfg(not(target_arch = "wasm32"))]
 uniffi::setup_scaffolding!();
+
+#[cfg(target_arch = "wasm32")]
+mod web;

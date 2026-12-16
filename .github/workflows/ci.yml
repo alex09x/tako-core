@@ -28,6 +28,26 @@ env:
   MITTS_VERSION: "0.5.7"
 
 jobs:
+  web:
+    name: Tako Web (Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: "1.97.1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+      - run: sh web/build.sh
+      - name: Exercise the packaged browser component
+        run: |
+          python3 -m venv "$RUNNER_TEMP/browser"
+          source "$RUNNER_TEMP/browser/bin/activate"
+          pip install playwright==1.55.0
+          playwright install --with-deps chromium --only-shell
+          python web/test_browser.py
+
   remote:
     name: TRP and real PTYs (${{ matrix.os }})
     strategy:

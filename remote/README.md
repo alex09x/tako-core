@@ -7,7 +7,7 @@ process owns each PTY. Its private protocol 3 is separate from TRP.
 
 ## Install the host tools
 
-The [0.2.2 release](https://github.com/alex09x/tako-core/releases/tag/v0.2.2)
+The [0.3.0 release](https://github.com/alex09x/tako-core/releases/tag/v0.3.0)
 includes a pair of executables for each platform. Choose macOS arm64,
 Linux x86_64 or Linux arm64. Check the archive against `SHA256SUMS` before
 extracting it. Keep both files in the same directory. The SSH bridge

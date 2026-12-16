@@ -1,0 +1,32 @@
+<!doctype html>
+<!--
+tako-core — Tako Web
+Copyright (c) 2026 Alexander Panasenko
+Contact: alex@prod.codes
+Author: https://prod.codes/about/
+Project: https://github.com/alex09x/tako-core
+SPDX-License-Identifier: MIT
+
+-->
+<meta charset="utf-8">
+<title>Tako Web · local echo</title>
+<style>
+  body { background:#0f131b; color:#e2e8f0; margin:4vw; font:16px system-ui }
+  main { overflow:auto; border:1px solid #49566c; max-width:fit-content; padding:1rem }
+</style>
+<h1>Tako Web</h1>
+<p>Click the terminal and type. This example echoes input locally. It runs no commands.</p>
+<main></main>
+<script type="module">
+  import {createTerminal} from "./tako-web.js";
+  const term = await createTerminal(document.querySelector("main"), {
+    onInput(bytes) {
+      if (bytes.length === 1 && bytes[0] === 13) write("\r\n$ ");
+      else if (bytes.length === 1 && bytes[0] === 127) write("\b \b");
+      else term.feed(bytes);
+    }
+  });
+  function write(text) { term.feed(new TextEncoder().encode(text)); }
+  write("\x1b[36mTako Web\x1b[0m\r\n$ ");
+  term.focus();
+</script>

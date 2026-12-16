@@ -5,7 +5,7 @@ exclude = ["fuzz", "remote"]
 
 [package]
 name = "tako-core"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 description = "A VT terminal engine: parser, screen and scrollback, input encoding, kitty keyboard and graphics, with Swift bindings"
@@ -40,15 +40,17 @@ base64 = "0.22.1"
 bitflags = "2.13.1"
 flate2 = "1.1.9"
 eframe = { version = "0.28", optional = true }
-libc = "0.2.189"
 smallvec = "1.15.2"
 thiserror = "2"
 unicode-normalization = "0.1"
 unicode-segmentation = "1.13"
 unicode-width = "0.2.2"
-uniffi = "0.32.0"
 russh = { version = "0.62", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+libc = "0.2.189"
+uniffi = "0.32.0"
 
 [dev-dependencies]
 criterion = "0.5"
