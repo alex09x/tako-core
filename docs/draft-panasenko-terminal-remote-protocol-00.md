@@ -603,12 +603,12 @@ it. In any other case, and whenever the server prefers it, the answer is
 The offset is the state of an emulator, including its position inside an
 unfinished control sequence. A client that has reset the emulator, printed
 into it or dropped output in any way MUST NOT ask for a delta. The same
-applies if the emulator has changed its size and the session may not know:
-
-* after a change while there was no connection. A smaller screen can lose
-  text, so this holds even if the old size is back;
-* after a RESIZE, until `session.accepted` covers input that was sent after
-  it ({{input}}).
+applies if the emulator has changed its size since the client asked for its
+last full restore, with or without a connection. A smaller screen can lose
+text, even if the old size comes back. Output that was on its way during
+the change was written for the old size but drawn at the new one, and the
+server does not learn of that. A later message such as `session.accepted`
+therefore does not make a delta safe again.
 
 Such a client can send an offset the session cannot have reached,
 18446744073709551615, to get a full restore and remain the same writer.

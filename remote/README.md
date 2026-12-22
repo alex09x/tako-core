@@ -112,8 +112,8 @@ runs the interactive attach with `Options`. To drive a stream yourself, send
 modes your terminal has in `modes`. The `tako` command cannot know what the
 terminal it runs in has, and sends none. After a
 refused call, `refusal` has the error code. To return with `resume` after the
-terminal was reset, or changed its size without the session knowing, pass the
-`outputOffset` 18446744073709551615 and draw the whole screen that comes.
+terminal was reset, or has changed its size since the last whole screen, pass
+the `outputOffset` 18446744073709551615 and draw the whole screen that comes.
 
 ## Swift
 

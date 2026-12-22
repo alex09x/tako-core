@@ -7,6 +7,7 @@
 
 //! The command line client on a real terminal: session "two" is the
 //! terminal in which `tako` attaches to session "one".
+use super::peer::Peer;
 use super::*;
 use std::time::Instant;
 
@@ -41,6 +42,40 @@ fn attached(f: &Fixture) -> (UnixStream, u32) {
     );
     assert!(reply["error"].is_null(), "{reply}");
     (s, 1)
+}
+
+/// The terminal of session "two", this wide.
+fn terminal(f: &Fixture, columns: u16) -> Peer {
+    let mut p = Peer::new(f);
+    let size = json!({"rows":24,"columns":columns});
+    let params = json!({"name":"two","size":size,"accepted":true});
+    p.ok(1, "session.attach", params);
+    p.event(1, "session.ready");
+    p
+}
+
+/// Changes the width and types something. A size is applied before what
+/// follows it on the stream is accepted.
+fn resize(p: &mut Peer, columns: u8, typed: &[u8]) {
+    frame(&mut p.s, 1, 3, &[24, 0, columns, 0, 0, 0, 0, 0]);
+    p.input(1, typed);
+    p.event(1, "session.accepted");
+}
+
+/// Attaches to "one" on a terminal of 80 columns and waits for `text`.
+/// Returns the terminal, and what sends a signal to the client.
+fn attach_one(f: &Fixture, text: &str) -> (Peer, impl Fn(i32) + use<>) {
+    let (dir, pid) = (f.0.display(), f.0.join("pid"));
+    let attach = format!("exec {dir}/tako session attach one --reconnect");
+    let script = format!("read go; echo $$ > {}; {attach}", pid.display());
+    f.ok(&["session", "create", "two", "--", "/bin/sh", "-c", &script]);
+    let mut p = terminal(f, 80);
+    p.input(1, b"\n");
+    p.output(1, text);
+    let pid: i32 = fs::read_to_string(pid).unwrap().trim().parse().unwrap();
+    // SAFETY: a signal to the client this test has started.
+    let client = move |signal| assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+    (p, client)
 }
 
 /// The numbers of whole "tick_N," marks on a screen, in order. A mark may
@@ -82,24 +117,7 @@ fn a_terminal_resized_without_a_connection_is_drawn_anew() {
     // Draws once, whatever happens to the size later.
     let script = "stty -echo; printf '\\033[?1049h\\033[5;60Hon-the-right'; read x";
     f.ok(&["session", "create", "one", "--", "/bin/sh", "-c", script]);
-    let (dir, pid) = (f.0.display(), f.0.join("pid"));
-    let attach = format!("exec {dir}/tako session attach one --reconnect");
-    let script = format!("read go; echo $$ > {}; {attach}", pid.display());
-    f.ok(&["session", "create", "two", "--", "/bin/sh", "-c", &script]);
-    let terminal = |columns: u16| {
-        let mut p = super::peer::Peer::new(&f);
-        let size = json!({"rows":24,"columns":columns});
-        let params = json!({"name":"two","size":size,"accepted":true});
-        p.ok(1, "session.attach", params);
-        p.event(1, "session.ready");
-        p
-    };
-    let mut p = terminal(80);
-    p.input(1, b"\n");
-    p.output(1, "on-the-right");
-    let pid: i32 = fs::read_to_string(pid).unwrap().trim().parse().unwrap();
-    // SAFETY: a signal to the client this test has started.
-    let client = |signal| assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+    let (_, client) = attach_one(&f, "on-the-right");
     // Stops the client between two connections, however slow this machine is.
     loop {
         f.command(&["server", "stop"]);
@@ -110,14 +128,39 @@ fn a_terminal_resized_without_a_connection_is_drawn_anew() {
         client(libc::SIGCONT);
     }
     f.ok(&["server", "start"]);
-    let mut p = terminal(40);
-    frame(&mut p.s, 1, 3, &super::peer::SIZE);
-    // A size is applied before what follows it on the stream is accepted.
-    p.input(1, b"-");
-    p.event(1, "session.accepted");
+    let mut p = terminal(&f, 40);
+    resize(&mut p, 80, b"-");
     p.pending(1);
     client(libc::SIGCONT);
     p.output(1, "on-the-right");
+}
+
+/// Output that was on its way while the window became wider is where the old
+/// width put it in the session, and somewhere else in the window. That the
+/// session has taken the new size and later input does not change it.
+#[test]
+#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
+fn a_terminal_resized_before_output_came_is_drawn_anew() {
+    let f = Fixture::new();
+    let go = f.0.join("go");
+    let script = format!(
+        "stty -echo; printf '\\033[?1049h\\033[?7lup'
+        until [ -e {} ]; do sleep 0.02; done; printf '\\033[5;95HX'
+        while read l; do printf '\\033[1;1H<%s>' $l; done",
+        go.display()
+    );
+    f.ok(&["session", "create", "one", "--", "/bin/sh", "-c", &script]);
+    let (mut p, client) = attach_one(&f, "up");
+    client(libc::SIGSTOP);
+    fs::write(&go, "").unwrap();
+    wait("the output", || screen(&f, "one").contains('X'));
+    resize(&mut p, 100, b"typed\n");
+    client(libc::SIGCONT);
+    p.output(1, "<typed>");
+    let column = |name| screen(&f, name).lines().find_map(|line| line.find('X'));
+    assert_eq!((column("one"), column("two")), (Some(79), Some(94)));
+    f.ok(&["server", "stop"]);
+    wait("the session's screen", || column("two") == Some(79));
 }
 
 #[test]

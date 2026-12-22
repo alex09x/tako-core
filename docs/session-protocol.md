@@ -210,7 +210,9 @@ the last epoch stops being valid.
 The daemon keeps the last 256 KiB of output for a client that resumes. A
 change of the size empties this buffer. Output with a query that the daemon
 has answered goes only to a client that sets flag 2. In all other cases the
-client gets a full restore. If the program has printed only a part of a
+client gets a full restore. A client whose terminal was reset, or has changed
+its size since the last full restore, asks for a new one with the offset
+2^64-1, which no session reaches. If the program has printed only a part of a
 control sequence or of a UTF-8 character, the restore ends with that part.
 
 The writer may have 256 KiB of input that the PTY has not accepted. The

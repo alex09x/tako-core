@@ -65,35 +65,28 @@ fn a_delta_continues_the_screen_and_a_full_restore_replaces_it() {
 }
 
 #[test]
-fn a_size_the_session_may_not_know_makes_the_screen_useless() {
-    let exact = |p: &Place| p.resume()["outputOffset"] == "110";
+fn a_terminal_that_changed_its_size_asks_for_a_whole_screen() {
     let mut p = typing();
-    assert!(!p.look(shape(80, 0), true) && exact(&p), "no change");
-    // The session is told. It knows when it has taken what is typed later.
-    assert!(p.look(shape(90, 1), true));
-    p.typed(b"f");
-    p.accept(&json!({"offset":"45"}));
-    assert!(!exact(&p), "typed before the change");
-    p.accept(&json!({"offset":"46"}));
-    assert!(exact(&p));
-
-    // Smaller for a moment: there is no new size to tell.
-    assert!(!p.look(shape(90, 3), true));
-    p.typed(b"g");
-    p.accept(&json!({"offset":"47"}));
-    assert!(!exact(&p));
-    p.begin(&reply("full", "2", true, "47"), false);
-    p.start(&json!({"offset":"110"}));
-    assert!(exact(&p), "drawn anew");
-
-    // Without a connection it makes no difference which size it has now.
-    for now in [shape(70, 4), shape(70, 6)] {
-        assert!(!p.look(now, false) && !exact(&p));
-        // The try fails, the terminal stays as it is.
-        assert!(!p.look(now, false) && !exact(&p));
-        p.begin(&reply("full", "3", true, "47"), false);
+    let exact = json!({"epoch":"1","outputOffset":"110"});
+    let whole = json!({"epoch":"1","outputOffset":u64::MAX.to_string()});
+    assert!(!p.look(shape(80, 0), true) && p.resume() == exact);
+    for (now, connected, told) in [
+        (shape(90, 1), true, true),
+        // Smaller for a moment: there is no new size to tell.
+        (shape(90, 3), true, false),
+        (shape(70, 4), false, false),
+        (shape(70, 6), false, false),
+    ] {
+        assert_eq!(p.look(now, connected), told, "{now:?}");
+        // Neither more output nor accepted input makes it exact again, and
+        // nor does a try to connect that fails.
+        p.shown(5);
+        p.typed(b"f");
+        p.accept(&json!({"offset":"46"}));
+        assert!(!p.look(now, false) && p.resume() == whole, "{now:?}");
+        p.begin(&reply("full", "1", true, "46"), false);
         p.start(&json!({"offset":"110"}));
-        assert!(exact(&p));
+        assert!(!p.look(now, true) && p.resume() == exact, "{now:?}");
     }
 }
 

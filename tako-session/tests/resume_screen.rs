@@ -21,11 +21,8 @@ use std::time::Duration;
 use tako_core::terminal::Terminal;
 use tako_session::ipc::{Attach, Attached, Tag, attach_flags as flag};
 
-/// Prints what it is told to. After a `!` it starts the screen anew first, as
-/// full-screen programs do when they hear of another size.
-const DRAW: &str = r#"stty -echo; while read -r l; do
-    [ "${l#!}" = "$l" ] || printf '\033[r\033[m\033[2J\033[H'
-    printf '%b' "${l#!}"; done"#;
+/// Prints what it is told to, and does not care about the size.
+const DRAW: &str = r#"stty -echo; while read -r l; do printf '%b' "$l"; done"#;
 const SIZES: [(u16, u16); 4] = [(24, 80), (24, 40), (10, 80), (30, 100)];
 
 struct Dice(u64);
@@ -93,7 +90,8 @@ struct Client {
     epoch: u64,
     /// The next byte of the output.
     offset: u64,
-    /// The session knows every size this terminal has had.
+    /// The terminal has the size it had when it got the last whole screen,
+    /// and has had no other since.
     exact: bool,
 }
 
@@ -128,9 +126,9 @@ fn attach(dir: &Dir, req: &Attach) -> (Peer, Attached, u64) {
 
 /// Has the program print something, and waits until it is there: a new
 /// title comes last, which changes nothing on the screen.
-fn draw(p: &mut Peer, anew: &str, what: &str, number: &mut u32) {
+fn draw(p: &mut Peer, what: &str, number: &mut u32) {
     *number += 1;
-    let text = format!("{anew}{number}{what}\\0033]2;<{number}>\\0007\n");
+    let text = format!("{number}{what}\\0033]2;<{number}>\\0007\n");
     p.send(Tag::INPUT, text.as_bytes());
     let mark = format!("<{number}>\x07");
     while !String::from_utf8_lossy(&p.output).contains(&mark) {
@@ -187,21 +185,16 @@ fn check(name: &str, prologue: &str) {
         );
 
         for _ in 0..dice.roll(4) {
-            let mut anew = "";
-            if dice.roll(3) == 0 {
+            draw(&mut p, &dice.drawing(), &mut drawings);
+            if dice.roll(4) == 0 {
+                // The drawing was made for the old size and is shown at the
+                // new one. The session may never hear of that size.
                 me.resize(SIZES[dice.roll(4)]);
                 let size = request(me.size.0, me.size.1, 0).size;
                 p.send(Tag::RESIZE, &size.encode());
-                if dice.roll(3) == 0 {
-                    break;
-                }
-                anew = "!";
             }
-            // The session has the size when it takes what is typed after it.
-            draw(&mut p, anew, &dice.drawing(), &mut drawings);
             let count = p.output.len();
             me.show(&mut p, count);
-            me.exact = true;
         }
         if dice.roll(2) == 0 {
             // The answer to this comes when nobody is there, or never.
@@ -213,7 +206,7 @@ fn check(name: &str, prologue: &str) {
             let size = SIZES[dice.roll(4)];
             let (mut other, _, _) = attach(&dir, &request(size.0, size.1, flag::TAKEOVER));
             if dice.roll(2) == 0 {
-                draw(&mut other, "", &dice.drawing(), &mut drawings);
+                draw(&mut other, &dice.drawing(), &mut drawings);
             }
             if dice.roll(2) == 0 {
                 // The size this client will find is the one it knows.
