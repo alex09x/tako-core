@@ -243,12 +243,14 @@ offer the connection carries exactly what the sections above describe.
 | `attach.takeover` | `takeover:true` with a `sessionId` replaces the present writer |
 | `attach.lease` | `lease:SECONDS` ends the stream after that much silence on the connection. `connection.ping` on stream 0 breaks the silence |
 | `terminal.replies` | `replies:"session"` and `terminal:{…}` let the session answer terminal queries. `session.terminal` on the stream updates the description |
+| `terminal.modes` | `modes:["bracketed-paste",…]` names what the client's terminal has. A program that uses another mode is not attached to it |
 | `session.id` | `sessionId` in records, attach and close. A name that now belongs to another session is refused |
 | `session.view` | `session.view` with `name` and `sessionId` opens a read-only stream |
 | `session.retain` | `retain:{seconds,screen}` in create keeps the exit status, and the screen if asked |
 | `metadata.v1` | `metadata.get`, `list`, `apply`, `watch` and `unwatch` on stream 0 |
 
-`attach.lease` and `terminal.replies` need `attach.ready`. `attach.resume`,
+`attach.lease`, `terminal.replies` and `terminal.modes` need `attach.ready`.
+With `attach.ready` a size in JSON is `{"rows":24,"columns":80}`. `attach.resume`,
 `attach.takeover` and `session.view` need `attach.ready` and `session.id`.
 Offsets, epochs and revisions are strings of decimal digits.
 

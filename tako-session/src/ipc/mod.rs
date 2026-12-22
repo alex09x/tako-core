@@ -32,6 +32,7 @@ pub use payload::{
 };
 pub use stream::{
     Attach, Attached, End, Exit, PROTOCOL, SessionId, Status, Verdict, attach_flags, decode_offset,
+    mode_bits,
 };
 pub use tag::Tag;
 

@@ -103,9 +103,6 @@ impl Connection {
         }
         let request = self.attach_request(params, viewer)?;
         let lease = self.lease(params)?;
-        if !viewer && !valid_size(&request.size) {
-            return Err(invalid("invalid PTY size"));
-        }
         let legacy_lock = if self.enabled("attach.ready") {
             None
         } else {
@@ -217,8 +214,7 @@ impl Connection {
             request.id = p4::parse_id(&params["sessionId"])?;
             return Ok(request);
         }
-        request.size = serde_json::from_value(params["size"].clone())
-            .map_err(|_| invalid("invalid PTY size"))?;
+        request.size = parse_size(&params["size"]).ok_or_else(|| invalid("invalid PTY size"))?;
         let resume = &params["resume"];
         if !resume.is_null() {
             self.need("attach.resume")?;
@@ -245,6 +241,10 @@ impl Connection {
         if !params["terminal"].is_null() {
             self.need("terminal.replies")?;
             request.terminal = p4::terminal(&params["terminal"])?;
+        }
+        if !params["modes"].is_null() {
+            self.need("terminal.modes")?;
+            request.modes = Some(p4::modes(&params["modes"])?);
         }
         if !params["sessionId"].is_null() {
             self.need("session.id")?;

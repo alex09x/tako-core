@@ -13,7 +13,7 @@ import Foundation
 public final class TRPClient {
     /// Everything a client may ask a newer server to turn on.
     public static let features = [
-        "attach.ready", "attach.resume", "attach.takeover", "attach.lease", "terminal.replies",
+        "attach.ready", "attach.resume", "attach.takeover", "attach.lease", "terminal.replies", "terminal.modes",
         "session.id", "session.view", "session.retain", "metadata.v1",
     ]
 
@@ -55,7 +55,8 @@ public final class TRPClient {
     /// whatever has the name now.
     func need(_ features: [String]) throws {
         guard let missing = features.first(where: { !enabled($0) }) else { return }
-        refusal = RemoteRefusal(code: "not_enabled", retriable: false, effects: "none", current: nil)
+        refusal = RemoteRefusal(code: "not_enabled", retriable: false, effects: "none", current: nil,
+                                missing: nil)
         throw TRPError.remote(-32000, "\(missing) was not enabled in hello")
     }
 
@@ -106,7 +107,7 @@ public final class TRPClient {
     }
 
     public func attach(_ name: String, size: TerminalSize, identity: RemoteSession? = nil) throws -> RemoteAttachment {
-        var p: [String: Any] = ["name":name,"size":size.bytes]
+        var p: [String: Any] = ["name":name,"size":json(size)]
         if let identity {
             guard identity.name == name, let created = identity.created else { throw TRPError.invalidPayload }
             p["identity"] = ["pid":identity.pid,"created":created] as [String:Any]
@@ -118,7 +119,7 @@ public final class TRPClient {
     public func attach(_ name: String, size: TerminalSize,
                        options: RemoteAttachOptions) throws -> RemoteAttachment {
         try need(options.needs)
-        let p: [String: Any] = ["name": name, "size": size.bytes]
+        let p: [String: Any] = ["name": name, "size": json(size)]
         return try open("session.attach", p.merging(options.object) { mine, _ in mine })
     }
 
@@ -130,7 +131,11 @@ public final class TRPClient {
 
     public func run(_ name: String, argv: [String], size: TerminalSize) throws -> RemoteAttachment {
         guard !argv.isEmpty else { throw TRPError.invalidPayload }
-        return try open("session.run", ["name":name,"argv":argv,"size":size.bytes])
+        return try open("session.run", ["name":name,"argv":argv,"size":json(size)])
+    }
+
+    private func json(_ size: TerminalSize) -> Any {
+        hello?.enabled?.contains("attach.ready") == true ? size.object : size.bytes
     }
 
     private func open(_ method: String, _ params: [String: Any]) throws -> RemoteAttachment {

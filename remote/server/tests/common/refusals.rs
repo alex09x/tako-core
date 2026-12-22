@@ -55,6 +55,7 @@ fn nothing_new_reaches_a_client_that_did_not_offer_it() {
         ("session.view", &["attach.ready", "session.id"]),
         ("attach.lease", &["attach.ready"]),
         ("terminal.replies", &["attach.ready"]),
+        ("terminal.modes", &["attach.ready"]),
     ] {
         for missing in needed {
             let offered: Vec<_> = ALL.iter().filter(|f| *f != missing).collect();
@@ -179,4 +180,43 @@ fn input_a_stuck_session_does_not_take_ends_the_stream() {
     assert_eq!(reason["reason"], "service_interruption");
     // The rest of the connection goes on.
     p.ok(0, "connection.ping", json!({}));
+}
+
+#[test]
+#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
+fn a_terminal_without_a_mode_in_use_is_refused_before_anything_changes() {
+    let f = Fixture::new();
+    let script = "stty -echo; printf '\\033[>1u\\033[?2004h\\033[?1006h'; echo up; \
+        while read l; do stty size; done";
+    f.ok(&["session", "create", "one", "--", "/bin/sh", "-c", script]);
+    let (mut writer, mut p) = (Peer::new(&f), Peer::new(&f));
+    let id = p.ok(0, "session.info", json!({"name":"one"}))["sessionId"].take();
+    let named = json!({"rows":24,"columns":80});
+    writer.ok(1, "session.attach", json!({"name":"one","size":named}));
+    writer.output(1, "up");
+    // Even a takeover: the writer has to survive a refusal.
+    let mut params = json!({"name":"one","sessionId":id,"takeover":true,
+        "size":{"rows":30,"columns":100},"modes":["bracketed-paste","later"]});
+    let refusal = p.refused(1, "session.attach", params.clone());
+    assert_eq!(refusal["code"], "unsupported_modes");
+    // SGR reports are on, but nothing reports the mouse.
+    assert_eq!(refusal["missing"], json!(["kitty-keyboard"]));
+    assert_eq!(refusal["effects"], "none");
+    writer.input(1, b"\n");
+    writer.output(1, "24 80");
+    for bad in [json!("bracketed-paste"), json!([1])] {
+        params["modes"] = bad;
+        let refusal = p.refused(1, "session.attach", params.clone());
+        assert_eq!(refusal["code"], "invalid_request");
+    }
+    params["modes"] = json!(["kitty-keyboard", "bracketed-paste"]);
+    let reply = p.ok(1, "session.attach", params.clone());
+    assert_eq!(
+        (&reply["rows"], &reply["columns"]),
+        (&json!(30), &json!(100))
+    );
+    assert_eq!(writer.ended(1).0, json!({"reason":"superseded"}));
+    // A client that does not say what its terminal can do is let in.
+    params.as_object_mut().unwrap().remove("modes");
+    writer.ok(2, "session.attach", params);
 }

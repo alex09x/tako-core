@@ -70,8 +70,11 @@ public struct TRPDecoder {
 
 public struct TerminalSize: Sendable {
     public let bytes: [UInt8]
+    /// With names, as a connection with `attach.ready` writes it.
+    let object: [String: Int]
     public init(rows: UInt16, columns: UInt16, width: UInt16 = 0, height: UInt16 = 0) throws {
         guard (1...4194304).contains(Int(rows) * Int(columns)) else { throw TRPError.invalidPayload }
+        object = ["rows": Int(rows), "columns": Int(columns), "width": Int(width), "height": Int(height)]
         bytes = [rows, columns, width, height].flatMap { [UInt8(truncatingIfNeeded: $0), UInt8($0 >> 8)] }
     }
 }

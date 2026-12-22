@@ -8,12 +8,13 @@
 //! A client that speaks TRP by hand and keeps everything it was sent.
 use super::*;
 
-pub const ALL: [&str; 9] = [
+pub const ALL: [&str; 10] = [
     "attach.ready",
     "attach.resume",
     "attach.takeover",
     "attach.lease",
     "terminal.replies",
+    "terminal.modes",
     "session.id",
     "session.view",
     "session.retain",

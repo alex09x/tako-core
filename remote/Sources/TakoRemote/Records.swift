@@ -81,6 +81,9 @@ public struct RemoteRefusal: Decodable, Equatable, Sendable {
     public let effects: String
     /// With "conflict": the revisions the values have now.
     public let current: [Current]?
+    /// With "unsupported_modes": what the program uses and the client's
+    /// terminal, as `RemoteAttachOptions.modes` describes it, does not have.
+    public let missing: [String]?
 }
 
 /// What the client's terminal is, for answers to a program's queries.
@@ -132,6 +135,11 @@ public struct RemoteAttachOptions: Sendable {
     /// Seconds of silence after which the server ends the stream. Send
     /// `ping()` more often than that.
     public var lease: Int?
+    /// The modes the client's terminal has. The server then refuses to attach
+    /// it to a program that uses another one. Nil attaches in any case.
+    public var modes: [String]?
+    /// Everything `modes` can name; a terminal built on TakoCore has it all.
+    public static let allModes = ["kitty-keyboard", "modify-other-keys", "sgr-mouse", "bracketed-paste"]
     public init() {}
 
     var needs: [String] {
@@ -141,6 +149,7 @@ public struct RemoteAttachOptions: Sendable {
         if takeover { features.append("attach.takeover") }
         if answerAs != nil { features.append("terminal.replies") }
         if lease != nil { features.append("attach.lease") }
+        if modes != nil { features.append("terminal.modes") }
         return features
     }
 
@@ -157,6 +166,7 @@ public struct RemoteAttachOptions: Sendable {
             o["terminal"] = answerAs.object
         }
         o["lease"] = lease
+        o["modes"] = modes
         return o
     }
 }

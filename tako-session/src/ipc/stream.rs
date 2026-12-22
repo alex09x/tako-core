@@ -118,6 +118,14 @@ pub mod attach_flags {
     pub const ACK: u8 = 16;
 }
 
+/// Terminal modes a program can depend on, as bits of `Attach::modes`.
+pub mod mode_bits {
+    pub const KITTY_KEYBOARD: u16 = 1;
+    pub const MODIFY_OTHER_KEYS: u16 = 2;
+    pub const SGR_MOUSE: u16 = 4;
+    pub const BRACKETED_PASTE: u16 = 8;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attach {
     pub size: Resize,
@@ -126,6 +134,9 @@ pub struct Attach {
     pub id: SessionId,
     pub epoch: u64,
     pub output: u64,
+    /// The modes the client's terminal has. A client that does not say is
+    /// let in whatever the program uses.
+    pub modes: Option<u16>,
     /// The client's terminal, as `key=value` lines (see `daemon::persona`).
     pub persona: Vec<u8>,
 }
@@ -135,6 +146,10 @@ impl Attach {
         let mut out = vec![0; ATTACH_LEN];
         out[..RESIZE_LEN].copy_from_slice(&self.size.encode());
         out[8] = self.flags;
+        if let Some(modes) = self.modes {
+            out[9] = 1;
+            out[10..12].copy_from_slice(&modes.to_le_bytes());
+        }
         out[16..32].copy_from_slice(&self.id);
         out[32..40].copy_from_slice(&self.epoch.to_le_bytes());
         out[40..48].copy_from_slice(&self.output.to_le_bytes());
@@ -152,12 +167,19 @@ impl Attach {
             id: id_at(b, 16),
             epoch: u64_at(b, 32),
             output: u64_at(b, 40),
+            modes: (b[9] != 0).then(|| u16::from_le_bytes([b[10], b[11]])),
             persona: b[ATTACH_LEN..].to_vec(),
         })
     }
 
     pub fn has(&self, flag: u8) -> bool {
         self.flags & flag != 0
+    }
+}
+
+impl From<Verdict> for Attached {
+    fn from(verdict: Verdict) -> Attached {
+        Attached::refused(verdict)
     }
 }
 
@@ -170,6 +192,8 @@ pub enum Verdict {
     /// Someone else writes, and the request did not ask to replace them.
     Busy,
     Invalid,
+    /// The program uses modes the client's terminal does not have.
+    Modes,
 }
 
 impl Verdict {
@@ -182,6 +206,7 @@ impl Verdict {
             0 => Verdict::Accepted,
             1 => Verdict::WrongId,
             2 => Verdict::Busy,
+            4 => Verdict::Modes,
             _ => Verdict::Invalid,
         }
     }
@@ -199,7 +224,8 @@ pub struct Attached {
     pub rows: u16,
     pub cols: u16,
     pub epoch: u64,
-    /// Input bytes the PTY has accepted so far.
+    /// Input bytes the PTY has accepted so far. With `Verdict::Modes` the
+    /// bits of the missing modes.
     pub input: u64,
 }
 
@@ -213,6 +239,13 @@ impl Attached {
             cols: 0,
             epoch: 0,
             input: 0,
+        }
+    }
+
+    pub fn without(missing: u16) -> Attached {
+        Attached {
+            input: u64::from(missing),
+            ..Attached::refused(Verdict::Modes)
         }
     }
 
@@ -333,6 +366,7 @@ mod tests {
             id: [3; 16],
             epoch: 5,
             output: 6,
+            modes: Some(mode_bits::SGR_MOUSE),
             persona: b"fg=ffffff\n".to_vec(),
         };
         assert_eq!(Attach::decode(&attach.encode()), Some(attach.clone()));
@@ -349,7 +383,12 @@ mod tests {
             input: 11,
         };
         assert_eq!(Attached::decode(&attached.encode()), Some(attached));
-        for verdict in [Verdict::WrongId, Verdict::Busy, Verdict::Invalid] {
+        for verdict in [
+            Verdict::WrongId,
+            Verdict::Busy,
+            Verdict::Invalid,
+            Verdict::Modes,
+        ] {
             let refused = Attached::refused(verdict);
             assert_eq!(Attached::decode(&refused.encode()), Some(refused));
         }

@@ -18,8 +18,9 @@ use super::input_queue::Source;
 use super::persona::Persona;
 use super::{Client, Daemon, PTY_WRITE_BUF_MAX, Role, random};
 use crate::ipc::{Attach, Attached, End, Exit, PROTOCOL, RESIZE_LEN, Resize, Status, Tag, Verdict};
-use crate::ipc::{append_frame, attach_flags as flag};
+use crate::ipc::{append_frame, attach_flags as flag, mode_bits as mode};
 use crate::log;
+use tako_core::modes::MouseTracking;
 
 /// Unsent output a client may pile up instead of growing the daemon. Past
 /// it a viewer skips ahead to a fresh restore, and a writer holds up the
@@ -73,20 +74,20 @@ impl Daemon {
     }
 
     pub fn handle_attach(&mut self, i: usize, payload: &[u8]) {
-        if let Err(verdict) = self.try_attach(i, payload) {
-            self.send(i, Tag::ATTACHED, &Attached::refused(verdict).encode());
+        if let Err(refusal) = self.try_attach(i, payload) {
+            self.send(i, Tag::ATTACHED, &refusal.encode());
         }
     }
 
     /// Every check comes before the first change: a refused client leaves
     /// the writer, the size and the program as they were.
-    fn try_attach(&mut self, i: usize, payload: &[u8]) -> Result<(), Verdict> {
+    fn try_attach(&mut self, i: usize, payload: &[u8]) -> Result<(), Attached> {
         let req = Attach::decode(payload).ok_or(Verdict::Invalid)?;
         if self.clients[i].role != Role::Request {
-            return Err(Verdict::Invalid);
+            return Err(Verdict::Invalid.into());
         }
         if req.id != [0; 16] && req.id != self.id {
-            return Err(Verdict::WrongId);
+            return Err(Verdict::WrongId.into());
         }
         crate::socket::cap_send_buffer(self.clients[i].fd());
         if req.has(flag::VIEW) {
@@ -102,7 +103,11 @@ impl Daemon {
         let same_writer = req.has(flag::RESUME) && req.epoch != 0 && req.epoch == self.epoch;
         let own = same_writer && self.writer().is_some();
         if self.has_terminal_client() && !own && !req.has(flag::TAKEOVER) {
-            return Err(Verdict::Busy);
+            return Err(Verdict::Busy.into());
+        }
+        let missing = req.modes.map_or(0, |has| self.modes_in_use() & !has);
+        if missing != 0 {
+            return Err(Attached::without(missing));
         }
         self.fence_writers();
         self.epoch = u64::from_le_bytes(random()).max(1);
@@ -119,7 +124,7 @@ impl Daemon {
         self.output.keep_tail();
         let client_answers = !req.has(flag::REPLIES);
         let missed = (req.has(flag::RESUME) && !resized)
-            .then(|| self.output.since(req.output, client_answers))
+            .then(|| self.output.since(req.output, client_answers, same_writer))
             .flatten();
         let full = missed.is_none();
         self.restore(i, missed, same_writer);
@@ -132,6 +137,28 @@ impl Daemon {
             unsafe { libc::kill(-pgrp, libc::SIGWINCH) };
         }
         Ok(())
+    }
+
+    /// The modes that decide what a key, a click or pasted text looks like
+    /// to the program. One that has ended reads nothing any more.
+    fn modes_in_use(&self) -> u16 {
+        if self.exit.is_some() {
+            return 0;
+        }
+        let modes = self.term.modes();
+        let mouse = modes.mouse_tracking != MouseTracking::Off;
+        let mut bits = 0;
+        for (on, bit) in [
+            (self.term.kitty_keyboard_flags() != 0, mode::KITTY_KEYBOARD),
+            (modes.modify_other_keys != 0, mode::MODIFY_OTHER_KEYS),
+            (mouse && modes.mouse_sgr, mode::SGR_MOUSE),
+            (modes.bracketed_paste, mode::BRACKETED_PASTE),
+        ] {
+            if on {
+                bits |= bit;
+            }
+        }
+        bits
     }
 
     /// Ends every attached writer, old protocol or new, together with the
@@ -171,6 +198,9 @@ impl Daemon {
         self.send_output(i, &data);
         let offset = self.output.offset();
         self.send(i, Tag::READY, &offset.to_le_bytes());
+        if writes {
+            self.output.mark_shown();
+        }
         // The restore itself is not a backlog, however long the history is.
         self.clients[i].backlog_limit = self.clients[i].write_buf.len() + CLIENT_BACKLOG;
         if let Some(exit) = self.exit {

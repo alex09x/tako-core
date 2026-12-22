@@ -17,7 +17,7 @@ use common::p4::{attach, end, join, ready, request, start, status};
 use common::{Dir, Peer, wait_until};
 use std::time::Duration;
 use tako_core::terminal::Terminal;
-use tako_session::ipc::{Attached, End, Tag, attach_flags as flag};
+use tako_session::ipc::{Attached, End, Tag, Verdict, attach_flags as flag, mode_bits as mode};
 
 const ECHO: &str = "stty -echo; while read l; do echo \"<$l>\"; done";
 
@@ -311,4 +311,47 @@ fn resizing_does_not_pile_up_restores_for_a_viewer_that_does_not_read() {
     writer.send(Tag::INPUT, b"\r");
     let n = restores(&mut viewer);
     assert!((1..10).contains(&n), "{n} restores");
+}
+
+#[test]
+fn only_a_mode_in_use_keeps_a_terminal_out() {
+    let dir = Dir::new("p4mode");
+    let steps = "stty -echo; for m in '[>4;2m' '[>4m' '[?1006h' '[?1000h' '[?1000l' '[?2004h' \
+                 '[?2004l' '[>1u' '[<u'; do read x; printf \"\\033$m<done>\"; done; read x";
+    start(&dir, "m", &["--retain", "30"], steps);
+    let mut bare = request(24, 80, 0);
+    bare.modes = Some(0);
+    let mut typist = Peer::connect(&dir.socket("m"));
+    let mut p = Peer::connect(&dir.socket("m"));
+    for missing in [
+        mode::MODIFY_OTHER_KEYS,
+        0,
+        0,
+        mode::SGR_MOUSE,
+        0,
+        mode::BRACKETED_PASTE,
+        0,
+        mode::KITTY_KEYBOARD,
+        0,
+    ] {
+        let before = status(&dir, "m").output;
+        typist.send(Tag::SEND, b"\r");
+        wait_until(Duration::from_secs(5), || {
+            status(&dir, "m").output > before + 6
+        });
+        if missing == 0 {
+            let (mut own, _, _) = join(&dir, "m", &bare);
+            own.send(Tag::DETACH, b"");
+            no_writer(&dir, "m");
+            continue;
+        }
+        let refusal = attach(&mut p, &bare);
+        assert_eq!(refusal, Attached::without(missing));
+        assert_eq!(refusal.verdict, Verdict::Modes);
+        let mut able = request(24, 80, 0);
+        able.modes = Some(missing);
+        let (mut own, _, _) = join(&dir, "m", &able);
+        own.send(Tag::DETACH, b"");
+        no_writer(&dir, "m");
+    }
 }

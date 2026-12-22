@@ -219,7 +219,7 @@ impl Client {
         let keyboard = io::stdin().is_terminal();
         let mut size = terminal_size();
         if !options.view {
-            params["size"] = json!(size);
+            params["size"] = size_json(&size, self.enabled("attach.ready"));
         }
         if running {
             params["pipe_input"] = json!(!keyboard);

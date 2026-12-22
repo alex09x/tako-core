@@ -71,7 +71,7 @@ final class ExtensionClientTests: XCTestCase {
         ]
         let parts: [(inout RemoteAttachOptions) -> Void] = [
             { $0.sessionId = id }, { $0.takeover = true }, { $0.accepted = true }, { $0.lease = 30 },
-            { $0.answerAs = RemoteTerminal() }, { $0.resume = .init(epoch: "1", outputOffset: 0) },
+            { $0.modes = [] }, { $0.answerAs = RemoteTerminal() }, { $0.resume = .init(epoch: "1", outputOffset: 0) },
         ]
         for part in parts {
             var options = RemoteAttachOptions()
@@ -162,6 +162,25 @@ final class ExtensionClientTests: XCTestCase {
         try other.detach()
         while other.attached { _ = try other.receive() }
         XCTAssertEqual(try other.close("one", sessionId: id).closed, "one")
+    }
+
+    func testATerminalWithoutAModeInUseIsRefused() throws {
+        let server = try LiveServer()
+        defer { server.stop(sessions: ["one"]) }
+        let client = try server.client(features: TRPClient.features)
+        _ = try client.create("one", argv: ["/bin/sh", "-c", "printf '\\033[?2004h'; echo up; read x"])
+        _ = try client.attach("one", size: size)
+        try read(client) { _, text in text.contains("up") }
+        try client.detach()
+        while client.attached { _ = try client.receive() }
+        var options = RemoteAttachOptions()
+        options.modes = ["kitty-keyboard"]
+        XCTAssertThrowsError(try client.attach("one", size: size, options: options))
+        XCTAssertEqual(client.refusal?.code, "unsupported_modes")
+        XCTAssertEqual(client.refusal?.missing, ["bracketed-paste"])
+        options.modes = RemoteAttachOptions.allModes
+        let wide = try TerminalSize(rows: 30, columns: 300)
+        XCTAssertEqual(try client.attach("one", size: wide, options: options).columns, 300)
     }
 
     func testMetadata() throws {

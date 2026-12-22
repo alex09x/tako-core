@@ -49,7 +49,8 @@ fn independent_clients_and_restart_preserve_shelf_and_splits() {
                 "right":{"view":{"id":"b","session":"beta"}}}},
             "panes":[pane("b","minimized"),pane("a","normal")]
         }]
-    }]});
+    }],"workspaces":[{"id":"w","name":"Work","tabs":["work"],
+        "appearance":{"theme":"Night","background":"101418","fontSize":14}}]});
     assert_eq!(
         run(&["layout", "get"], Value::Null)["result"]["revision"],
         0

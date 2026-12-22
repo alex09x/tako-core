@@ -47,6 +47,11 @@ informative:
       - ins: S. Gildea
       - ins: T. Dickey
     target: https://invisible-island.net/xterm/ctlseqs/ctlseqs.html
+  KEYBOARD:
+    title: Comprehensive keyboard handling in terminals
+    author:
+      - ins: K. Goyal
+    target: https://sw.kovidgoyal.net/kitty/keyboard-protocol/
   TAKOCORE:
     title: tako-core
     author:
@@ -86,6 +91,9 @@ the state that a connection failure puts in doubt:
 * how much of the typed input the program's terminal has taken;
 * which client may type, and what happens to the one that may not any more;
 * why the output stopped.
+
+What the terminal prints and what the user types travel as plain bytes in
+binary frames. Requests, responses and notifications are JSON.
 
 The base protocol is in use without these parts. A client asks for each
 extension when it connects, and an implementation of the base alone keeps
@@ -194,8 +202,19 @@ between streams.
 
 A size is four unsigned 16-bit integers in little-endian order: rows,
 columns, width in pixels and height in pixels. The last two may be zero.
-Rows times columns MUST be between 1 and 4,194,304. In JSON, a size is an
-array of these eight byte values.
+Rows times columns MUST be between 1 and 4,194,304.
+
+In JSON, on a connection with `attach.ready` ({{features}}), a size is an
+object with the members `rows` and `columns`, and optionally `width` and
+`height`, which are zero if left out:
+
+~~~ json
+{"rows":24,"columns":80,"width":1280,"height":768}
+~~~
+
+On other connections it is an array of the eight byte values of the binary
+form, `[24,0,80,0,0,5,0,3]` for the same size. A server accepts the array
+on every connection.
 
 Stream 0 is the connection itself and carries JSON frames only. The client
 chooses the other stream IDs. It MUST NOT use an ID twice on a connection.
@@ -284,6 +303,7 @@ and its record has no `sessionId`.
 | `attach.takeover` | `attach.ready`, `session.id` | {{takeover}} |
 | `attach.lease` | `attach.ready` | {{lease}} |
 | `terminal.replies` | `attach.ready` | {{queries}} |
+| `terminal.modes` | `attach.ready` | {{modes}} |
 | `session.id` | | {{sessions}} |
 | `session.view` | `attach.ready`, `session.id` | {{view}} |
 | `session.retain` | | {{retain}} |
@@ -321,6 +341,7 @@ array, the object also has `data`:
 | `session_replaced` | the name now belongs to another session |
 | `session_busy` | the session has a writer |
 | `unavailable` | the session did not answer |
+| `unsupported_modes` | the client's terminal lacks a mode in use |
 | `conflict` | a metadata or layout revision is not current |
 | `cursor_expired` | the changes since a revision are no longer known |
 | `limit_exceeded` | |
@@ -398,7 +419,10 @@ A client opens a stream by sending `session.attach`, `session.run` or
 : see {{lease}};
 
 `replies`, `terminal`:
-: see {{queries}}.
+: see {{queries}};
+
+`modes`:
+: see {{modes}}.
 
 `session.run` takes the parameters of `session.create`, and `size`,
 `accepted`, `lease`, `replies` and `terminal` from the list above. It
@@ -500,6 +524,34 @@ RESIZE from the writer changes the size of the session's terminal. An
 empty RESIZE frame from the server asks the writer to send its size again.
 On an attach, the server applies the given size before it makes the
 restore.
+
+## Modes the client has to know {#modes}
+
+A program that runs in a session may have switched its terminal to a mode
+that the emulator of the next client does not have. The program then gets
+keys it cannot read, or takes pasted text for typed commands.
+
+With `terminal.modes`, a client can name in `modes` what its emulator has:
+
+| Name | Mode |
+| --- | --- |
+| `kitty-keyboard` | the keyboard protocol of {{KEYBOARD}}, with any flag set |
+| `modify-other-keys` | xterm's modifyOtherKeys, `CSI > 4 ; level m` |
+| `sgr-mouse` | mouse reports in the form of the private mode 1006 |
+| `bracketed-paste` | private mode 2004 |
+{: title="Modes"}
+
+If the program uses one that is not in the array, the server refuses the
+attachment with `unsupported_modes`, and `missing` in the error's data lists
+the names. `sgr-mouse` counts as used only while the program receives mouse
+reports. The user can still watch the session, or attach without `modes`,
+which skips the check. The client's emulator is expected to have the other
+modes of {{XTERM}} that a restore contains.
+
+The check covers the moment of the attachment. A server ignores names it
+does not know. The parameter has no effect on a session whose program has
+ended, or on one that is too old for `attach.ready`, where the response has
+`ready: false`.
 
 # Returning after a lost connection {#resume}
 
@@ -867,6 +919,27 @@ stored values as they are.
 one of `tabs`. A workspace whose selected tab belongs to another server has
 no `selected`.
 
+A workspace, a tab and a view can have an `appearance`: an object with the
+colors and the font the user chose for it. All its members are optional.
+
+`theme`:
+: the name of a theme;
+
+`foreground`, `background`, `cursor`, `selection`:
+: colors as six hexadecimal digits;
+
+`palette`:
+: an object that maps color numbers from 0 to 255 to colors;
+
+`fontFamily`, `fontSize`:
+: the name of a font, and its size in points as a number.
+
+What is left out comes from the tab for a view, from the workspace for a tab,
+and in the end from the client's own settings. Themes and fonts are installed
+on the client's computer, and another one may not have them. A client that
+stores a `theme` SHOULD therefore store its colors too. A client that does
+not find the theme or the font uses the other members.
+
 The server checks the structure and refuses a document of more than 786432
 bytes, 64 windows, 256 tabs, 1024 panes or 64 levels of splits. It stores
 members it does not know, and a client SHOULD keep them when it changes the
@@ -958,7 +1031,7 @@ S 0 JSON   {"jsonrpc":"2.0","id":1,"result":{"version":1,...,
 C 1 JSON   {"jsonrpc":"2.0","id":2,"method":"session.attach",
             "params":{"name":"build","sessionId":
             "5d0c6b0f2e8b4c0e9a7b0f5f1f0a4c11",
-            "size":[24,0,80,0,0,0,0,0],"accepted":true}}
+            "size":{"rows":24,"columns":80},"accepted":true}}
 S 1 JSON   {"jsonrpc":"2.0","id":2,"result":{"attached":"build",
             "ready":true,"restore":"full","rows":24,"columns":80,
             "epoch":"10925374816203548017","sameWriter":false,
@@ -981,7 +1054,7 @@ On a new connection, after `hello`:
 C 1 JSON   {"jsonrpc":"2.0","id":2,"method":"session.attach",
             "params":{"name":"build","sessionId":
             "5d0c6b0f2e8b4c0e9a7b0f5f1f0a4c11",
-            "size":[24,0,80,0,0,0,0,0],"accepted":true,
+            "size":{"rows":24,"columns":80},"accepted":true,
             "resume":{"epoch":"10925374816203548017",
             "outputOffset":"11"}}}
 S 1 JSON   {"jsonrpc":"2.0","id":2,"result":{"attached":"build",
@@ -1010,7 +1083,5 @@ the shared layout. The repository
 contains test vectors for the framing and tests that run the extensions
 against real pseudo-terminals. No independent implementation is known.
 
-One point of the design has not been implemented. A client might lack
-something a running program already relies on, such as a keyboard protocol
-the program has switched on. A future version could let the server refuse
-such a writer before it changes anything.
+The server stores `appearance` ({{layout}}) as it does every member of a
+layout. The Tako application does not use it yet.

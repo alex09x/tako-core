@@ -56,3 +56,31 @@ fn frames_are_bounded_and_binary_safe() {
     assert!(!valid_size(&[255; 8]));
     assert!(valid_size(&[24, 0, 80, 0, 0, 0, 0, 0]));
 }
+
+#[test]
+fn a_size_has_two_forms_with_one_meaning() {
+    let bytes = [24, 0, 44, 1, 0, 4, 0, 3];
+    let named = json!({"rows":24,"columns":300,"width":1024,"height":768});
+    assert_eq!(size_json(&bytes, true), named);
+    assert_eq!(size_json(&bytes, false), json!(bytes));
+    for form in [named, json!(bytes)] {
+        assert_eq!(parse_size(&form).unwrap(), bytes);
+    }
+    let short = json!({"rows":24,"columns":80,"later":true});
+    assert_eq!(parse_size(&short).unwrap(), [24, 0, 80, 0, 0, 0, 0, 0]);
+    for bad in [
+        json!(null),
+        json!("24x80"),
+        json!([24, 0, 80, 0]),
+        json!([24, 0, 80, 0, 0, 0, 0, 256]),
+        json!({"rows":24}),
+        json!({"rows":0,"columns":80}),
+        json!({"rows":65536,"columns":80}),
+        json!({"rows":-1,"columns":80}),
+        json!({"rows":65535,"columns":65535}),
+        json!({"rows":24,"columns":80,"width":null}),
+        json!({"rows":"24","columns":"80"}),
+    ] {
+        assert_eq!(parse_size(&bad), None, "{bad}");
+    }
+}

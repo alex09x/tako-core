@@ -34,6 +34,7 @@ pub fn request(rows: u16, cols: u16, flags: u8) -> Attach {
         id: [0; 16],
         epoch: 0,
         output: 0,
+        modes: None,
         persona: Vec::new(),
     }
 }

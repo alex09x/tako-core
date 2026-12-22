@@ -108,7 +108,9 @@ connections.
 `Client::open_with(host, true, &tako_client::FEATURES)` asks for the
 extensions, and `enabled` tells what the server turned on. `Client::join`
 runs the interactive attach with `Options`. To drive a stream yourself, send
-`session.attach` or `session.view` with `call` and read `event`. After a
+`session.attach` or `session.view` with `call` and read `event`. Name the
+modes your terminal has in `modes`. The `tako` command cannot know what the
+terminal it runs in has, and sends none. After a
 refused call, `refusal` has the error code.
 
 ## Swift
@@ -144,6 +146,10 @@ reply, and again after each `.restore`.
 `TRPNotification(frame)` decodes what `receive()` returns besides
 output. With a lease use `receive(timeout:)`, which returns nil when nothing
 has come, and call `ping()` in between.
+
+`RemoteAttachOptions.modes` says what the client's terminal can do. The
+server then refuses a program that needs more with `unsupported_modes`.
+A terminal built on TakoCore passes `RemoteAttachOptions.allModes`.
 
 ## Focused checks
 

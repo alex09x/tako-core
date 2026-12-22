@@ -32,12 +32,13 @@ const BASE_FEATURES: [&str; 6] = [
 ];
 /// What a client has to offer in its hello first. An older client never
 /// sees a message it does not know.
-const OFFERED_FEATURES: [&str; 9] = [
+const OFFERED_FEATURES: [&str; 10] = [
     "attach.ready",
     "attach.resume",
     "attach.takeover",
     "attach.lease",
     "terminal.replies",
+    "terminal.modes",
     "session.id",
     "session.view",
     "session.retain",
@@ -49,7 +50,7 @@ const OFFERED_FEATURES: [&str; 9] = [
 fn needs(feature: &str) -> &'static [&'static str] {
     match feature {
         "attach.resume" | "attach.takeover" | "session.view" => &["attach.ready", "session.id"],
-        "attach.lease" | "terminal.replies" => &["attach.ready"],
+        "attach.lease" | "terminal.replies" | "terminal.modes" => &["attach.ready"],
         _ => &[],
     }
 }

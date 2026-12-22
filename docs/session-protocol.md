@@ -173,7 +173,9 @@ together: an older daemon answers only `Info`.
 |-------:|-------|
 | 0 | a size, 8 bytes; ignored for a viewer |
 | 8 | flags: 1 view, 2 the daemon answers queries, 4 take over, 8 resume, 16 report accepted input |
-| 9 | zero |
+| 9 | 1 if the client says which modes its terminal has |
+| 10 | these modes, u16: 1 kitty keyboard, 2 modifyOtherKeys, 4 SGR mouse reports, 8 bracketed paste |
+| 12 | zero |
 | 16 | session ID, or zeros for any |
 | 32 | resume: the epoch of the client's last attach, u64 |
 | 40 | resume: the next output byte the client needs, u64 |
@@ -183,16 +185,20 @@ together: an older daemon answers only `Info`.
 
 | Offset | Field |
 |-------:|-------|
-| 0 | 0 accepted, 1 another session, 2 busy, 3 invalid |
+| 0 | 0 accepted, 1 another session, 2 busy, 3 invalid, 4 missing modes |
 | 1 | 1 if the output up to `Ready` is only what the client missed |
 | 2 | 1 if nobody else could type since the epoch in the request |
 | 4 | rows and cols, u16 each |
 | 8 | epoch, u64; zero for a viewer |
-| 16 | input offset, u64; zero for a viewer |
+| 16 | input offset, u64; zero for a viewer. With verdict 4 the missing modes |
 
 An accepted client gets `Attached`, `Output` frames that restore its screen,
 and `Ready`. A refused one gets only `Attached` and may try again on the same
 connection; the refusal has changed nothing in the session.
+
+The daemon refuses a client that says which modes its terminal has if the
+program uses another one of the four. SGR mouse reports count only while mouse
+tracking is on, and nothing counts after the program has ended.
 
 The epoch is a random number made for each writer. It lets that writer come
 back while its old connection still looks alive, so nobody else gets it and

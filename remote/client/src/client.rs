@@ -14,12 +14,13 @@ use std::process::{Child, Stdio};
 use std::time::Duration;
 
 /// Everything a client may ask a newer server to turn on.
-pub const FEATURES: [&str; 9] = [
+pub const FEATURES: [&str; 10] = [
     "attach.ready",
     "attach.resume",
     "attach.takeover",
     "attach.lease",
     "terminal.replies",
+    "terminal.modes",
     "session.id",
     "session.view",
     "session.retain",

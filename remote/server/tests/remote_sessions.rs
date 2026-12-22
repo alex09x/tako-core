@@ -41,6 +41,9 @@ mod refusals;
 #[path = "common/metadata.rs"]
 mod metadata;
 
+#[path = "common/chaos.rs"]
+mod chaos;
+
 impl Fixture {
     fn new() -> Self {
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -346,15 +349,16 @@ fn run_drains_unterminated_pipe_line() {
         .spawn()
         .unwrap();
     child.stdin.take().unwrap().write_all(b"partial").unwrap();
-    for _ in 0..100 {
-        if child.try_wait().unwrap().is_some() {
-            break;
+    // A busy machine can take seconds to start the server and the session.
+    let begun = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if begun.elapsed() > Duration::from_secs(15) {
+            child.kill().unwrap();
+            panic!("still running: {:?}", child.wait_with_output());
         }
         std::thread::sleep(Duration::from_millis(30));
     }
-    if child.try_wait().unwrap().is_none() {
-        let _ = child.kill();
-    }
+    println!("ended after {:?}", begun.elapsed());
     let result = child.wait_with_output().unwrap();
     assert_eq!(result.stdout, b"partialfinished");
     assert!(result.status.success());

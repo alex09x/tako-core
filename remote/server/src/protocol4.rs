@@ -27,6 +27,16 @@ pub const TAKEOVER: u8 = 4;
 pub const RESUME: u8 = 8;
 pub const ACK: u8 = 16;
 
+/// What a client's terminal has to do for a program that switched it on.
+/// Without it keys, clicks or pasted text arrive in a form the program
+/// takes for something else.
+const MODES: [(&str, u16); 4] = [
+    ("kitty-keyboard", 1),
+    ("modify-other-keys", 2),
+    ("sgr-mouse", 4),
+    ("bracketed-paste", 8),
+];
+
 pub type SessionId = [u8; 16];
 
 fn u64_at(b: &[u8], i: usize) -> u64 {
@@ -114,6 +124,8 @@ pub struct Attach {
     pub epoch: u64,
     pub output: u64,
     pub terminal: String,
+    /// The modes the client's terminal has, if the client says so.
+    pub modes: Option<u16>,
 }
 
 impl Attach {
@@ -121,6 +133,10 @@ impl Attach {
         let mut out = vec![0; 48];
         out[..8].copy_from_slice(&self.size);
         out[8] = self.flags;
+        if let Some(modes) = self.modes {
+            out[9] = 1;
+            out[10..12].copy_from_slice(&modes.to_le_bytes());
+        }
         out[16..32].copy_from_slice(&self.id);
         out[32..40].copy_from_slice(&self.epoch.to_le_bytes());
         out[40..48].copy_from_slice(&self.output.to_le_bytes());
@@ -160,6 +176,18 @@ pub fn verdict(b: &[u8], viewer: bool) -> Result<Verdict> {
         }
         1 => Verdict::Refused(replaced()),
         2 => Verdict::Busy,
+        4 => {
+            let missing = u64_at(b, 16);
+            let has = |(_, bit): &&(&str, u16)| missing & u64::from(*bit) != 0;
+            let names: Vec<_> = MODES.iter().filter(has).map(|(name, _)| *name).collect();
+            let message = format!(
+                "the program uses {}, which this terminal does not have",
+                names.join(", ")
+            );
+            Verdict::Refused(
+                Failure::new("unsupported_modes", message).with(json!({"missing":names})),
+            )
+        }
         _ => Verdict::Refused(invalid(
             "the session refused the size or terminal description",
         )),
@@ -190,6 +218,17 @@ pub fn end(b: &[u8]) -> Value {
         7 => json!({"reason":"input_overflow"}),
         _ => json!({"reason":"unknown"}),
     }
+}
+
+/// Names from a newer client mean nothing to this server and are skipped.
+pub fn modes(v: &Value) -> Result<u16> {
+    let bad = || invalid("expected modes as an array of names");
+    let mut bits = 0;
+    for name in v.as_array().ok_or_else(bad)? {
+        let name = name.as_str().ok_or_else(bad)?;
+        bits |= MODES.iter().find(|(m, _)| *m == name).map_or(0, |m| m.1);
+    }
+    Ok(bits)
 }
 
 /// The `terminal` object as the daemon's `key=value` lines. The daemon drops

@@ -115,6 +115,40 @@ pub fn valid_size(size: &[u8]) -> bool {
     (1..=4194304).contains(&cells)
 }
 
+/// A size as TRP 1 writes it: the eight bytes of a RESIZE frame in an array.
+/// With `attach.ready` it is an object with names instead.
+pub fn size_json(size: &[u8; 8], named: bool) -> Value {
+    if !named {
+        return json!(size);
+    }
+    let at = |i: usize| u16::from_le_bytes([size[i], size[i + 1]]);
+    json!({"rows":at(0),"columns":at(2),"width":at(4),"height":at(6)})
+}
+
+/// Either form of a size. The pixels may be left out of an object.
+pub fn parse_size(v: &Value) -> Option<Vec<u8>> {
+    let size = match v.as_object() {
+        None => serde_json::from_value(v.clone()).ok()?,
+        Some(o) => {
+            let mut bytes = Vec::with_capacity(8);
+            for (key, needed) in [
+                ("rows", true),
+                ("columns", true),
+                ("width", false),
+                ("height", false),
+            ] {
+                let side = match o.get(key) {
+                    None if !needed => 0,
+                    side => u16::try_from(side?.as_u64()?).ok()?,
+                };
+                bytes.extend(side.to_le_bytes());
+            }
+            bytes
+        }
+    };
+    valid_size(&size).then_some(size)
+}
+
 pub fn state(s: &str) -> bool {
     matches!(
         s,
