@@ -99,6 +99,7 @@ impl Terminal {
                 let row = self.cursor.row;
                 let col = self.cursor.col;
                 if right_bound + 1 == cols {
+                    self.dissolve_wide_pair_at(row, col);
                     let head = Cell {
                         char: ' ',
                         is_wide_spacer_head: true,

@@ -145,6 +145,15 @@ pub struct Cell {
     pub grapheme: u16,
 }
 
+impl Cell {
+    /// Turn a spacer head into a blank like any other, with its background.
+    pub(crate) fn clear_spacer_head(&mut self) {
+        if self.is_wide_spacer_head {
+            (self.char, self.is_wide_spacer_head) = ('\0', false);
+        }
+    }
+}
+
 impl Default for Cell {
     fn default() -> Self {
         Self {

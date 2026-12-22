@@ -9,6 +9,7 @@
  */
 
 use super::common::*;
+use tako_core::grid::Cell;
 
 #[test]
 fn inserted_and_deleted_characters_shift_the_cluster() {
@@ -192,6 +193,38 @@ fn a_wide_cluster_that_does_not_fit_wraps_whole() {
             "{}",
             k.name
         );
+    });
+}
+
+#[test]
+fn a_wide_cluster_that_does_not_fit_replaces_the_one_at_the_edge() {
+    for_each_kind(|k| {
+        if k.width != 2 {
+            return;
+        }
+        let mut t = Terminal::new(5, 3);
+        feed(&mut t, &format!("abc{0}\x1b[1;5H{0}", k.text));
+        let expected = format!("abc\n{}", k.text);
+        assert_eq!(t.plain_string(), expected, "{}", k.name);
+    });
+}
+
+/// The cell a wide cluster leaves empty at the edge is no text. Shifted from
+/// there it is a blank like any other.
+#[test]
+fn the_cell_left_at_the_edge_is_a_blank_once_it_moves() {
+    for_each_kind(|k| {
+        if k.width != 2 {
+            return;
+        }
+        for (name, shift) in [("DCH", "\x1b[P"), ("DECDC", "\x1b['~")] {
+            let mut t = Terminal::new(5, 3);
+            feed(&mut t, &format!("abcd{}\x1b[1;1H{shift}", k.text));
+            let moved = t.active_grid().get(0, 3).unwrap();
+            assert_eq!(moved, &Cell::default(), "{} {name}", k.name);
+            feed(&mut t, "\x1b[1;5He");
+            assert_eq!(line(&t, 0), "bcd e", "{} {name}", k.name);
+        }
     });
 }
 

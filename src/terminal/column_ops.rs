@@ -140,7 +140,7 @@ impl Terminal {
                     .get(row + 1, 0)
                     .is_some_and(|c| !c.is_wide_spacer && grid.cell_is_wide(c));
             if !next_starts_wide && let Some(cell) = self.active_grid_mut().get_mut(row, cols - 1) {
-                cell.is_wide_spacer_head = false;
+                cell.clear_spacer_head();
             }
         }
     }
@@ -148,17 +148,23 @@ impl Terminal {
     /// Repair wide-pair invariants on `row` after a horizontal shift: a
     /// wide head (width >= 2 char) must be followed by its spacer, and a
     /// spacer must follow a wide head -- any orphaned half becomes a blank.
+    /// So does a spacer head that is no longer at the edge.
     pub(crate) fn fix_wide_orphans(&mut self, row: usize) {
         let cols = self.active_grid().cols();
         for col in 0..cols {
-            let (is_wide, is_spacer) = {
+            let (is_wide, is_spacer, is_head) = {
                 let grid = self.active_grid();
                 let Some(cell) = grid.get(row, col) else {
                     continue;
                 };
-                (grid.cell_is_wide(cell), cell.is_wide_spacer)
+                let is_wide = grid.cell_is_wide(cell);
+                (is_wide, cell.is_wide_spacer, cell.is_wide_spacer_head)
             };
-            if is_spacer {
+            if is_head && col + 1 < cols {
+                if let Some(cell) = self.active_grid_mut().get_mut(row, col) {
+                    cell.clear_spacer_head();
+                }
+            } else if is_spacer {
                 let grid = self.active_grid();
                 let prev_is_head = col > 0
                     && grid
