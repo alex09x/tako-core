@@ -61,8 +61,9 @@ terminal emulator to programs running on terminals of another computer.
 The programs belong to sessions that outlive the connection. A client can
 leave a session and return to it later, on a new connection, and continue
 the output at the exact byte where it stopped. Several clients can watch a
-session while one writes to it, and clients can keep small shared values
-with a session. The protocol runs over any reliable ordered byte stream
+session while one writes to it. Clients can keep small shared values with
+a session, and the arrangement of the sessions in windows, tabs and splits
+with the server. The protocol runs over any reliable ordered byte stream
 that authenticates its user, such as an SSH channel.
 
 --- middle
@@ -215,9 +216,9 @@ messages from the server with a `method` and no `id`. A receiver MUST
 ignore members it does not know, and a client MUST ignore notifications
 with a method it does not know.
 
-Byte offsets, epochs and revisions are unsigned 64-bit integers. They
-travel as strings of decimal digits, because JSON numbers of that size are
-not interoperable (Section 6 of {{RFC8259}}).
+Byte offsets, epochs and the revisions of metadata ({{metadata}}) are
+unsigned 64-bit integers. They travel as strings of decimal digits, because
+JSON numbers of that size are not interoperable (Section 6 of {{RFC8259}}).
 
 ## Opening a connection {#hello}
 
@@ -246,8 +247,8 @@ The result has these members:
 : every feature the server implements;
 
 `enabled`:
-: the features now in effect: those the client offered, the server
-  implements, and whose requirements are enabled too;
+: the extensions of {{features}} now in effect: those the client offered,
+  the server implements, and whose requirements are enabled too;
 
 `limits`:
 : an object with the largest payload (`frame`), the largest INPUT frame
@@ -262,8 +263,8 @@ the base protocol. The server MUST NOT send a notification or a new result
 member of an extension on such a connection, except for new members in
 session records, which a client ignores as described above.
 
-A client MUST NOT use a method or a parameter of a feature that is not in
-`enabled`. A server that knows the feature refuses such a request with
+A client MUST NOT use a method or a parameter of an extension listed in
+{{features}} that is not in `enabled`. A server that knows the feature refuses such a request with
 `not_enabled`. An older server ignores the parameter and carries out the
 rest: a close that names a `sessionId` would then close any session of that
 name. A client checks `enabled` again on each new connection, because the
@@ -320,7 +321,7 @@ array, the object also has `data`:
 | `session_replaced` | the name now belongs to another session |
 | `session_busy` | the session has a writer |
 | `unavailable` | the session did not answer |
-| `conflict` | a metadata revision is not current |
+| `conflict` | a metadata or layout revision is not current |
 | `cursor_expired` | the changes since a revision are no longer known |
 | `limit_exceeded` | |
 | `failed` | anything else |
@@ -795,6 +796,86 @@ the server sends nothing more for that watch.
 The values of a session outlive it for a time the server chooses, so that
 a failed check does not destroy them, and are then deleted.
 
+# Shared layout {#layout}
+
+A user arranges sessions into windows, tabs and splits, and groups the tabs
+into workspaces. A server that lists `layout.v1` in `features` keeps this
+arrangement as one document, so that the user finds it again on another
+computer. The feature belongs to the base protocol: a client uses it
+without offering it, and it does not appear in `enabled`.
+
+The methods are called on stream 0:
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `layout.get` | | `revision`, `layout` |
+| `layout.set` | `base`, `layout` | `revision` |
+{: title="Layout methods"}
+
+Before the first `layout.set` the revision is 0 and the layout is null.
+`layout.set` replaces the whole document if `base` is the present revision,
+and increases the revision by one. Both `base` and `revision` are unsigned
+JSON integers here. If `base` is not current, the error is `conflict`, and the
+client reads the layout again before it decides what to write. The server
+MUST store the document durably before it answers. The server does not announce a change: a client reads the
+layout when it connects.
+
+~~~ json
+{"version":1,
+ "windows":[{"frame":[0,0,1280,720],"key":true,"selectedTab":0,
+   "tabs":[{"id":"t1","title":"api","focus":"p1",
+     "root":{"split":{"direction":"horizontal","ratio":0.6,
+       "left":{"view":{"id":"p1","session":"build"}},
+       "right":{"view":{"id":"p2","session":"logs-api"}}}},
+     "tiled":["p1","p2"],
+     "panes":[
+       {"id":"p1","rect":[0,0,768,720],"zOrder":0,
+        "mode":"normal","restoreMode":"normal"},
+       {"id":"p2","rect":[768,0,512,720],"zOrder":0,
+        "mode":"minimized","restoreMode":"normal"}]}]}],
+ "workspaces":[{"id":"w1","name":"Backend","color":"blue",
+   "tabs":["t1"],"selected":"t1"}],
+ "activeWorkspace":"w1"}
+~~~
+
+A window has its `frame` (x, y, width and height), the index `selectedTab`,
+and at least one entry in `tabs`; `key` is true for the window that had the keyboard. A tab has an
+`id`, the tree `root`, `panes` and `tiled`, and may have a `title`, a
+`color` and the pane in `focus`. The ids of tabs and of panes are unique in
+the document.
+
+A node of the tree is a `view`, which shows a session in a pane, or a
+`split` with a `left` and a `right` node. The `direction` of a split is
+`horizontal` if they are side by side and `vertical` if `left` is above
+`right`. The `ratio` is the share of `left`, between 0 and 1, both
+excluded. A view has the `id` of its pane and the name of the `session`. It
+may have a `title`, and the `pid` and `created` of the session record
+({{sessions}}), by which a client recognizes that the name now stands for
+another session. A session appears in a layout once at most.
+
+Every pane of the tree has an entry in `panes`: its rectangle `rect` within
+the tab, its `zOrder`, its `mode` (`normal`, `maximized` or `minimized`) and
+the `restoreMode` (`normal` or `maximized`) to which it returns from
+`minimized`. The panes listed in `tiled` take their
+places from the tree and the others float. Coordinates are in units of the
+client's desktop. A client with a smaller screen scales them, and leaves the
+stored values as they are.
+
+`workspaces` and `activeWorkspace` are optional. A workspace has an `id`, a
+`name` and the ids of its `tabs` in order. It may have a `color` and an
+`icon`, whose values the client defines, and the `selected` tab, which is
+one of `tabs`. A workspace whose selected tab belongs to another server has
+no `selected`.
+
+The server checks the structure and refuses a document of more than 786432
+bytes, 64 windows, 256 tabs, 1024 panes or 64 levels of splits. It stores
+members it does not know, and a client SHOULD keep them when it changes the
+document.
+
+A layout only describes sessions. Writing it starts or ends none, and a
+session it names may be gone. A client that uses several servers writes to
+each one only the panes whose sessions run there.
+
 # Compatibility
 
 The frame header has a version digit, and `hello` has a version. An
@@ -843,8 +924,8 @@ A client can use up the server's resources with sessions, streams, watches,
 stored values and unread output. A server needs a limit for each of them.
 The limits of the streams and of metadata are part of the protocol.
 
-Metadata is readable by every client of the account and is stored on disk.
-It is unsuitable for passwords and keys. A client MUST NOT execute a value
+Metadata and the layout are readable by every client of the account and are
+stored on disk. They are unsuitable for passwords and keys. A client MUST NOT execute a value
 or use it as a path or a command without the user's consent, since any
 program of the account can set it. The same applies to retained screens,
 which is why they are kept only on request.
@@ -924,7 +1005,8 @@ an RFC.
 tako-core {{TAKOCORE}} has a server, a command line client and a Rust
 library, and a client library in Swift, under the MIT license. They
 implement everything this document describes, on Linux and macOS, and are
-used by the Tako terminal emulator for the base protocol. The repository
+used by the Tako terminal emulator for the base protocol, which includes
+the shared layout. The repository
 contains test vectors for the framing and tests that run the extensions
 against real pseudo-terminals. No independent implementation is known.
 
