@@ -40,12 +40,6 @@ informative:
   RFC4251:
   RFC4254:
   RFC7942:
-  TUIOS:
-    title: "TRP: the tuios remote protocol"
-    author:
-      - org: tuios project
-    date: 2026-12
-    target: https://github.com/Gaurav-Gosain/tuios/blob/main/docs/protocol/TRP.md
   XTERM:
     title: XTerm Control Sequences
     author:
@@ -938,13 +932,3 @@ One point of the design has not been implemented. A client might lack
 something a running program already relies on, such as a keyboard protocol
 the program has switched on. A future version could let the server refuse
 such a writer before it changes anything.
-
-# Related work
-
-Telnet {{RFC0854}} and the SSH connection protocol {{RFC4254}} give access
-to a terminal for the life of a connection. The tuios project publishes a
-protocol called TRP {{TUIOS}} with goals close to those of this document,
-among them byte offsets and resuming after a lost connection. The two were
-developed separately and are not compatible, and despite the similar names
-neither is a version of the other. This document uses its full name to
-avoid confusion.
