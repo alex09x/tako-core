@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::{fs::PermissionsExt, net::UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
 
@@ -57,9 +57,17 @@ impl Fixture {
         ));
         fs::create_dir(&path).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_tako-server"), path.join("tako")).unwrap();
+        // A copy would be a new program to macOS, which checks each of them
+        // before its first start, one at a time.
+        let place = |program: &Path, name| {
+            let here = path.join(name);
+            if fs::hard_link(program, &here).is_err() {
+                fs::copy(program, here).unwrap();
+            }
+        };
+        place(env!("CARGO_BIN_EXE_tako-server").as_ref(), "tako");
         let runtime = std::env::var_os("TAKO_TEST_SESSION").expect("TAKO_TEST_SESSION required");
-        fs::copy(runtime, path.join("tako-session")).unwrap();
+        place(runtime.as_ref(), "tako-session");
         Self(path)
     }
 
