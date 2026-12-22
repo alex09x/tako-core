@@ -5,90 +5,60 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
-use super::terminal::{Raw, terminal_size};
+use super::ssh::ssh;
 use super::{local, wire::*};
 use serde_json::{Value, json};
-use std::io::{self, Read, Write};
-use std::os::{
-    fd::{AsRawFd, OwnedFd},
-    unix::net::UnixStream,
-};
-use std::process::{Child, Command, Stdio};
+use std::collections::VecDeque;
+use std::os::{fd::OwnedFd, unix::net::UnixStream};
+use std::process::{Child, Stdio};
 use std::time::Duration;
 
+/// Everything a client may ask a newer server to turn on.
+pub const FEATURES: [&str; 9] = [
+    "attach.ready",
+    "attach.resume",
+    "attach.takeover",
+    "attach.lease",
+    "terminal.replies",
+    "session.id",
+    "session.view",
+    "session.retain",
+    "metadata.v1",
+];
+
+pub(super) const REPLY_LIMIT: Option<Duration> = Some(Duration::from_secs(60));
+
 pub struct Client {
-    stream: UnixStream,
+    pub(crate) stream: UnixStream,
     child: Option<Child>,
     id: u64,
-    channel: u32,
-    attached: bool,
+    pub(crate) channel: u32,
+    pub(crate) attached: bool,
     pub hello: Value,
+    /// The connection failed, as opposed to the server refusing something.
     pub lost: bool,
-    on_signal: fn(&Value),
+    /// The `data` of the last refusal: `code`, `retriable`, `effects`.
+    pub refusal: Value,
+    /// Notifications that arrived while a reply was awaited.
+    notices: VecDeque<Value>,
+    pub(crate) on_signal: fn(&Value),
+}
+
+/// What an open stream delivers.
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    Output(Vec<u8>),
+    /// A JSON-RPC message, for the stream or for the whole connection.
+    Notice(Value),
+    /// The server asks for the current size.
+    Resize,
+    /// The stream is over; carries the exit code of `session.run`.
+    End(Vec<u8>),
 }
 
 #[cfg(test)]
 #[path = "output_tests.rs"]
 mod output_tests;
-
-pub fn host_ok(host: &str) -> bool {
-    !host.is_empty()
-        && !host.starts_with('-')
-        && host.len() <= 256
-        && host
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"@_-.:".contains(&c))
-}
-
-pub fn ssh(host: &str) -> Result<Command> {
-    if !host_ok(host) {
-        return Err("expected an SSH host or user@host".into());
-    }
-    let mut ssh = Command::new("/usr/bin/ssh");
-    if let Some(port) = std::env::var_os("TAKO_REMOTE_PORT") {
-        let port = port
-            .to_str()
-            .and_then(|s| s.parse::<u16>().ok())
-            .filter(|p| *p != 0)
-            .ok_or("invalid SSH port")?;
-        ssh.arg("-p").arg(port.to_string());
-    }
-    if std::env::var_os("TAKO_REMOTE_BATCH").is_some() {
-        ssh.args(["-o", "BatchMode=yes"]);
-    }
-    if std::env::var_os("TAKO_REMOTE_SHARE").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        // %C covers resolved user, host and port. Keep distinct SSH aliases
-        // separate even if they currently resolve to the same endpoint.
-        use sha2::{Digest, Sha256};
-        let alias = format!("{:x}", Sha256::digest(host.as_bytes()));
-        let root = format!("/tmp/tako-ssh-{}", unsafe { libc::geteuid() });
-        tako_protocol::local::private_dir(std::path::Path::new(&root))?;
-        let path = format!("ControlPath={root}/{}-%C", &alias[..16]);
-        ssh.args([
-            "-o",
-            "ControlMaster=auto",
-            "-o",
-            "ControlPersist=30",
-            "-o",
-            &path,
-        ]);
-    }
-    ssh.args([
-        "-T",
-        "-a",
-        "-o",
-        "ClearAllForwardings=yes",
-        "-o",
-        "ConnectTimeout=10",
-        "-o",
-        "ServerAliveInterval=15",
-        "-o",
-        "ServerAliveCountMax=3",
-        "--",
-        host,
-    ]);
-    Ok(ssh)
-}
 
 impl Drop for Client {
     fn drop(&mut self) {
@@ -101,6 +71,21 @@ impl Drop for Client {
 }
 
 impl Client {
+    fn over(stream: UnixStream, child: Option<Child>) -> Self {
+        Self {
+            stream,
+            child,
+            id: 0,
+            channel: 0,
+            attached: false,
+            hello: Value::Null,
+            lost: false,
+            refusal: Value::Null,
+            notices: VecDeque::new(),
+            on_signal: |_| {},
+        }
+    }
+
     pub fn with_signals(mut self, callback: fn(&Value)) -> Self {
         self.on_signal = callback;
         self
@@ -122,7 +107,14 @@ impl Client {
         self.call("session.create", json!({"name":name,"argv":argv,"cwd":cwd}))
     }
 
+    /// A connection with the original TRP 1 behaviour.
     pub fn open(host: Option<&str>, start: bool) -> Result<Self> {
+        Self::open_with(host, start, &[])
+    }
+
+    /// Offers `features`; `enabled` tells which of them the server turned
+    /// on. Offering none is the original exchange, byte for byte.
+    pub fn open_with(host: Option<&str>, start: bool, features: &[&str]) -> Result<Self> {
         let (stream, child) = if let Some(host) = host {
             let (a, b) = UnixStream::pair().map_err(error)?;
             let input = OwnedFd::from(b.try_clone().map_err(error)?);
@@ -137,27 +129,46 @@ impl Client {
         } else {
             (local::connect(start)?, None)
         };
-        stream
-            .set_read_timeout(Some(Duration::from_secs(60)))
-            .map_err(error)?;
+        stream.set_read_timeout(REPLY_LIMIT).map_err(error)?;
         stream
             .set_write_timeout(Some(Duration::from_secs(15)))
             .map_err(error)?;
-        let mut c = Self {
-            stream,
-            child,
-            id: 0,
-            channel: 0,
-            attached: false,
-            hello: Value::Null,
-            lost: false,
-            on_signal: |_| {},
-        };
-        c.hello = c.call("hello", json!({"version":VERSION}))?;
+        let mut c = Self::over(stream, child);
+        let mut offer = json!({"version":VERSION});
+        if !features.is_empty() {
+            offer["features"] = json!(features);
+        }
+        c.hello = c.call("hello", offer)?;
         if c.hello["version"] != VERSION {
             return Err("unsupported TRP version".into());
         }
         Ok(c)
+    }
+
+    pub fn enabled(&self, feature: &str) -> bool {
+        let enabled = self.hello["enabled"].as_array();
+        enabled.is_some_and(|v| v.iter().any(|f| f == feature))
+    }
+
+    pub fn need(&self, feature: &str) -> Result<()> {
+        if self.enabled(feature) {
+            return Ok(());
+        }
+        Err(format!("the server does not offer {feature}; update it"))
+    }
+
+    pub(crate) fn send(&mut self, frame: Frame) -> Result<()> {
+        frame.write(&mut self.stream).map_err(|e| {
+            self.lost = true;
+            error(e)
+        })
+    }
+
+    fn receive(&mut self) -> Result<Frame> {
+        Frame::read(&mut self.stream).map_err(|e| {
+            self.lost = true;
+            error(e)
+        })
     }
 
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -165,7 +176,8 @@ impl Client {
             return Err("stream active: use another client or drain through END".into());
         }
         self.id += 1;
-        let n = if matches!(method, "session.attach" | "session.run") {
+        self.refusal = Value::Null;
+        let n = if matches!(method, "session.attach" | "session.run" | "session.view") {
             self.channel = self
                 .channel
                 .checked_add(1)
@@ -174,21 +186,36 @@ impl Client {
         } else {
             0
         };
-        let frame = Frame::json(
+        self.send(Frame::json(
             n,
             json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}),
-        );
-        frame.write(&mut self.stream).map_err(error)?;
-        let reply = Frame::read(&mut self.stream)
-            .map_err(|e| format!("no reply to {method}: {e}; not retried"))?;
-        if reply.kind != JSON || reply.stream != n {
-            return Err("unexpected response".into());
-        }
-        let value: Value = serde_json::from_slice(&reply.data).map_err(error)?;
+        ))?;
+        let value = loop {
+            let reply = self
+                .receive()
+                .map_err(|e| format!("no reply to {method}: {e}; not retried"))?;
+            if reply.kind != JSON || (reply.stream != n && reply.stream != 0) {
+                return Err("unexpected response".into());
+            }
+            let value: Value = serde_json::from_slice(&reply.data).map_err(error)?;
+            if value["method"].is_string() && value["id"].is_null() {
+                self.notices.push_back(value);
+                continue;
+            }
+            // The answer to a ping sent while the last stream was open.
+            if value["id"].as_u64().is_some_and(|id| id < self.id) {
+                continue;
+            }
+            if reply.stream != n {
+                return Err("unexpected response".into());
+            }
+            break value;
+        };
         if value["id"] != self.id || value["jsonrpc"] != "2.0" {
             return Err("response id mismatch".into());
         }
         if let Some(msg) = value["error"]["message"].as_str() {
+            self.refusal = value["error"]["data"].clone();
             return Err(msg.to_owned());
         }
         let result = value.get("result").cloned().ok_or("missing result")?;
@@ -196,197 +223,80 @@ impl Client {
         Ok(result)
     }
 
+    /// Tells the server that the client is there, without waiting: the reply
+    /// arrives as an ordinary `Event::Notice`.
+    pub fn ping(&mut self) -> Result<()> {
+        self.id += 1;
+        let ping = json!({"jsonrpc":"2.0","id":self.id,"method":"connection.ping","params":{}});
+        self.send(Frame::json(0, ping))
+    }
+
     pub fn input(&mut self, data: &[u8]) -> Result<()> {
         if !self.attached {
             return Err("no active terminal".into());
         }
-        Frame::packet(self.channel, INPUT, data)
-            .write(&mut self.stream)
-            .map_err(error)
+        self.send(Frame::packet(self.channel, INPUT, data))
     }
 
-    pub fn output(&mut self) -> Result<Vec<u8>> {
+    /// The next thing the open stream delivers.
+    pub fn event(&mut self) -> Result<Event> {
         if !self.attached {
             return Err("no active terminal".into());
         }
+        if let Some(notice) = self.notices.pop_front() {
+            return Ok(Event::Notice(notice));
+        }
+        let frame = self.receive()?;
+        if frame.stream != self.channel && (frame.stream != 0 || frame.kind != JSON) {
+            return Err("unexpected stream".into());
+        }
+        match frame.kind {
+            OUTPUT => Ok(Event::Output(frame.data)),
+            RESIZE => Ok(Event::Resize),
+            JSON => {
+                let message: Value = serde_json::from_slice(&frame.data).map_err(error)?;
+                if message["method"] == "session.signal" && message["jsonrpc"] == "2.0" {
+                    (self.on_signal)(&message["params"]);
+                }
+                Ok(Event::Notice(message))
+            }
+            END => {
+                self.attached = false;
+                Ok(Event::End(frame.data))
+            }
+            _ => Err("unexpected stream response".into()),
+        }
+    }
+
+    pub fn output(&mut self) -> Result<Vec<u8>> {
         loop {
-            let frame = Frame::read(&mut self.stream).map_err(error)?;
-            if frame.stream != self.channel {
-                return Err("unexpected stream".into());
-            }
-            match frame.kind {
-                OUTPUT => return Ok(frame.data),
-                RESIZE => return Ok(Vec::new()),
-                JSON => self.signal(&frame)?,
-                END => {
-                    self.attached = false;
-                    return Err("session ended".into());
-                }
-                _ => return Err("unexpected stream response".into()),
+            match self.event()? {
+                Event::Output(data) => return Ok(data),
+                Event::Resize => return Ok(Vec::new()),
+                Event::Notice(_) => {}
+                Event::End(_) => return Err("session ended".into()),
             }
         }
     }
 
-    fn signal(&self, frame: &Frame) -> Result<()> {
-        let message: Value = serde_json::from_slice(&frame.data).map_err(error)?;
-        if message["method"] == "session.signal" && message["jsonrpc"] == "2.0" {
-            (self.on_signal)(&message["params"]);
+    /// The next notification for the connection, such as `metadata.changed`.
+    /// Waits as long as it takes.
+    pub fn notice(&mut self) -> Result<Value> {
+        if self.attached {
+            return Err("stream active: read its events".into());
         }
-        Ok(())
-    }
-
-    pub fn attach(&mut self, name: &str) -> Result<()> {
-        self.attach_checked(name, Value::Null)
-    }
-
-    pub fn reconnecting(mut self, host: Option<&str>, name: &str) -> Result<()> {
-        let identity = self.call("session.info", json!({"name":name}))?;
-        let mut failure = match self.attach_checked(name, identity.clone()) {
-            Ok(()) => return Ok(()),
-            Err(e) if !self.lost => return Err(e),
-            Err(e) => e,
-        };
-        let callback = self.on_signal;
-        drop(self);
-        for seconds in [1, 2, 4, 8] {
-            eprintln!("Connection interrupted. Reattaching to {name} in {seconds}s…");
-            std::thread::sleep(Duration::from_secs(seconds));
-            let mut next = match Self::open(host, true) {
-                Ok(c) => c.with_signals(callback),
-                Err(e) => {
-                    failure = e;
-                    continue;
-                }
-            };
-            match next.attach_checked(name, identity.clone()) {
-                Ok(()) => return Ok(()),
-                Err(e) if !next.lost => return Err(e),
-                Err(e) => failure = e,
-            }
+        if let Some(notice) = self.notices.pop_front() {
+            return Ok(notice);
         }
-        Err(failure)
-    }
-
-    fn attach_checked(&mut self, name: &str, identity: Value) -> Result<()> {
-        self.interact("session.attach", json!({"name":name,"identity":identity}))
-            .map(|_| ())
-    }
-
-    pub fn run_program(&mut self, params: Value) -> Result<u8> {
-        if let Some(features) = self.hello["features"].as_array()
-            && !features.iter().any(|f| f == "session.run")
-        {
-            return Err("server does not advertise session.run".into());
+        wait_forever(&self.stream);
+        let frame = self.receive();
+        // The next call has to notice a dead connection again. macOS refuses
+        // this on a closed one, which every later read reports by itself.
+        let _ = self.stream.set_read_timeout(REPLY_LIMIT);
+        let frame = frame?;
+        if frame.stream != 0 || frame.kind != JSON {
+            return Err("unexpected stream".into());
         }
-        self.interact("session.run", params)
-    }
-
-    fn interact(&mut self, method: &str, mut params: Value) -> Result<u8> {
-        let mut size = terminal_size();
-        params["size"] = json!(size);
-        let running = method == "session.run";
-        if running {
-            params["pipe_input"] = json!(unsafe { libc::isatty(0) } != 1);
-        }
-        let attached = self.call(method, params)?;
-        if running && unsafe { libc::isatty(0) } == 1 {
-            eprintln!(
-                "Session {} (Ctrl+\\ to detach)",
-                attached["attached"].as_str().unwrap_or("")
-            );
-        }
-        (self.on_signal)(&attached["signal"]);
-        self.stream.set_read_timeout(None).map_err(error)?;
-        let _guard = Raw::enter()?;
-        let mut stdin = io::stdin().lock();
-        let mut stdout = io::stdout().lock();
-        let mut input = [0; 8192];
-        let mut partial_line = false;
-        let mut poll = [
-            libc::pollfd {
-                fd: 0,
-                events: libc::POLLIN,
-                revents: 0,
-            },
-            libc::pollfd {
-                fd: self.stream.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            },
-        ];
-        loop {
-            let rc = unsafe { libc::poll(poll.as_mut_ptr(), 2, 250) };
-            if rc < 0 {
-                let e = io::Error::last_os_error();
-                if e.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(error(e));
-            }
-            let mut resize = false;
-            if poll[1].revents != 0 {
-                let frame = Frame::read(&mut self.stream).map_err(|e| {
-                    self.lost = true;
-                    error(e)
-                })?;
-                if frame.stream != self.channel {
-                    return Err("unexpected stream".into());
-                }
-                if frame.kind == END {
-                    self.attached = false;
-                }
-                match frame.kind {
-                    JSON => self.signal(&frame)?,
-                    OUTPUT => {
-                        stdout
-                            .write_all(&frame.data)
-                            .and_then(|_| stdout.flush())
-                            .map_err(error)?;
-                    }
-                    RESIZE => resize = true,
-                    END if running => {
-                        return frame
-                            .data
-                            .first()
-                            .copied()
-                            .ok_or("missing remote exit code".into());
-                    }
-                    END => return Ok(0),
-                    _ => return Err("unexpected stream response".into()),
-                }
-            }
-            if poll[0].revents != 0 {
-                let count = stdin.read(&mut input).map_err(error)?;
-                if count == 0 && running {
-                    poll[0].fd = -1;
-                    // In canonical mode VEOF first flushes pending bytes.
-                    // A second VEOF on an empty line ends the reader.
-                    let eof: &[u8] = if partial_line { &[4, 4] } else { &[4] };
-                    Frame::packet(self.channel, INPUT, eof)
-                        .write(&mut self.stream)
-                        .map_err(error)?;
-                    continue;
-                }
-                if count == 0
-                    || (input[..count] == [0x1c] && (!running || unsafe { libc::isatty(0) } == 1))
-                {
-                    Frame::packet(self.channel, END, &[])
-                        .write(&mut self.stream)
-                        .map_err(error)?;
-                    return Ok(0);
-                }
-                partial_line = !matches!(input[count - 1], b'\n' | b'\r' | 4);
-                Frame::packet(self.channel, INPUT, &input[..count])
-                    .write(&mut self.stream)
-                    .map_err(error)?;
-            }
-            let next = terminal_size();
-            if resize || next != size {
-                size = next;
-                Frame::packet(self.channel, RESIZE, &size)
-                    .write(&mut self.stream)
-                    .map_err(error)?;
-            }
-        }
+        serde_json::from_slice(&frame.data).map_err(error)
     }
 }

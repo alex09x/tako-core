@@ -168,6 +168,24 @@ pub fn listen(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// Keeps the system from holding much more unread output for this socket
+/// than the daemon means to: some systems default to over 100 MiB.
+pub fn cap_send_buffer(fd: i32) {
+    const MOST: libc::c_int = 1024 * 1024;
+    let mut size: libc::c_int = 0;
+    let mut len = size_of::<libc::c_int>() as libc::socklen_t;
+    let (level, name) = (libc::SOL_SOCKET, libc::SO_SNDBUF);
+    // SAFETY: size and len are valid for the call.
+    let got = unsafe { libc::getsockopt(fd, level, name, (&raw mut size).cast(), &mut len) };
+    if got == 0 && size > MOST {
+        // Linux doubles the value it is given.
+        let size = MOST / 2;
+        let len = size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: size is valid for its length. A refusal keeps the default.
+        unsafe { libc::setsockopt(fd, level, name, (&raw const size).cast(), len) };
+    }
+}
+
 /// Whether an I/O error on a session socket means the other side hung up.
 /// Linux reports a write to it as a broken pipe or a reset; macOS may
 /// report it as "not connected".

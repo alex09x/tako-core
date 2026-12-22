@@ -3,7 +3,7 @@
 This directory in tako-core owns the [TRP 1 specification](../docs/trp-v1.md),
 [wire examples](tests/trp-v1-vectors.json), server, client libraries and
 [service templates](services/). The existing [tako-session](../tako-session/)
-process owns each PTY. Its private protocol 3 is separate from TRP.
+process owns each PTY. Its private protocol is separate from TRP.
 
 ## Install the host tools
 
@@ -22,6 +22,46 @@ session runtime. From this directory build the server with
 `target/release/tako-server` as `~/.local/bin/tako` on an SSH host or as
 `tako-server` next to a local client. Put the matching `tako-session`
 executable beside it. The app bundle keeps both helpers in Contents/Helpers.
+
+## Watching, taking over and returning
+
+```sh
+tako remote view HOST NAME                          # watch without typing
+tako remote attach HOST NAME --takeover             # end the present client's stream
+tako remote attach HOST NAME --reconnect            # come back after a lost connection
+tako remote create HOST NAME --retain 3600,screen -- make test
+```
+
+`--reconnect` waits 1, 2, 4, 8 and 16 seconds between tries and prints
+nothing meanwhile, because the screen usually continues where it stopped.
+Ctrl+\ or Ctrl+C gives up. Keys that had not reached the program are
+reported at the end; add `--resend` to have them typed again. A session or
+host with an older version gets the plain attach.
+
+`--retain` keeps the exit status for that many seconds after the program
+ends, and with `,screen` also the last screen. `tako session info-live NAME`
+on the host shows it.
+
+Output wraps and scrolls at the edges of the session's screen, so `view`
+needs a terminal of exactly that size. It asks the terminal to change, and
+stops with the size it needs if that does not happen, also when the size of
+the session changes later.
+
+## Metadata
+
+Clients can keep small named values with a session or with the server. A key
+is a domain you own and a name.
+
+```sh
+tako remote metadata HOST --session NAME set example.org/title "Nightly build"
+tako remote metadata HOST --session NAME get example.org/title
+tako remote metadata HOST --session NAME watch example.org/
+```
+
+`set` and `delete` fail if the value changed since they read it. Pass
+`--base REVISION` to check against a revision you have seen, or `--base new`
+to create only. Every client of the account can read the values, so do not
+store secrets.
 
 ## Shared layouts
 
@@ -65,6 +105,12 @@ client uses one interactive stream. The server also handles independent
 streams from a custom multiplexer. A single SSH master can carry several TRP
 connections.
 
+`Client::open_with(host, true, &tako_client::FEATURES)` asks for the
+extensions, and `enabled` tells what the server turned on. `Client::join`
+runs the interactive attach with `Options`. To drive a stream yourself, send
+`session.attach` or `session.view` with `call` and read `event`. After a
+refused call, `refusal` has the error code.
+
 ## Swift
 
 The root Swift package exposes `TakoRemote` from version 0.2.2.
@@ -89,10 +135,20 @@ Use `attach` or `run` to open one interactive stream. Process `receive()`
 frames until END. To detach, send `detach()` and wait for END. Create a
 fresh client after a transport failure. Do not replay input or retry run.
 
+`TRPClient(read:write:features: TRPClient.features)` asks for the extensions.
+`attach(_:size:options:)`, `view(_:sessionId:)`, `close(_:sessionId:)` and
+the metadata methods use them. They throw before sending anything if the
+server did not enable what they need. Then `refusal` has the code
+`not_enabled`. A viewer gives its emulator the `rows` and `columns` of the
+reply, and again after each `.restore`.
+`TRPNotification(frame)` decodes what `receive()` returns besides
+output. With a lease use `receive(timeout:)`, which returns nil when nothing
+has come, and call `ping()` in between.
+
 ## Focused checks
 
 - Rust wire and client tests: `mitts test --locked --lib --bins`.
-- Set `TAKO_TEST_SESSION` to an absolute protocol 3 executable path.
+- Set `TAKO_TEST_SESSION` to an absolute path of a protocol 4 executable.
   Run `mitts test --locked -p tako-server --test remote_sessions -- --ignored`.
 - For the Swift interoperability test set `TAKO_TEST_SERVER` to the full
   path to the Rust test server binary and keep `TAKO_TEST_SESSION` set.

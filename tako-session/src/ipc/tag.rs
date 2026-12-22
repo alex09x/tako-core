@@ -45,10 +45,24 @@ impl Tag {
     pub const ATTACH_IF_LABEL: Tag = Tag(23);
     /// Protocol 3: the daemon's one-byte answer to the two guarded requests.
     pub const GUARD_STATUS: Tag = Tag(24);
+    /// Protocol 4: the session's id, offsets and exit status.
+    pub const STATUS: Tag = Tag(25);
+    /// Protocol 4: attach as the writer or as a viewer.
+    pub const ATTACH: Tag = Tag(26);
+    /// Protocol 4: the answer to `ATTACH`; the restore bytes follow.
+    pub const ATTACHED: Tag = Tag(27);
+    /// Protocol 4: the restore is complete, live output starts here.
+    pub const READY: Tag = Tag(28);
+    /// Protocol 4: the writer's terminal changed.
+    pub const PERSONA: Tag = Tag(29);
+    /// Protocol 4: how much of the writer's input the PTY accepted.
+    pub const INPUT_ACK: Tag = Tag(30);
+    /// Protocol 4: why the daemon ends this stream.
+    pub const END: Tag = Tag(31);
 
     /// The tag's name, or None for a value this build does not know.
     pub fn name(self) -> Option<&'static str> {
-        const NAMES: [&str; 25] = [
+        const NAMES: [&str; 32] = [
             "Input",
             "Output",
             "Resize",
@@ -74,6 +88,13 @@ impl Tag {
             "KillIfLabel",
             "AttachIfLabel",
             "GuardStatus",
+            "Status",
+            "Attach",
+            "Attached",
+            "Ready",
+            "Persona",
+            "InputAck",
+            "End",
         ];
         NAMES.get(self.0 as usize).copied()
     }
@@ -111,6 +132,13 @@ mod tests {
             (Tag::KILL_IF_LABEL, 22),
             (Tag::ATTACH_IF_LABEL, 23),
             (Tag::GUARD_STATUS, 24),
+            (Tag::STATUS, 25),
+            (Tag::ATTACH, 26),
+            (Tag::ATTACHED, 27),
+            (Tag::READY, 28),
+            (Tag::PERSONA, 29),
+            (Tag::INPUT_ACK, 30),
+            (Tag::END, 31),
         ];
         for (tag, value) in frozen {
             assert_eq!(tag.0, value, "{:?}", tag.name());
@@ -119,8 +147,8 @@ mod tests {
 
     #[test]
     fn unknown_tags_have_no_name_but_are_representable() {
-        assert_eq!(Tag(24).name(), Some("GuardStatus"));
-        assert_eq!(Tag(25).name(), None);
+        assert_eq!(Tag(31).name(), Some("End"));
+        assert_eq!(Tag(32).name(), None);
         assert_eq!(Tag(255).name(), None);
     }
 }

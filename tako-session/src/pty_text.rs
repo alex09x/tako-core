@@ -10,39 +10,22 @@
 
 //! Byte-level work on what flows through the PTY.
 
-const DA1_QUERY: &[u8] = b"\x1b[c";
-const DA1_QUERY_EXPLICIT: &[u8] = b"\x1b[0c";
-const DA2_QUERY: &[u8] = b"\x1b[>c";
-const DA2_QUERY_EXPLICIT: &[u8] = b"\x1b[>0c";
-pub const DA1_RESPONSE: &[u8] = b"\x1b[?62;22c";
-pub const DA2_RESPONSE: &[u8] = b"\x1b[>1;10;0c";
 const OSC_133_A: &[u8] = b"\x1b]133;A";
 
-/// Answers device-attribute queries in PTY output while no terminal is
-/// attached, so a shell (fish) does not wait for them. Responses (`CSI ? ...`)
-/// in the output are not queries.
-pub fn respond_to_device_attributes(out: &mut Vec<u8>, data: &[u8]) {
-    let mut i = 0;
-    while i < data.len() {
-        // Jump to the next ESC; text between escapes cannot hold a query.
-        let Some(p) = memchr(0x1b, &data[i..]) else {
-            return;
-        };
-        i += p;
-        if data.get(i + 1) == Some(&b'[') {
-            if data.get(i + 2) == Some(&b'?') {
-                i += 3;
-                continue;
-            }
-            let at = &data[i..];
-            if at.starts_with(DA2_QUERY) || at.starts_with(DA2_QUERY_EXPLICIT) {
-                out.extend_from_slice(DA2_RESPONSE);
-            } else if at.starts_with(DA1_QUERY) || at.starts_with(DA1_QUERY_EXPLICIT) {
-                out.extend_from_slice(DA1_RESPONSE);
-            }
-        }
-        i += 1;
+const TITLE_REPORT: &[u8] = b"\x1b]l";
+
+/// Empties every window title in the terminal's replies (CSI 21 t). The
+/// title is text some program chose, often from a file or another host, and
+/// a shell would read the reply as typed.
+pub fn without_titles(mut replies: Vec<u8>) -> Vec<u8> {
+    let mut from = 0;
+    while let Some(at) = find(&replies[from..], TITLE_REPORT) {
+        from += at + TITLE_REPORT.len();
+        let rest = &replies[from..];
+        let title = memchr(0x1b, rest).unwrap_or(rest.len());
+        replies.drain(from..from + title);
     }
+    replies
 }
 
 /// The first `byte` in `hay`, through libc's `memchr` (vectorised in every
@@ -162,13 +145,6 @@ pub fn shell_quote(arg: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn device_attribute_queries_get_answers_and_responses_do_not() {
-        let mut out = Vec::new();
-        respond_to_device_attributes(&mut out, b"x\x1b[c y\x1b[>0c \x1b[?62;22c");
-        assert_eq!(out, [DA1_RESPONSE, DA2_RESPONSE].concat());
-    }
 
     #[test]
     fn prompt_marks_gain_redraw_zero() {

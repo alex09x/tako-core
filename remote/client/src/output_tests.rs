@@ -12,16 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 fn output_keeps_reading_after_a_signal() {
     static SEEN: AtomicBool = AtomicBool::new(false);
     let (stream, mut peer) = UnixStream::pair().unwrap();
-    let mut client = Client {
-        stream,
-        child: None,
-        id: 1,
-        channel: 1,
-        attached: true,
-        hello: Value::Null,
-        lost: false,
-        on_signal: |p| SEEN.store(p["status"] == "working", Ordering::Relaxed),
-    };
+    let mut client = Client::over(stream, None)
+        .with_signals(|p| SEEN.store(p["status"] == "working", Ordering::Relaxed));
+    (client.channel, client.attached) = (1, true);
     Frame::json(
         1,
         json!({"jsonrpc":"2.0","method":"session.signal","params":{"status":"working"}}),
@@ -38,16 +31,7 @@ fn output_keeps_reading_after_a_signal() {
 #[test]
 fn second_attach_cannot_steal_the_active_stream() {
     let (stream, mut peer) = UnixStream::pair().unwrap();
-    let mut c = Client {
-        stream,
-        child: None,
-        id: 0,
-        channel: 0,
-        attached: false,
-        hello: Value::Null,
-        lost: false,
-        on_signal: |_| {},
-    };
+    let mut c = Client::over(stream, None);
     Frame::reply(1, &json!(1), Ok(json!({"attached":"a"})))
         .write(&mut peer)
         .unwrap();
@@ -68,4 +52,95 @@ fn second_attach_cannot_steal_the_active_stream() {
         .unwrap();
     c.call("session.attach", json!({"name":"b"})).unwrap();
     assert_eq!(Frame::read(&mut peer).unwrap().stream, 2);
+}
+
+#[test]
+fn a_notification_before_a_reply_is_kept_not_taken_for_it() {
+    let (stream, mut peer) = UnixStream::pair().unwrap();
+    let mut c = Client::over(stream, None);
+    let changed = json!({"jsonrpc":"2.0","method":"metadata.changed","params":{"watch":1}});
+    Frame::json(0, changed.clone()).write(&mut peer).unwrap();
+    let refusal = json!({"code":-32000,"message":"no","data":{"code":"conflict"}});
+    Frame::json(0, json!({"jsonrpc":"2.0","id":1,"error":refusal}))
+        .write(&mut peer)
+        .unwrap();
+    assert_eq!(c.call("metadata.apply", json!({})).unwrap_err(), "no");
+    assert_eq!(c.refusal["code"], "conflict");
+    assert!(!c.lost, "a refusal is not a lost connection");
+    assert_eq!(c.notice().unwrap(), changed);
+    // Waiting for a notice must not leave the next call without a limit.
+    c.notices.clear();
+    Frame::json(0, changed.clone()).write(&mut peer).unwrap();
+    assert_eq!(c.notice().unwrap(), changed);
+    assert_eq!(c.stream.read_timeout().unwrap(), REPLY_LIMIT);
+    drop(peer);
+    assert!(c.notice().is_err() && c.lost);
+}
+
+/// A peer that answers hello and session.info, enabling `features`, and
+/// returns the methods it was asked for after that.
+fn server(mut peer: UnixStream, features: &'static [&'static str]) -> Vec<String> {
+    let mut asked = Vec::new();
+    while let Ok(frame) = Frame::read(&mut peer) {
+        let v: Value = serde_json::from_slice(&frame.data).unwrap();
+        let method = v["method"].as_str().unwrap().to_owned();
+        let result = match method.as_str() {
+            "session.info" => Ok(json!({"sessionId":"11"})),
+            _ => Err("no".to_owned()),
+        };
+        Frame::reply(frame.stream, &v["id"], result)
+            .write(&mut peer)
+            .unwrap();
+        asked.push(format!("{method} {}", v["params"]));
+    }
+    assert!(!features.is_empty());
+    asked
+}
+
+#[test]
+fn nothing_is_asked_of_a_server_that_did_not_enable_it() {
+    use super::super::Options;
+    let takeover = Options {
+        takeover: true,
+        ..Options::default()
+    };
+    let view = Options {
+        view: true,
+        ..Options::default()
+    };
+    // Each lacks one feature that makes the request safe or possible.
+    let all = ["attach.ready", "session.id", "attach.resume"];
+    let cases: [(&'static [&'static str], Options); 5] = [
+        (
+            &["attach.resume", "session.id", "attach.takeover"],
+            takeover,
+        ),
+        (
+            &["attach.ready", "attach.resume", "attach.takeover"],
+            takeover,
+        ),
+        (&["attach.ready", "session.id", "attach.resume"], takeover),
+        (&["attach.ready", "session.view"], view),
+        (&["attach.ready", "session.id", "attach.resume"], view),
+    ];
+    for (enabled, options) in cases {
+        let (stream, peer) = UnixStream::pair().unwrap();
+        let task = std::thread::spawn(move || server(peer, enabled));
+        let mut c = Client::over(stream, None);
+        c.hello = json!({"enabled":enabled});
+        assert!(c.join(None, "one", options).is_err());
+        let asked = task.join().unwrap();
+        let harmless = |a: &String| a.starts_with("session.info");
+        assert!(asked.iter().all(harmless), "{enabled:?}: {asked:?}");
+    }
+    let (stream, peer) = UnixStream::pair().unwrap();
+    let task = std::thread::spawn(move || server(peer, &["all"]));
+    let mut c = Client::over(stream, None);
+    c.hello = json!({"enabled":all});
+    assert!(c.join(None, "one", Options::default()).is_err());
+    let asked = task.join().unwrap();
+    assert!(
+        asked[1].starts_with("session.attach") && !asked[1].contains("lease"),
+        "{asked:?}"
+    );
 }

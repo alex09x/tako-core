@@ -13,6 +13,7 @@
 
 #![allow(dead_code)]
 
+pub mod p4;
 pub mod pty;
 
 use std::io::{Read, Write};
@@ -147,7 +148,11 @@ impl Peer {
     }
 
     pub fn send(&mut self, tag: Tag, payload: &[u8]) {
-        self.stream.write_all(&encode_frame(tag, payload)).unwrap();
+        self.try_send(tag, payload).unwrap();
+    }
+
+    pub fn try_send(&mut self, tag: Tag, payload: &[u8]) -> std::io::Result<()> {
+        self.stream.write_all(&encode_frame(tag, payload))
     }
 
     /// Attaches as a terminal of `rows` x `cols`.

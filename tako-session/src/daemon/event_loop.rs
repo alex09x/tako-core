@@ -12,9 +12,10 @@
 //! every client, in that order.
 
 use super::handlers::Flow;
-use super::{Client, Daemon, PTY_WRITE_BUF_MAX};
-use crate::ipc::{Tag, expected_length};
-use crate::pty_text::{find_task_exit_marker, respond_to_device_attributes, rewrite_prompt_redraw};
+use super::input_queue::Source;
+use super::{Client, Daemon};
+use crate::ipc::{End, Tag, expected_length};
+use crate::pty_text::{find_task_exit_marker, rewrite_prompt_redraw};
 use crate::{log, signal};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -29,7 +30,7 @@ pub const MAX_REQUEST_LEN: usize = 256 * 1024 * 1024;
 /// PTY output up to this size is written to clients in the same round.
 const EAGER_MAX: usize = 256;
 
-fn pollfd(fd: i32, events: i16) -> libc::pollfd {
+pub(super) fn pollfd(fd: i32, events: i16) -> libc::pollfd {
     libc::pollfd {
         fd,
         events,
@@ -78,7 +79,7 @@ fn read_fd(fd: i32, buf: &mut [u8]) -> io::Result<usize> {
     }
 }
 
-fn write_fd(fd: i32, buf: &[u8]) -> io::Result<usize> {
+pub(super) fn write_fd(fd: i32, buf: &[u8]) -> io::Result<usize> {
     // SAFETY: buf is valid for its length.
     let n = unsafe { libc::write(fd, buf.as_ptr().cast(), buf.len()) };
     if n < 0 {
@@ -91,11 +92,10 @@ fn write_fd(fd: i32, buf: &[u8]) -> io::Result<usize> {
 impl Daemon {
     /// Program output: to the screen, the task tracker, and every client.
     fn on_pty_output(&mut self, data: &[u8], carry: &mut Vec<u8>) {
-        self.feed(data);
-        // Until a real terminal attaches, answer the queries a shell waits on.
-        if !self.has_terminal_client() && self.pty_write_buf.len() < PTY_WRITE_BUF_MAX {
-            respond_to_device_attributes(&mut self.pty_write_buf, data);
-        }
+        let replies = self.feed(data);
+        let answered = !replies.is_empty()
+            && self.answers_queries()
+            && self.queue_pty_input(&replies, Source::Session);
         // The marker can straddle two reads; search with the previous tail.
         if self.task_mode && self.task_exit_code.is_none() {
             let mut scan = std::mem::take(carry);
@@ -106,8 +106,13 @@ impl Daemon {
             let keep = scan.len().min(32);
             *carry = scan[scan.len() - keep..].to_vec();
         }
-        let out = rewrite_prompt_redraw(data);
-        self.broadcast(Tag::OUTPUT, out.as_deref().unwrap_or(data));
+        let rewritten = rewrite_prompt_redraw(data);
+        let out = rewritten.as_deref().unwrap_or(data);
+        self.output.push(out);
+        if answered {
+            self.output.mark_answered();
+        }
+        self.broadcast(Tag::OUTPUT, out);
     }
 
     /// Runs until the program exits, a client kills the session, or SIGTERM.
@@ -132,18 +137,19 @@ impl Daemon {
             // attached client leaves and when one comes back.
             let has_terminal = self.has_terminal_client();
             if has_terminal != had_terminal && self.term.modes().focus_events {
-                self.queue_pty_input(if has_terminal { b"\x1b[I" } else { b"\x1b[O" });
+                let report = if has_terminal { b"\x1b[I" } else { b"\x1b[O" };
+                self.queue_pty_input(report, Source::Session);
             }
             had_terminal = has_terminal;
 
             let mut pty_bytes = 0;
             fds.clear();
             fds.push(pollfd(listener.as_raw_fd(), libc::POLLIN));
-            let pty_events = if self.pty_write_buf.is_empty() {
-                libc::POLLIN
-            } else {
-                libc::POLLIN | libc::POLLOUT
-            };
+            let mut pty_events = if self.output_held() { 0 } else { libc::POLLIN };
+            if !self.input.is_empty() {
+                pty_events |= libc::POLLOUT;
+            }
+            // -1, which poll skips, once the program has ended.
             fds.push(pollfd(self.pty_fd, pty_events));
             fds.push(pollfd(signal::pipe_read_fd(), libc::POLLIN));
             for c in &self.clients {
@@ -154,8 +160,11 @@ impl Daemon {
                 };
                 fds.push(pollfd(c.fd(), events));
             }
+            let Some(wait) = self.retained_for() else {
+                break;
+            };
             // SAFETY: fds is a valid array of its length.
-            if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) } < 0 {
+            if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait) } < 0 {
                 let err = io::Error::last_os_error();
                 if err.kind() == io::ErrorKind::Interrupted {
                     continue;
@@ -169,6 +178,7 @@ impl Daemon {
                     "SIGTERM received, shutting down gracefully session={}",
                     self.opts.session
                 ));
+                self.end = End::Interrupted;
                 break;
             }
             if fds[0].revents & ERR_EVENTS != 0 {
@@ -198,7 +208,7 @@ impl Daemon {
                     Ok(0) => {
                         log::info(&format!("shell exited pty_fd={}", self.pty_fd));
                         // Finish this round so queued output still reaches clients.
-                        self.running = false;
+                        self.program_ended();
                     }
                     Ok(n) => {
                         pty_bytes = n;
@@ -207,24 +217,12 @@ impl Daemon {
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
                     Err(_) => {
                         log::info(&format!("shell exited pty_fd={}", self.pty_fd));
-                        self.running = false;
+                        self.program_ended();
                     }
                 }
             }
             if fds[1].revents & libc::POLLOUT != 0 {
-                while !self.pty_write_buf.is_empty() {
-                    match write_fd(self.pty_fd, &self.pty_write_buf) {
-                        Ok(0) => break,
-                        Ok(n) => drop(self.pty_write_buf.drain(..n)),
-                        Err(e) => {
-                            if e.kind() != io::ErrorKind::WouldBlock {
-                                log::warn(&format!("pty write failed: {e}"));
-                                self.pty_write_buf.clear();
-                            }
-                            break;
-                        }
-                    }
-                }
+                self.write_input();
             }
 
             // Only the clients polled this round, newest first.
@@ -273,6 +271,7 @@ impl Daemon {
                     self.close_client(i, false);
                 }
             }
+            self.pace_viewers();
             // Write what this round queued now instead of after another
             // poll: a keystroke's echo reaches its client one wakeup sooner.
             // Only for small output (an echo, a prompt, a reply): while the
@@ -291,6 +290,26 @@ impl Daemon {
             }
         }
         Ok(())
+    }
+
+    /// Gives the PTY as much of the queued input as it takes now.
+    fn write_input(&mut self) {
+        while !self.input.is_empty() {
+            match write_fd(self.pty_fd, self.input.bytes()) {
+                Ok(0) => break,
+                Ok(n) => self.input.consume(n),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => {
+                    // How the program ended is for the read side to say.
+                    if e.kind() != io::ErrorKind::WouldBlock {
+                        log::warn(&format!("pty write failed: {e}"));
+                        self.input.close();
+                    }
+                    break;
+                }
+            }
+        }
+        self.report_accepted_input();
     }
 
     /// One non-blocking write of the client's queue; closes it on a write
@@ -320,6 +339,10 @@ impl Daemon {
         if c.write_buf.is_empty() {
             c.has_pending_output = false;
             c.has_flushed_bytes = false;
+            if c.closing {
+                self.close_client(i, false);
+                return true;
+            }
         }
         false
     }

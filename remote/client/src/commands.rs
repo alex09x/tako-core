@@ -6,7 +6,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::{
-    Client, agent, bench,
+    Client, FEATURES, Options, agent, bench, metadata,
     wire::{self, Result, error},
 };
 use serde_json::{Value, json};
@@ -32,15 +32,23 @@ pub const HELP: &str = r#"Tako Remote · TRP 1
   tako server layout get|set BASE    tako remote layout HOST get|set BASE
   set reads the layout document from stdin
   tako server bench [SAMPLES]    tako remote bench HOST [SAMPLES]
-  tako session list|info-live NAME|snapshot NAME|attach NAME|close NAME
-  tako session create NAME [--cwd /path] [-- PROGRAM ARG...]
+  tako server metadata [--session NAME] list [PREFIX]|get KEY|watch [PREFIX]
+  tako server metadata [--session NAME] set KEY VALUE [--type T] [--base REVISION|new]
+  tako server metadata [--session NAME] delete KEY [--base REVISION]
+  VALUE - reads stdin. The same with: tako remote metadata HOST ...
+  tako session list|info-live NAME|snapshot NAME|close NAME
+  tako session attach NAME [--takeover] [--reconnect [--resend]]
+  tako session view NAME    watch without typing
+  tako session create NAME [--cwd /path] [--retain SECONDS[,screen]] [-- PROGRAM ARG...]
+  --retain keeps the exit status, and with ,screen the last screen, after the program ends
   tako session run NAME [--cwd /path] -- PROGRAM ARG...
   tako agent event EVENT    inside managed sessions
   tako agent hooks codex|claude|gemini|antigravity
   tako remote list HOST
-  tako remote create HOST NAME [--cwd /path] [-- PROGRAM ARG...]
+  tako remote create HOST NAME [--cwd /path] [--retain SECONDS[,screen]] [-- PROGRAM ARG...]
   tako remote run HOST [NAME] [--cwd /path] -- PROGRAM ARG...
-  tako remote attach HOST NAME [--reconnect]
+  tako remote attach HOST NAME [--takeover] [--reconnect [--resend]]
+  tako remote view HOST NAME
   tako remote snapshot HOST NAME
   tako remote close HOST NAME
   tako remote close-all HOST --confirmed    reads confirmed session list from stdin
@@ -61,8 +69,8 @@ pub fn dispatch(argv: &[String], callback: fn(&Value)) -> Option<ExitCode> {
         ["server" | "remote" | "connect" | "agent", ..]
         | [
             "session",
-            "list" | "create" | "run" | "attach" | "close" | "close-all" | "snapshot" | "info-live"
-            | "remote",
+            "list" | "create" | "run" | "attach" | "view" | "close" | "close-all" | "snapshot"
+            | "info-live" | "remote",
             ..,
         ] => {}
         _ => return None,
@@ -107,6 +115,34 @@ pub fn dispatch(argv: &[String], callback: fn(&Value)) -> Option<ExitCode> {
     Some(ExitCode::SUCCESS)
 }
 
+fn attach_options(flags: &[&str]) -> Result<Options> {
+    let mut options = Options::default();
+    for flag in flags {
+        match *flag {
+            "--takeover" => options.takeover = true,
+            "--reconnect" => options.reconnect = true,
+            "--resend" => options.resend = true,
+            _ => return Err(HELP.into()),
+        }
+    }
+    if options.resend && !options.reconnect {
+        return Err("--resend needs --reconnect".into());
+    }
+    Ok(options)
+}
+
+/// `SECONDS` or `SECONDS,screen`.
+fn retain(value: &str) -> Result<Value> {
+    let (seconds, screen) = match value.strip_suffix(",screen") {
+        Some(seconds) => (seconds, true),
+        None => (value, false),
+    };
+    let seconds: u64 = seconds
+        .parse()
+        .map_err(|_| "expected --retain SECONDS[,screen]")?;
+    Ok(json!({"seconds":seconds,"screen":screen}))
+}
+
 fn dispatch_inner(args: &[&str], callback: fn(&Value)) -> Result<Option<Value>> {
     let (host, action, params) = match args {
         ["agent", "hooks", provider] => return agent::hooks(provider).map(Some),
@@ -120,7 +156,7 @@ fn dispatch_inner(args: &[&str], callback: fn(&Value)) -> Result<Option<Value>> 
         }
         ["server", "bench", args @ ..] => (None, "bench", args),
         ["server", "list"] => (None, "list", &[][..]),
-        ["server", "layout", rest @ ..] => (None, "layout", rest),
+        ["server", op @ ("layout" | "metadata"), rest @ ..] => (None, *op, rest),
         ["connect", host] => (Some(*host), "list", &[][..]),
         ["connect", host, rest @ ..] => (Some(*host), "attach", rest),
         ["remote", op, host, rest @ ..] | ["session", "remote", op, host, rest @ ..] => {
@@ -137,7 +173,7 @@ fn dispatch_inner(args: &[&str], callback: fn(&Value)) -> Result<Option<Value>> 
         };
         return bench::run(host, count).map(Some);
     }
-    let mut cli = Client::open(host, true)?.with_signals(callback);
+    let mut cli = Client::open_with(host, true, &FEATURES)?.with_signals(callback);
     match (action, params) {
         ("close-all", ["--confirmed"]) => {
             use std::io::Read;
@@ -172,8 +208,18 @@ fn dispatch_inner(args: &[&str], callback: fn(&Value)) -> Result<Option<Value>> 
         }
         ("list", []) => cli.call("session.list", json!({})).map(Some),
         ("status", []) => Ok(Some(cli.hello.clone())),
-        ("attach", [name]) => cli.attach(name).map(|_| None),
-        ("attach", [name, "--reconnect"]) => cli.reconnecting(host, name).map(|_| None),
+        ("metadata", args) => metadata::command(&mut cli, args),
+        ("attach", [name, flags @ ..]) => {
+            cli.join(host, name, attach_options(flags)?).map(|_| None)
+        }
+        ("view", [name]) => {
+            let view = Options {
+                view: true,
+                reconnect: true,
+                ..Options::default()
+            };
+            cli.join(host, name, view).map(|_| None)
+        }
         ("close" | "snapshot" | "info-live", [name]) => {
             let method = if action == "info-live" {
                 "info"
@@ -201,6 +247,10 @@ fn dispatch_inner(args: &[&str], callback: fn(&Value)) -> Result<Option<Value>> 
                 ["--cwd", path, rest @ ..] => (Some(*path), rest),
                 _ => (None, args),
             };
+            let (retain, args) = match args {
+                ["--retain", v, rest @ ..] if action == "create" => (retain(v)?, rest),
+                _ => (Value::Null, args),
+            };
             let local = std::env::current_dir().ok();
             let cwd = cwd.or_else(|| {
                 if host.is_none() {
@@ -214,7 +264,11 @@ fn dispatch_inner(args: &[&str], callback: fn(&Value)) -> Result<Option<Value>> 
                 ["--", rest @ ..] if !rest.is_empty() => rest,
                 _ => return Err("expected -- PROGRAM [ARG...]".into()),
             };
-            let p = json!({"name":name,"argv":argv,"cwd":cwd});
+            let mut p = json!({"name":name,"argv":argv,"cwd":cwd});
+            if !retain.is_null() {
+                cli.need("session.retain")?;
+                p["retain"] = retain;
+            }
             if action == "run" {
                 let code = cli.run_program(p)?;
                 Ok(Some(json!({"run_exit":code})))

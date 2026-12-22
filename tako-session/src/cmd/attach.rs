@@ -17,7 +17,7 @@ use super::error::{CliError, CliResult, name_too_long, session_name};
 use super::labels::{self, assert_guard_labels, assert_labels};
 use crate::cfg::{Cfg, Env, MAX_SCROLLBACK_LINES};
 use crate::client::{Conn, HandshakeError, Hooks, LoopEnd, guarded_attach, session_loop};
-use crate::daemon::{Options, Started, create_only, ensure_session};
+use crate::daemon::{Options, Retain, Started, create_only, ensure_session};
 use crate::ipc::{Tag, encode_frame};
 use crate::{keys, log, socket, term};
 use std::io::{self, Write};
@@ -153,6 +153,13 @@ pub fn run(argv: &[String], env: &dyn Env, cfg: &Cfg, out: &mut dyn Write) -> Cl
             assert_labels(kvs)?;
         }
     }
+    let retain = match &p.retain {
+        None => None,
+        Some(value) if p.create_only => Some(parse_retain(value).ok_or_else(|| {
+            CliError::msg("--retain requires SECONDS or SECONDS,screen (1 to 604800)")
+        })?),
+        Some(_) => return Err(CliError::msg("--retain requires --create-only")),
+    };
     let command = (p.command_start < argv.len()).then(|| argv[p.command_start..].to_vec());
     if p.attach_only && command.is_some() {
         return Err(CliError::msg("--attach-only does not accept a command"));
@@ -168,6 +175,7 @@ pub fn run(argv: &[String], env: &dyn Env, cfg: &Cfg, out: &mut dyn Write) -> Cl
     };
     let mut opts = ctx.options(&session, current_dir())?;
     opts.command = command;
+    opts.retain = retain;
     log::info(&format!("socket path={}", opts.socket_path.display()));
     if p.create_only {
         return create_then_attach(&ctx, opts, p.labels.as_deref(), out);
@@ -176,6 +184,18 @@ pub fn run(argv: &[String], env: &dyn Env, cfg: &Cfg, out: &mut dyn Write) -> Cl
         return attach_if_label(&ctx, &opts, required, p.labels.as_deref(), true);
     }
     attach(&ctx, opts, p.labels.as_deref(), out)
+}
+
+/// `SECONDS` or `SECONDS,screen`, at most a week.
+fn parse_retain(value: &str) -> Option<Retain> {
+    let (seconds, screen) = match value.strip_suffix(",screen") {
+        Some(seconds) => (seconds, true),
+        None => (value, false),
+    };
+    let seconds = seconds.parse().ok()?;
+    (1..=604_800)
+        .contains(&seconds)
+        .then_some(Retain { seconds, screen })
 }
 
 fn inside_session_error(env: &dyn Env, flag: &str) -> CliResult {

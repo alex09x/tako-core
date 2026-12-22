@@ -111,14 +111,19 @@ fn run(opts: Options, out: &mut dyn Write) -> io::Result<Started> {
     // New connections are refused at once, before the grace period below;
     // the path is not unlinked, since another daemon may own it by now.
     drop(listener);
+    daemon.say_goodbye();
     log::info(&format!(
         "closed listen socket without pathname unlink session={name}"
     ));
     daemon.kill_program();
     // SAFETY: the PTY master is ours; the pid is our child.
     unsafe {
-        libc::close(pty.master_fd);
-        libc::waitpid(pty.pid, std::ptr::null_mut(), 0);
+        if daemon.pty_fd >= 0 {
+            libc::close(daemon.pty_fd);
+        }
+        if daemon.exit.is_none() {
+            libc::waitpid(pty.pid, std::ptr::null_mut(), 0);
+        }
     }
     Ok(Started::Daemon)
 }
@@ -139,7 +144,8 @@ impl Daemon {
     fn kill_program(&mut self) {
         log::info(&format!("kill received session={}", self.opts.session));
         self.shutdown();
-        if self.pid <= 1 {
+        // Once waited for, the pid may already be somebody else's.
+        if self.pid <= 1 || self.exit.is_some() {
             return;
         }
         let pgrp = foreground_pgrp(self.pty_fd).filter(|&p| p > 1);

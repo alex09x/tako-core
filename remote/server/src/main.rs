@@ -9,12 +9,19 @@
 use std::process::ExitCode;
 use tako_client::commands;
 use tako_protocol as wire;
+mod attach;
 mod batch;
+mod fail;
 mod launch;
 mod layout;
+mod metadata;
+mod open;
+mod protocol4;
 mod runtime;
 mod server;
+mod session_io;
 mod signals;
+mod watch;
 
 fn main() -> ExitCode {
     tako_client::local::register_embedded_server();

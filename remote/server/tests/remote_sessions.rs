@@ -26,6 +26,21 @@ mod reuse;
 #[path = "common/forget.rs"]
 mod forget;
 
+#[path = "common/cli.rs"]
+mod cli;
+
+#[path = "common/peer.rs"]
+mod peer;
+
+#[path = "common/negotiated.rs"]
+mod negotiated;
+
+#[path = "common/refusals.rs"]
+mod refusals;
+
+#[path = "common/metadata.rs"]
+mod metadata;
+
 impl Fixture {
     fn new() -> Self {
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

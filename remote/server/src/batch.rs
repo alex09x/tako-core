@@ -9,7 +9,8 @@
 //! Each stream owns its buffer. A partial runtime frame must never block
 //! delivery of an earlier complete frame.
 use super::{
-    runtime,
+    attach::{Negotiated, notification},
+    protocol4 as p4, runtime,
     wire::{Frame, OUTPUT, RESIZE},
 };
 use std::{
@@ -42,6 +43,14 @@ impl Batch<'_> {
                 kind,
                 data,
             })
+            .map_err(|_| io::ErrorKind::BrokenPipe.into())
+    }
+
+    /// A notification at its exact place in the output.
+    fn notify(&mut self, method: &str, params: serde_json::Value) -> io::Result<()> {
+        self.flush()?;
+        self.tx
+            .send(notification(self.stream, method, params))
             .map_err(|_| io::ErrorKind::BrokenPipe.into())
     }
 
@@ -137,7 +146,16 @@ impl Read for TimedRead<'_, '_> {
     }
 }
 
-pub fn forward(socket: UnixStream, stream: u32, interactive: &AtomicBool, tx: &SyncSender<Frame>) {
+/// Forwards until the session ends the stream or somebody closes it. The
+/// result is the session's own reason, which only protocol 4 gives.
+pub fn forward(
+    socket: UnixStream,
+    stream: u32,
+    interactive: &AtomicBool,
+    tx: &SyncSender<Frame>,
+    negotiated: Option<&Negotiated>,
+) -> Option<serde_json::Value> {
+    let mut end = None;
     let mut batch = Batch {
         stream,
         tx,
@@ -161,13 +179,30 @@ pub fn forward(socket: UnixStream, stream: u32, interactive: &AtomicBool, tx: &S
                 Instant::now(),
             ),
             2 => b.flush().and_then(|_| b.send(RESIZE, Vec::new())),
+            // Only a viewer gets this again: its screen starts over.
+            p4::ATTACHED => match p4::verdict(&data, true) {
+                Ok(p4::Verdict::Accepted(details)) => b.notify("session.restore", details),
+                _ => b.flush(),
+            },
+            p4::READY => {
+                if let Some(n) = negotiated {
+                    n.ready.store(true, Ordering::Release);
+                }
+                b.notify("session.ready", p4::offset(&data))
+            }
+            p4::INPUT_ACK => b.notify("session.accepted", p4::offset(&data)),
+            p4::END => {
+                end = Some(p4::end(&data));
+                b.flush()
+            }
             _ => b.flush(),
         };
         if result.is_err() {
-            return;
+            return end;
         }
     }
     let _ = batch.flush();
+    end
 }
 
 #[cfg(test)]
@@ -210,7 +245,7 @@ mod tests {
     fn partial_header_does_not_strand_prior_output() {
         let (tx, rx) = sync_channel(16);
         let (a, mut b) = UnixStream::pair().unwrap();
-        let task = std::thread::spawn(move || forward(a, 1, &AtomicBool::new(false), &tx));
+        let task = std::thread::spawn(move || forward(a, 1, &AtomicBool::new(false), &tx, None));
         runtime::write(&mut b, 1, b"a").unwrap();
         runtime::write(&mut b, 1, b"b").unwrap();
         b.write_all(&[1, 1]).unwrap();

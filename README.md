@@ -58,7 +58,7 @@ tako remote snapshot build-mac demo
 tako remote close build-mac demo
 ```
 
-The last command ends the session. Only one interactive client can control a session at a time. A host reboot ends its processes.
+The last command ends the session. Only one interactive client can control a session at a time. Others can watch it with `tako remote view build-mac NAME`, and `tako remote attach build-mac NAME --takeover` ends the present client's stream. With `--reconnect` a client continues after a lost connection at the byte where it stopped. A host reboot ends its processes.
 
 Run `tako --json remote layout build-mac get` to see the saved windows, tabs and splits. A client can restore these after you add the same host on another Mac. Check for `layout.v1` in the server's feature list before writing a layout.
 
@@ -66,9 +66,9 @@ Run `tako --json remote layout build-mac get` to see the saved windows, tabs and
 
 SSH authenticates the connection and carries [Tako Remote Protocol 1](docs/trp-v1.md). The host starts a broker on demand. Each `tako-session` process owns a PTY and keeps the screen current while the client is away. On reconnect the client receives terminal sequences that restore the screen, then live output. Agent status and progress travel separately.
 
-TRP uses a 12-byte header, JSON-RPC for control and binary frames for input, output and resize. The sender batches output per stream up to 32 KiB with a 500 µs target. The first output after idle and replies to input bypass the batching delay. The [local PTY protocol](docs/session-protocol.md) stays at version 3.
+TRP uses a 12-byte header, JSON-RPC for control and binary frames for input, output and resize. The sender batches output per stream up to 32 KiB with a 500 µs target. The first output after idle and replies to input bypass the batching delay. The [local PTY protocol](docs/session-protocol.md) is at version 4 and still serves clients and daemons of version 3.
 
-Client authors can start with the [Rust and Swift examples](remote/README.md), [method reference](docs/trp-v1.md#method-reference) and [wire test vectors](remote/tests/trp-v1-vectors.json). The Swift package exports `TakoRemote`. Rust clients depend on `tako-client`. TRP 1 is a draft.
+Client authors can start with the [Rust and Swift examples](remote/README.md), [method reference](docs/trp-v1.md#method-reference) and [wire test vectors](remote/tests/trp-v1-vectors.json). The Swift package exports `TakoRemote`. Rust clients depend on `tako-client`. TRP 1 is a draft. The complete protocol is written up as an [Internet-Draft](docs/draft-panasenko-terminal-remote-protocol-00.md) that has not been submitted yet.
 
 ## Use the engine
 

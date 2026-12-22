@@ -5,202 +5,250 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
-use super::{runtime as rt, wire::*};
+use super::attach::{Stream, notification};
+use super::fail::{Failure, Result as Answer, invalid};
+use super::{metadata, protocol4 as p4, runtime as rt, wire::*};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     net::Shutdown,
     os::unix::net::{UnixListener, UnixStream},
     sync::mpsc::{self, SyncSender},
+    sync::{Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-const LIMIT_STREAMS: usize = 32;
-static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-struct Stream {
-    terminal: UnixStream,
-    interactive: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    exit_reader: Option<UnixStream>,
-}
+pub const LIMIT_STREAMS: usize = 32;
+/// What any TRP 1 client may use without asking.
+const BASE_FEATURES: [&str; 6] = [
+    "session.run",
+    "session.signal",
+    "agent.event",
+    "attach.identity",
+    "layout.v1",
+    "session.closeAll",
+];
+/// What a client has to offer in its hello first. An older client never
+/// sees a message it does not know.
+const OFFERED_FEATURES: [&str; 9] = [
+    "attach.ready",
+    "attach.resume",
+    "attach.takeover",
+    "attach.lease",
+    "terminal.replies",
+    "session.id",
+    "session.view",
+    "session.retain",
+    "metadata.v1",
+];
 
-impl Stream {
-    fn detach(&self) {
-        // END means the client is leaving. Never wait for a live child to exit.
-        if let Some(gate) = &self.exit_reader {
-            let _ = gate.shutdown(Shutdown::Read);
-        }
-        let _ = self.terminal.shutdown(Shutdown::Both);
+/// What a feature is useless or unsafe without: the exact start and end of
+/// a stream, and the certainty that a name still means the same session.
+fn needs(feature: &str) -> &'static [&'static str] {
+    match feature {
+        "attach.resume" | "attach.takeover" | "session.view" => &["attach.ready", "session.id"],
+        "attach.lease" | "terminal.replies" => &["attach.ready"],
+        _ => &[],
     }
 }
 
-struct Connection {
-    streams: HashMap<u32, Stream>,
+static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub struct Connection {
+    pub streams: HashMap<u32, Stream>,
     finished: mpsc::Receiver<u32>,
-    finish: mpsc::Sender<u32>,
-    tx: SyncSender<Frame>,
+    pub finish: mpsc::Sender<u32>,
+    pub tx: SyncSender<Frame>,
     hello: bool,
+    /// The client offered features in its hello, if only an empty list.
+    extended: bool,
+    enabled: HashSet<&'static str>,
+    watches: super::watch::Watches,
+    /// When the client last sent anything.
+    pub seen: Arc<Mutex<Instant>>,
 }
 
 impl Drop for Connection {
     fn drop(&mut self) {
         for stream in self.streams.values() {
-            stream.detach();
+            stream.end("detached");
         }
     }
 }
 
 impl Connection {
-    fn send(&self, frame: Frame) -> Result<()> {
-        self.tx
-            .try_send(frame)
-            .map_err(|_| "client queue full".into())
+    /// Waits for room behind the output of a slow connection. The writing
+    /// thread gives up on a client that reads nothing, which ends the wait.
+    pub fn send(&self, frame: Frame) -> Answer<()> {
+        self.tx.send(frame).map_err(|_| "the client is gone".into())
     }
 
-    fn attach(&mut self, n: u32, id: &Value, name: &str, params: &Value, run: bool) -> Result<()> {
-        use std::io::{Read, Write};
-        if n == 0 || self.streams.len() >= LIMIT_STREAMS || self.streams.contains_key(&n) {
-            return Err("invalid, occupied or exhausted stream".into());
+    pub fn enabled(&self, feature: &str) -> bool {
+        self.enabled.contains(feature)
+    }
+
+    pub fn need(&self, feature: &str) -> Answer<()> {
+        if self.enabled(feature) {
+            return Ok(());
         }
-        let size: Vec<u8> = serde_json::from_value(params["size"].clone()).map_err(error)?;
-        if !valid_size(&size) {
-            return Err("invalid PTY size".into());
+        let message = format!("{feature} was not enabled in hello");
+        Err(Failure::new("not_enabled", message))
+    }
+
+    /// The reply names every feature, and what this connection may use of
+    /// those the client offered. A client that offers nothing gets the
+    /// original protocol.
+    fn hello(&mut self, p: &Value) -> Value {
+        self.hello = true;
+        let features: Vec<_> = BASE_FEATURES.iter().chain(&OFFERED_FEATURES).collect();
+        let mut reply = json!({"version":VERSION,"os":std::env::consts::OS,
+            "arch":std::env::consts::ARCH,"pid":std::process::id(),
+            "streams":LIMIT_STREAMS,"runtime":rt::executable().is_ok(),"features":features});
+        if let Some(offered) = p["features"].as_array() {
+            let offers = |f: &str| offered.iter().any(|o| o == f);
+            self.enabled = OFFERED_FEATURES
+                .into_iter()
+                .filter(|f| offers(f) && needs(f).iter().all(|n| offers(n)))
+                .collect();
+            let enabled: Vec<_> = (OFFERED_FEATURES.iter())
+                .filter(|f| self.enabled(f))
+                .collect();
+            reply["enabled"] = json!(enabled);
+            reply["limits"] = json!({"frame":LIMIT,"input":65536,"inputWindow":262144,
+                "value":metadata::MAX_VALUE,"keys":metadata::MAX_KEYS,
+                "scope":metadata::MAX_SCOPE});
         }
-        let writer = rt::lock(&rt::directory()?.join(format!("writer-{name}")))
-            .map_err(|_| "session already has an interactive client")?;
-        let mut launch = if run {
-            let gate = super::launch::Gate::new()?;
-            rt::create_inner(name, params, Some(&gate))?;
-            Some(gate.accept()?)
-        } else {
-            None
+        reply
+    }
+
+    /// Bytes for a stream's terminal; a stream that just ended ignores them.
+    fn terminal_frame(&mut self, frame: Frame) -> Answer<()> {
+        let Some(stream) = self.streams.get_mut(&frame.stream) else {
+            return Ok(());
         };
-        let mut s = rt::guarded(name, false)?;
-        if let Some(identity) = params.get("identity").filter(|v| !v.is_null()) {
-            let actual = rt::read_info(&mut s, name)?;
-            if identity["pid"] != actual["pid"] || identity["created"] != actual["created"] {
-                return Err("session replaced; reconnect refused".into());
+        match frame.kind {
+            END => stream.end("detached"),
+            INPUT if frame.data.len() <= 65536 => {
+                return stream.accept(0, &frame.data).map(drop);
             }
+            RESIZE if valid_size(&frame.data) => {
+                return stream.accept(2, &frame.data).map(drop);
+            }
+            _ => return Err(invalid("invalid terminal packet")),
         }
-        let lock = super::signals::gate(name);
-        let publishing = lock.lock().unwrap();
-        let initial = super::signals::initial(&mut s)?;
-        s.set_read_timeout(None).map_err(error)?;
-        rt::write(&mut s, 7, &size)?;
-        let reader = s.try_clone().map_err(error)?;
-        let interactive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let exit_reader = launch
-            .as_ref()
-            .map(UnixStream::try_clone)
-            .transpose()
-            .map_err(error)?;
-        self.streams.insert(
-            n,
-            Stream {
-                terminal: s,
-                interactive: interactive.clone(),
-                exit_reader,
-            },
-        );
-        self.send(Frame::reply(
-            n,
-            id,
-            Ok(json!({"attached":name,"signal":initial})),
-        ))?;
-        let subscription = super::signals::subscribe(name, n, self.tx.clone());
-        drop(publishing);
-        if let Some(gate) = launch.as_mut()
-            && gate.write_all(&[1]).is_err()
-        {
-            self.streams.remove(&n);
-            return self.send(Frame::packet(n, END, &[]));
-        }
-        let done = self.finish.clone();
-        let tx = self.tx.clone();
-        thread::spawn(move || {
-            let writer_guard = writer;
-            super::batch::forward(reader, n, &interactive, &tx);
-            drop(subscription);
-            drop(writer_guard);
-            let mut code = [0];
-            let exit = if launch
-                .as_mut()
-                .is_some_and(|gate| gate.read_exact(&mut code).is_ok())
-            {
-                &code[..]
-            } else {
-                &[]
-            };
-            let _ = tx.send(Frame::packet(n, END, exit));
-            let _ = done.send(n);
-        });
         Ok(())
     }
 
-    fn process(&mut self, frame: Frame) -> Result<()> {
+    fn describe_terminal(&mut self, n: u32, p: &Value) -> Answer<Value> {
+        self.need("terminal.replies")?;
+        let lines = p4::terminal(&p["terminal"])?;
+        let stream = self.streams.get_mut(&n);
+        let stream = stream.ok_or_else(|| invalid("no such stream"))?;
+        if !stream.accept(p4::TERMINAL, lines.as_bytes())? {
+            return Err(invalid("the stream takes no terminal description"));
+        }
+        Ok(json!({"updated":true}))
+    }
+
+    pub fn may_retain(&self, p: &Value) -> Answer<()> {
+        if p["retain"].is_null() {
+            return Ok(());
+        }
+        self.need("session.retain")
+    }
+
+    fn close(&mut self, name: &str, p: &Value) -> Answer<Value> {
+        if p["sessionId"].is_null() {
+            rt::guarded(name, true)?;
+        } else {
+            self.need("session.id")?;
+            rt::close_verified(name, &p4::parse_id(&p["sessionId"])?)?;
+        }
+        Ok(json!({"closed":name}))
+    }
+
+    fn metadata(&mut self, method: &str, id: &Value, p: &Value) -> Answer<Option<Value>> {
+        self.need("metadata.v1")?;
+        match method {
+            "metadata.get" => metadata::get(p),
+            "metadata.list" => metadata::list(p),
+            "metadata.apply" => metadata::apply(p),
+            "metadata.watch" => {
+                let (reply, follow) = self.watches.start(p, &self.tx)?;
+                self.send(Frame::reply(0, id, Ok(reply)))?;
+                follow();
+                return Ok(None);
+            }
+            "metadata.unwatch" => self.watches.stop(p),
+            _ => Err(Failure::new("unknown_method", "unknown method")),
+        }
+        .map(Some)
+    }
+
+    fn process(&mut self, frame: Frame) -> Answer<()> {
+        *self.seen.lock().unwrap() = Instant::now();
         while let Ok(id) = self.finished.try_recv() {
             self.streams.remove(&id);
         }
         let n = frame.stream;
         if frame.kind != JSON {
-            if frame.kind == END {
-                if let Some(stream) = self.streams.get(&n) {
-                    stream.detach();
-                }
-                return Ok(());
-            }
-            let Some(stream) = self.streams.get_mut(&n) else {
-                return Ok(());
-            };
-            stream
-                .interactive
-                .store(true, std::sync::atomic::Ordering::Release);
-            let s = &mut stream.terminal;
-            return match frame.kind {
-                INPUT if frame.data.len() <= 65536 => rt::write(s, 0, &frame.data),
-                RESIZE if valid_size(&frame.data) => rt::write(s, 2, &frame.data),
-                _ => Err("invalid terminal packet".into()),
-            };
+            return self.terminal_frame(frame);
         }
-        let v: Value = serde_json::from_slice(&frame.data).map_err(error)?;
+        let v: Value = serde_json::from_slice(&frame.data).map_err(super::fail::error)?;
         let id = &v["id"];
         if v["jsonrpc"] != "2.0" || !id.is_u64() {
-            return Err("invalid request".into());
+            return Err(invalid("invalid request"));
         }
         let p = &v["params"];
         let name = p["name"].as_str().unwrap_or("");
         let method = v["method"].as_str().unwrap_or("");
+        if method == "hello" {
+            self.extended = p["features"].is_array();
+        }
         let result = match method {
-            "hello" if p["version"] == VERSION => {
-                self.hello = true;
-                Ok(
-                    json!({"version":VERSION,"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
-                    "pid":std::process::id(),"streams":LIMIT_STREAMS,"runtime":rt::executable().is_ok(),
-                    "features":["session.run","session.signal","agent.event","attach.identity","layout.v1","session.closeAll"]}),
-                )
+            "hello" if p["version"] == VERSION => Ok(self.hello(p)),
+            "hello" => {
+                let detail = json!({"versions":[VERSION]});
+                let message = "expected TRP v1 hello";
+                Err(Failure::new("unsupported_version", message).with(detail))
             }
-            _ if !self.hello => Err("expected TRP v1 hello".into()),
+            _ if !self.hello => Err(Failure::new("not_enabled", "expected TRP v1 hello")),
+            "connection.ping" if n == 0 => Ok(json!({})),
             "layout.get" if n == 0 => super::layout::get(),
             "layout.set" if n == 0 => super::layout::set(p),
+            _ if n == 0 && method.starts_with("metadata.") => match self.metadata(method, id, p) {
+                Ok(None) => return Ok(()),
+                Ok(Some(result)) => Ok(result),
+                Err(e) => Err(e),
+            },
             "session.list" => rt::list(),
             "session.closeAll" if n == 0 => rt::close_all(&p["sessions"]),
             "session.signal" if valid_name(name) => super::signals::update(name, p),
-            "session.create" => rt::create(name, p),
+            "session.create" => self.may_retain(p).and_then(|_| rt::create(name, p)),
             "session.info" if valid_name(name) => rt::info(name),
             "session.snapshot" if valid_name(name) => rt::snapshot(name),
-            "session.close" if valid_name(name) => {
-                rt::guarded(name, true).map(|_| json!({"closed":name}))
-            }
-            "session.attach" | "session.run" if valid_name(name) => {
-                match self.attach(n, id, name, p, method == "session.run") {
+            "session.close" if valid_name(name) => self.close(name, p),
+            "session.terminal" => self.describe_terminal(n, p),
+            "session.attach" | "session.run" | "session.view" if valid_name(name) => {
+                match self.attach(n, id, name, p, method) {
                     Ok(()) => return Ok(()),
                     Err(e) => Err(e),
                 }
             }
-            _ => Err("unknown method or invalid session".into()),
+            _ => Err(Failure::new(
+                "unknown_method",
+                "unknown method or invalid session",
+            )),
         };
-        self.send(Frame::reply(n, id, result))
+        self.send(match result {
+            Ok(v) => Frame::reply(n, id, Ok(v)),
+            Err(e) => {
+                let error = e.to_json(self.extended);
+                Frame::json(n, json!({"jsonrpc":"2.0","id":id,"error":error}))
+            }
+        })
     }
 }
 
@@ -224,6 +272,10 @@ fn serve(mut socket: UnixStream) -> Result<()> {
         finish,
         tx,
         hello: false,
+        extended: false,
+        enabled: HashSet::new(),
+        watches: Default::default(),
+        seen: Arc::new(Mutex::new(Instant::now())),
     };
     while let Ok(frame) = Frame::read(&mut socket) {
         if frame.kind == JSON
@@ -242,7 +294,14 @@ fn serve(mut socket: UnixStream) -> Result<()> {
             let _ = tako_client::local::connect(false);
             return Ok(());
         }
-        connection.process(frame)?;
+        if let Err(failure) = connection.process(frame) {
+            // Whoever offered features hears why the connection closes.
+            if connection.extended {
+                let data = failure.to_json(true);
+                let _ = connection.send(notification(0, "connection.error", data));
+            }
+            return Err(failure.into());
+        }
     }
     Ok(())
 }
@@ -255,6 +314,13 @@ pub fn run() -> Result<()> {
         fs::remove_file(&path).map_err(error)?;
     }
     let listener = UnixListener::bind(&path).map_err(error)?;
+    thread::spawn(|| {
+        loop {
+            // A failed sweep deleted nothing; the next one starts over.
+            let _ = metadata::sweep();
+            thread::sleep(Duration::from_secs(3600));
+        }
+    });
     for s in listener.incoming() {
         let s = s.map_err(error)?;
         if STOP.load(std::sync::atomic::Ordering::Acquire) {

@@ -31,37 +31,10 @@ final class ClientTests: XCTestCase {
     }
 
     func testServer() throws {
-        guard let binary = ProcessInfo.processInfo.environment["TAKO_TEST_SERVER"] else {
-            throw XCTSkip("Set TAKO_TEST_SERVER and TAKO_TEST_SESSION for a live PTY")
-        }
-        let runtime = try XCTUnwrap(ProcessInfo.processInfo.environment["TAKO_TEST_SESSION"])
-        let dir = URL(fileURLWithPath:"/tmp/trpsw-" + UUID().uuidString.prefix(12))
-        let fm = FileManager.default
-        try fm.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
-        defer { try? fm.removeItem(at:dir) }
-        let exe = dir.appendingPathComponent("tako-server")
-        try fm.copyItem(at:URL(fileURLWithPath:binary),to:exe)
-        try fm.copyItem(at:URL(fileURLWithPath:runtime),to:dir.appendingPathComponent("tako-session"))
-        func process(_ args: [String]) -> Process {
-            let p = Process()
-            p.executableURL = exe
-            p.arguments = args
-            p.environment = ProcessInfo.processInfo.environment.merging(["TAKO_SERVER_DIR":dir.path]) { _, v in v }
-            return p
-        }
-        let proc = process(["server","connect"])
-        let stdin = Pipe(), stdout = Pipe()
-        proc.standardInput = stdin
-        proc.standardOutput = stdout
-        try proc.run()
-        defer {
-            try? stdin.fileHandleForWriting.close()
-            let stop = process(["server","stop"])
-            try? stop.run()
-            stop.waitUntilExit()
-            if proc.isRunning {proc.terminate()}
-        }
-        let client = try TRPClient(read:stdout.fileHandleForReading,write:stdin.fileHandleForWriting)
+        let server = try LiveServer()
+        defer { server.stop() }
+        let client = try server.client()
+        XCTAssertNil(client.hello?.enabled)
         struct Document: Codable, Equatable { let version: Int; let windows: [String] }
         let initial = try client.layout(as: Document.self)
         XCTAssertNil(initial.layout)

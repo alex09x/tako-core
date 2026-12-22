@@ -10,11 +10,12 @@
 
 //! What the daemon does with each request a client sends.
 
-use super::{Daemon, inject, labels, unix_seconds};
+use super::input_queue::Source;
+use super::{Daemon, Role, inject, labels, unix_seconds};
 use crate::ipc::{
-    GuardReply, Info, MAX_CMD_LEN, Resize, Tag, labels_to_payload, validate_label_pairs,
+    End, GuardReply, Info, MAX_CMD_LEN, Resize, Tag, labels_to_payload, validate_label_pairs,
 };
-use crate::pty_text::{rewrite_prompt_redraw, shell_needs_quoting, shell_quote};
+use crate::pty_text::{shell_needs_quoting, shell_quote};
 use crate::{input, log};
 use tako_core::terminal::HistoryFormat;
 
@@ -42,7 +43,7 @@ pub fn usable_size(payload: &[u8]) -> Option<Resize> {
     (size.rows > 0 && size.cols > 0 && cells <= MAX_SCREEN_CELLS).then_some(size)
 }
 
-fn set_winsize(pty_fd: i32, r: Resize) {
+pub fn set_winsize(pty_fd: i32, r: Resize) {
     let ws = libc::winsize {
         ws_row: r.rows,
         ws_col: r.cols,
@@ -63,9 +64,21 @@ pub fn foreground_pgrp(pty_fd: i32) -> Option<libc::pid_t> {
 
 impl Daemon {
     pub fn dispatch(&mut self, i: usize, tag: Tag, payload: &[u8]) -> Flow {
+        let c = &self.clients[i];
+        // A replaced writer's late frames must not reach the program, and a
+        // viewer can only ask what the session is, or leave.
+        let harmless = matches!(tag, Tag::STATUS | Tag::INFO | Tag::DETACH);
+        if c.closing || (c.role == Role::Viewer && !harmless) {
+            return Flow::Continue;
+        }
         match tag {
+            Tag::STATUS => self.handle_status(i),
+            Tag::ATTACH => self.handle_attach(i, payload),
+            Tag::PERSONA => self.handle_persona(i, payload),
             Tag::INPUT => self.handle_input(i, payload),
-            Tag::SEND => self.queue_pty_input(payload),
+            Tag::SEND => {
+                self.queue_pty_input(payload, Source::Session);
+            }
             Tag::OUTPUT => self.handle_output(payload),
             Tag::INIT => self.handle_init(i, payload),
             Tag::SWITCH => self.handle_switch(payload),
@@ -81,12 +94,17 @@ impl Daemon {
             }
             Tag::DETACH_ALL => {
                 log::info(&format!("detach all clients={}", self.clients.len()));
+                self.retire_streams(End::Detached);
+                self.flush_retired(200);
                 while !self.clients.is_empty() {
                     self.close_client(self.clients.len() - 1, false);
                 }
                 return Flow::ClientsChanged;
             }
-            Tag::KILL => return Flow::Kill,
+            Tag::KILL => {
+                self.end = End::Closed;
+                return Flow::Kill;
+            }
             Tag::KILL_IF_LABEL => return self.handle_kill_if_label(i, payload),
             Tag::ATTACH_IF_LABEL => self.handle_attach_if_label(i, payload),
             Tag::INFO => self.handle_info(i),
@@ -137,20 +155,23 @@ impl Daemon {
     }
 
     fn handle_input(&mut self, i: usize, payload: &[u8]) {
-        if self.is_leader(i) {
-            self.queue_pty_input(payload);
-        } else if input::is_user_input(payload) {
+        if self.clients[i].role == Role::Writer {
+            self.handle_writer_input(i, payload);
+        } else if self.is_leader(i) {
+            self.queue_pty_input(payload, Source::Terminal);
+        } else if input::is_user_input(payload) && self.writer().is_none() {
             self.set_leader(i);
-            self.queue_pty_input(payload);
+            self.queue_pty_input(payload, Source::Terminal);
         }
     }
 
     /// Output a client hands back (a restored screen): shown to everyone,
     /// and the program is told to redraw over it.
     fn handle_output(&mut self, payload: &[u8]) {
-        self.feed(payload);
+        let _ = self.feed(payload);
+        self.output.push(payload);
         self.broadcast(Tag::OUTPUT, payload);
-        if !self.clients.is_empty() {
+        if !self.clients.is_empty() && self.exit.is_none() {
             // SAFETY: signalling the session's own child.
             unsafe { libc::kill(self.pid, libc::SIGWINCH) };
         }
@@ -175,7 +196,10 @@ impl Daemon {
         let Some(size) = usable_size(payload) else {
             return;
         };
-        self.clients[i].is_terminal = true;
+        if self.clients[i].role == Role::Writer {
+            return;
+        }
+        self.clients[i].role = Role::Terminal;
         if self.leader.is_none() {
             self.set_leader(i);
         }
@@ -183,16 +207,14 @@ impl Daemon {
         // The screen takes the leader's size before it is serialized, so the
         // snapshot arrives laid out for the width it is shown at.
         if leader {
-            self.term.resize(size.cols as usize, size.rows as usize);
+            self.resize_screen(size);
         }
         let reattach = self.has_pty_output && self.has_had_client;
         if reattach {
-            let state = self.term.replay_state();
-            let data = rewrite_prompt_redraw(&state).unwrap_or(state);
-            self.send(i, Tag::OUTPUT, &data);
+            let data = self.screen();
+            self.send_output(i, &data);
         }
         if leader {
-            set_winsize(self.pty_fd, size);
             // An unchanged size sends no SIGWINCH; repainting programs need one.
             if reattach && let Some(pgrp) = foreground_pgrp(self.pty_fd) {
                 // SAFETY: signalling the session's foreground group.
@@ -212,8 +234,7 @@ impl Daemon {
         if !self.is_leader(i) {
             return;
         }
-        set_winsize(self.pty_fd, size);
-        self.term.resize(size.cols as usize, size.rows as usize);
+        self.resize_screen(size);
     }
 
     fn guard_reply(&mut self, i: usize, reply: GuardReply) {
@@ -264,6 +285,7 @@ impl Daemon {
             ));
             return Flow::Continue;
         }
+        self.end = End::Closed;
         Flow::Kill
     }
 
@@ -287,8 +309,14 @@ impl Daemon {
 
     fn handle_info(&mut self, i: usize) {
         self.set_pwd();
+        // Everybody but the one asking and those who only watch.
+        let others = self
+            .clients
+            .iter()
+            .enumerate()
+            .filter(|(n, c)| *n != i && c.role != Role::Viewer && !c.closing);
         let mut info = Info {
-            clients_len: (self.clients.len() - 1) as u64,
+            clients_len: others.count() as u64,
             pid: self.pid,
             created_at: self.created_at,
             task_ended_at: self.task_ended_at.unwrap_or(0),
@@ -312,8 +340,8 @@ impl Daemon {
         }
         let input = inject::run_input(payload, &self.task_id);
         let cmd_len = payload.len() - usize::from(payload.ends_with(b"\r"));
-        self.queue_pty_input(&input[..cmd_len]);
-        self.queue_pty_input(&input[cmd_len..]);
+        self.queue_pty_input(&input[..cmd_len], Source::Session);
+        self.queue_pty_input(&input[cmd_len..], Source::Session);
         self.send(i, Tag::ACK, b"");
         self.has_had_client = true;
     }
@@ -332,7 +360,7 @@ impl Daemon {
             return log::warn("write: invalid payload");
         };
         let input = inject::write_input(path, &payload[4 + len..]);
-        self.queue_pty_input(&input);
+        self.queue_pty_input(&input, Source::Session);
         self.send(i, Tag::ACK, b"");
         self.has_had_client = true;
     }

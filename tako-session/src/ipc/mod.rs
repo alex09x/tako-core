@@ -17,6 +17,7 @@ mod buffer;
 mod header;
 mod labels;
 mod payload;
+mod stream;
 mod tag;
 
 pub use buffer::{Frame, FrameBuffer};
@@ -28,6 +29,9 @@ pub use labels::{
 pub use payload::{
     GuardReply, INFO_LEN, Info, LEGACY_RESIZE_LEN, MAX_CMD_LEN, MAX_CWD_LEN, RESIZE_LEN, Resize,
     append_size_frames, guard_payload,
+};
+pub use stream::{
+    Attach, Attached, End, Exit, PROTOCOL, SessionId, Status, Verdict, attach_flags, decode_offset,
 };
 pub use tag::Tag;
 

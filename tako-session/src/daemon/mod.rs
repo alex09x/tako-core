@@ -12,25 +12,39 @@
 //! screen in a `tako_core` terminal, and serves any number of clients over
 //! the session socket. One daemon per session, so a crash ends one session.
 
+mod attach;
 mod client;
+mod ending;
 mod event_loop;
 mod handlers;
 mod inject;
+mod input_queue;
 mod labels;
+mod offsets;
+mod persona;
 mod run;
 pub mod spawn;
+mod unfinished;
 
-pub use client::Client;
+pub use client::{Client, Role};
 pub use run::{Started, create_only, ensure_session};
 
-use crate::ipc::{Tag, append_frame};
+use crate::ipc::{End, Exit, SessionId, Tag, append_frame};
+use crate::pty_text::{rewrite_prompt_redraw, without_titles};
 use crate::{log, osc7};
+use input_queue::{InputQueue, Source};
+use offsets::OutputLog;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tako_core::terminal::Terminal;
+use unfinished::Unfinished;
 
 /// Most bytes queued for the program's input; more is dropped, newest first.
 pub const PTY_WRITE_BUF_MAX: usize = 256 * 1024;
+
+/// The largest output frame of a restore. A broker refuses frames over
+/// 32 MiB, and a screen inside an unfinished image can be larger.
+const MAX_OUTPUT: usize = 1024 * 1024;
 
 /// How a daemon is set up before it starts.
 #[derive(Clone, Debug, Default)]
@@ -48,6 +62,16 @@ pub struct Options {
     /// Where the program starts: an OSC 7 URI or an absolute path.
     pub cwd: Option<Vec<u8>>,
     pub max_scrollback_lines: usize,
+    /// Stay reachable after the program ends, to say how it ended.
+    pub retain: Option<Retain>,
+}
+
+/// What an ended session keeps, and for how long.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retain {
+    pub seconds: u32,
+    /// Keep the last screen too, not only the exit status.
+    pub screen: bool,
 }
 
 pub struct Daemon {
@@ -56,7 +80,24 @@ pub struct Daemon {
     pub labels: BTreeMap<String, String>,
     /// The client whose size and input lead the session, by socket fd.
     pub leader: Option<i32>,
-    pub pty_write_buf: Vec<u8>,
+    /// Bytes waiting for the PTY.
+    input: InputQueue,
+    output: OutputLog,
+    unfinished: Unfinished,
+    /// Names this PTY and no other, for as long as it lives.
+    pub id: SessionId,
+    /// Known only to the last protocol 4 writer, so that nobody else can
+    /// come back as that writer; 0 once an older terminal has led since.
+    /// It opens the session for typing: never shown to others or logged.
+    pub epoch: u64,
+    /// The input offset last reported to a writer.
+    acknowledged: u64,
+    /// Set once the program has been waited for.
+    pub exit: Option<Exit>,
+    /// Why the loop stopped, for the clients still attached.
+    end: End,
+    /// Until when an ended session stays reachable.
+    retained_until: Option<std::time::Instant>,
     pub running: bool,
     pub pid: i32,
     pub pty_fd: i32,
@@ -75,6 +116,14 @@ pub struct Daemon {
     pub term: Terminal,
 }
 
+fn random<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    // SAFETY: bytes is valid for its length, far below the 256-byte limit.
+    let ok = unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), N) } == 0;
+    assert!(ok, "no system randomness");
+    bytes
+}
+
 pub fn unix_seconds() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -89,7 +138,15 @@ impl Daemon {
             clients: Vec::new(),
             labels: BTreeMap::new(),
             leader: None,
-            pty_write_buf: Vec::new(),
+            input: InputQueue::default(),
+            output: OutputLog::default(),
+            unfinished: Unfinished::default(),
+            id: random(),
+            epoch: 0,
+            acknowledged: 0,
+            exit: None,
+            end: End::Unknown,
+            retained_until: None,
             running: true,
             pid: 0,
             pty_fd: -1,
@@ -144,33 +201,48 @@ impl Daemon {
         }
     }
 
-    /// Feeds program output to the screen. Replies the terminal would send
-    /// are dropped: clients answer for themselves (or the daemon does, see
-    /// `respond_to_device_attributes`).
-    pub fn feed(&mut self, bytes: &[u8]) {
+    /// Feeds program output to the screen and returns the replies to the
+    /// queries in it, for the caller to send or to leave to a client's
+    /// terminal (see `answers_queries`). The parser keeps its state between
+    /// calls: a query split between two reads still gets its answer.
+    pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.term.feed(bytes);
-        let _ = self.term.take_output();
+        self.unfinished.follow(bytes, self.term.is_at_rest());
+        let replies = without_titles(self.term.take_output());
         let _ = self.term.take_events();
         self.set_pwd();
         self.has_pty_output = true;
+        replies
     }
 
-    pub fn queue_pty_input(&mut self, data: &[u8]) {
-        if data.is_empty() {
-            return;
-        }
-        if self.pty_write_buf.len() + data.len() > PTY_WRITE_BUF_MAX {
+    /// The bytes that draw the current screen on a reset terminal and leave
+    /// it where the live output goes on, inside a sequence if need be.
+    fn screen(&mut self) -> Vec<u8> {
+        let state = self.term.replay_state();
+        let mut out = rewrite_prompt_redraw(&state).unwrap_or(state);
+        out.extend_from_slice(&self.unfinished.tail());
+        out
+    }
+
+    /// Queues input that is not the protocol 4 writer's, which has a limit
+    /// of its own: a long paste must not cost a program its reply. Returns
+    /// false when there was no room.
+    pub fn queue_pty_input(&mut self, data: &[u8], source: Source) -> bool {
+        let queued = self.input.len() - self.input.writer_len();
+        if queued + data.len() > PTY_WRITE_BUF_MAX {
             log::warn(&format!(
                 "pty input dropped {} bytes (buffer full, shell not reading)",
                 data.len()
             ));
-            return;
+            return false;
         }
-        self.pty_write_buf.extend_from_slice(data);
+        self.input.push(data, source);
+        true
     }
 
     pub fn has_terminal_client(&self) -> bool {
-        self.clients.iter().any(|c| c.is_terminal)
+        let writes = |c: &Client| matches!(c.role, Role::Terminal | Role::Writer);
+        self.clients.iter().any(writes)
     }
 
     pub fn client_index(&self, fd: i32) -> Option<usize> {
@@ -180,25 +252,36 @@ impl Daemon {
     /// Queues a frame for the client at `i`.
     pub fn send(&mut self, i: usize, tag: Tag, payload: &[u8]) {
         let c = &mut self.clients[i];
-        if c.write_closed {
+        if c.write_closed || c.closing {
             return;
         }
         append_frame(&mut c.write_buf, tag, payload);
         c.has_pending_output = true;
     }
 
+    /// Queues output of any size in frames a client accepts.
+    pub fn send_output(&mut self, i: usize, data: &[u8]) {
+        for part in data.chunks(MAX_OUTPUT) {
+            self.send(i, Tag::OUTPUT, part);
+        }
+    }
+
     pub fn broadcast(&mut self, tag: Tag, payload: &[u8]) {
-        for c in self.clients.iter_mut().filter(|c| !c.write_closed) {
+        for c in self.clients.iter_mut().filter(|c| c.follows_output()) {
             append_frame(&mut c.write_buf, tag, payload);
             c.has_pending_output = true;
         }
     }
 
-    /// Makes the client at `i` the leader and asks it for its size.
+    /// Makes the client at `i`, a terminal of protocol 3 or older, the
+    /// leader and asks it for its size. It may type now: a writer that comes
+    /// back later is not the only one that did.
     pub fn set_leader(&mut self, i: usize) {
         let fd = self.clients[i].fd();
         log::info(&format!("setting new leader client_fd={fd}"));
         self.leader = Some(fd);
+        self.epoch = 0;
+        self.input.discard_writer();
         self.send(i, Tag::RESIZE, b"");
     }
 
@@ -236,5 +319,61 @@ impl Daemon {
         ));
         self.running = false;
         self.clients.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Client, Daemon, MAX_OUTPUT, Options};
+    use crate::ipc::FrameBuffer;
+
+    #[test]
+    fn a_large_restore_goes_out_in_small_frames() {
+        let (ours, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut d = Daemon::new(Options::default());
+        d.clients.push(Client::new(ours));
+        let data: Vec<u8> = (0..MAX_OUTPUT * 2 + 5).map(|n| n as u8).collect();
+        d.send_output(0, &data);
+        let mut frames = FrameBuffer::new();
+        frames.push(&d.clients[0].write_buf);
+        let mut got = Vec::new();
+        while let Some(frame) = frames.next_frame() {
+            assert!(frame.payload.len() <= MAX_OUTPUT);
+            got.extend_from_slice(frame.payload);
+        }
+        assert!(got == data);
+    }
+
+    #[test]
+    fn a_query_split_anywhere_gets_exactly_one_reply() {
+        let asked = b"\x1b[c text \x1b[>0c\x1b[6n";
+        let whole = Daemon::new(Options::default()).feed(asked);
+        assert!(whole.starts_with(b"\x1b[?62;22c\x1b[>1;"), "{whole:?}");
+        for at in 0..=asked.len() {
+            let mut d = Daemon::new(Options::default());
+            let mut got = d.feed(&asked[..at]);
+            got.extend(d.feed(&asked[at..]));
+            assert_eq!(got, whole, "split at {at}");
+        }
+    }
+
+    #[test]
+    fn a_title_query_never_types_the_title() {
+        let mut d = Daemon::new(Options::default());
+        let got = d.feed(b"\x1b]2;rm -rf x\x07\x1b[21t\x1b[c\x1b[21t");
+        let expected = b"\x1b]l\x1b\\\x1b[?62;22c\x1b]l\x1b\\";
+        assert_eq!(got, expected, "{:?}", String::from_utf8_lossy(&got));
+    }
+
+    #[test]
+    fn a_query_inside_a_string_or_a_reply_is_text() {
+        let mut d = Daemon::new(Options::default());
+        for text in [
+            &b"\x1b]2;a[c >0c\x07"[..],
+            b"\x1bP1$r\x1b\\",
+            b"\x1b[?62;22c",
+        ] {
+            assert_eq!(d.feed(text), b"", "{text:?}");
+        }
     }
 }

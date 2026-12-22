@@ -4,7 +4,8 @@
 owns the PTY, and short-lived clients talk to it over a Unix stream socket.
 This document is the wire contract. It is frozen: daemons started by an older
 runtime keep running across an app upgrade, and the new client must still
-reach them, while an old client must still reach a new daemon.
+reach them, while an old client must still reach a new daemon. New behavior
+gets new tags.
 
 The protocol is the one of the session runtime Tako bundled before, version
 0.8.1 with Tako's guarded extensions (protocol 3), so both can serve the
@@ -75,6 +76,13 @@ reserved, not reused.
 | 22 | KillIfLabel | client → daemon | required labels; reply `GuardStatus` |
 | 23 | AttachIfLabel | client → daemon | `required\nset` labels; reply `GuardStatus` |
 | 24 | GuardStatus | daemon → client | one byte: 0 matched, 1 mismatch, 2 invalid |
+| 25 | Status | both | request empty; reply the session's state (below) |
+| 26 | Attach | client → daemon | an attach with an identity, an epoch and offsets (below) |
+| 27 | Attached | daemon → client | the verdict on `Attach`; again for a viewer that starts over |
+| 28 | Ready | daemon → client | u64: the output offset at which the live output starts |
+| 29 | Persona | client → daemon | the writer's terminal description changed |
+| 30 | InputAck | daemon → client | u64: input bytes the PTY has accepted |
+| 31 | End | daemon → client | why the stream ends; nothing follows |
 
 ### Sizes
 
@@ -134,6 +142,102 @@ and `LabelGet`, then `Init` and `Resize`:
 written once the attach completes; past that the attach fails. A guarded
 kill without fallback treats a missing `GuardStatus` within its deadline as
 a failure, so an old daemon is never killed on an unverified match.
+
+## Exact attach (protocol 4)
+
+Tags 25 to 31 give a client the identity of the session, the exact start of
+the live output, and the reason of its end. The tags before them behave as
+in protocol 3. All integers are little-endian. A payload may grow at its
+end; a reader ignores what it does not know and refuses a shorter one.
+
+A client finds out about an older daemon by sending `Status` and `Info`
+together: an older daemon answers only `Info`.
+
+`Status` reply, 56 bytes:
+
+| Offset | Field |
+|-------:|-------|
+| 0 | protocol, u32: 4 |
+| 4 | viewers, u32 |
+| 8 | session ID, 16 random bytes made when the daemon starts |
+| 24 | zero |
+| 32 | output offset, u64 |
+| 40 | input offset, u64 |
+| 48 | 1 if a writer is attached, in either protocol |
+| 49 | exit: 0 running, 1 exit code, 2 signal |
+| 52 | the exit code or signal, i32 |
+
+`Attach`, 48 bytes and the terminal description:
+
+| Offset | Field |
+|-------:|-------|
+| 0 | a size, 8 bytes; ignored for a viewer |
+| 8 | flags: 1 view, 2 the daemon answers queries, 4 take over, 8 resume, 16 report accepted input |
+| 9 | zero |
+| 16 | session ID, or zeros for any |
+| 32 | resume: the epoch of the client's last attach, u64 |
+| 40 | resume: the next output byte the client needs, u64 |
+| 48 | terminal description |
+
+`Attached`, 24 bytes:
+
+| Offset | Field |
+|-------:|-------|
+| 0 | 0 accepted, 1 another session, 2 busy, 3 invalid |
+| 1 | 1 if the output up to `Ready` is only what the client missed |
+| 2 | 1 if nobody else could type since the epoch in the request |
+| 4 | rows and cols, u16 each |
+| 8 | epoch, u64; zero for a viewer |
+| 16 | input offset, u64; zero for a viewer |
+
+An accepted client gets `Attached`, `Output` frames that restore its screen,
+and `Ready`. A refused one gets only `Attached` and may try again on the same
+connection; the refusal has changed nothing in the session.
+
+The epoch is a random number made for each writer. It lets that writer come
+back while its old connection still looks alive, so nobody else gets it and
+it is not logged. When a client that attached with `Init` takes the lead,
+the last epoch stops being valid.
+
+The daemon keeps the last 256 KiB of output for a client that resumes. A
+change of the size empties this buffer. Output with a query that the daemon
+has answered goes only to a client that sets flag 2. In all other cases the
+client gets a full restore. If the program has printed only a part of a
+control sequence or of a UTF-8 character, the restore ends with that part.
+
+The writer may have 256 KiB of input that the PTY has not accepted. The
+daemon ends the stream of a writer that sends more. A viewer with more than
+4 MiB of unsent output skips ahead: it gets `Attached`, a full restore and
+`Ready` again, as it does after a change of the size, and before `End` if it
+is behind at that time.
+
+A writer with more than 4 MiB of unsent output holds the program up: the
+daemon stops reading the PTY until the writer reads, leaves or is taken over.
+
+The terminal description is a list of lines `key=value`, at most 4096 bytes:
+`fg`, `bg`, `cursor` and `p0` to `p255` as `rrggbb`, `dark` as 0 or 1, and
+`name`, up to 64 characters out of letters, digits, space and `._-()/+`. The
+daemon ignores unknown keys and refuses the whole list for a bad value. It
+answers queries with these values while no writer is attached, or when the
+writer has set flag 2. It answers a query for the window title with an empty
+one.
+
+`End`, 8 bytes: the reason at offset 0, an i32 at offset 4.
+
+| Reason | Meaning |
+|-------:|---------|
+| 0 | unknown |
+| 1 | the program exited with the code |
+| 2 | the signal ended the program |
+| 3 | a client asked for the end of the session |
+| 4 | another writer took over |
+| 5 | detached |
+| 6 | the daemon was told to stop |
+| 7 | too much input that the PTY has not accepted |
+
+`attach --create-only --retain SECONDS[,screen]` keeps the session reachable
+after its program ends. `Status` then has the exit code or the signal.
+Without `screen` the daemon forgets the screen and the stored output at once.
 
 ## Recording fixtures
 

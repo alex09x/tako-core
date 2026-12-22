@@ -1,6 +1,6 @@
 # Tako Remote Protocol 1
 
-**Draft 2 · 2026-12-14 · tako-core 0.2.2 · wire version 1**
+**Draft 3 · 2026-12-22 · wire version 1**
 
 TRP connects a terminal to a user account that can run programs on another
 machine. It carries an interactive PTY and control messages over one ordered
@@ -214,15 +214,55 @@ Forgetting an address locally sends no close request.
 4. To detach, send an empty END. To finish normally, wait for the server's
    END. Only the original run client can expect an exit byte. A missing byte
    is an unknown exit status. Do not infer success from EOF or detach.
-5. To reconnect, open a new transport, repeat hello and attach with
+5. To reconnect without `attach.resume`, open a new transport, repeat hello and attach with
    `"identity":{"pid":123,"created":1797211381}` from the original record.
    A mismatch fails the attach. Never resend unacknowledged keystrokes.
-   PID and time are a best-effort identity, not a cryptographic session ID.
+   PID and time are a best-effort identity. `session.id` provides an exact one.
 
 The per-session process maintains a terminal model even without an attached
 client. It serializes the current screen as terminal bytes on reattachment.
 Then live output continues. A client does not receive an audit log or a
 sequence number for deduplication. A snapshot is a separate read operation.
+The extensions below add both a sequence number and an exact start.
+
+## Extensions
+
+A client offers extensions in hello and uses those the server returns in
+`enabled`. The [Terminal Remote Protocol draft](draft-panasenko-terminal-remote-protocol-00.md)
+specifies them in full, with their security considerations. Without an
+offer the connection carries exactly what the sections above describe.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"version":1,"features":["attach.ready","attach.resume","session.id"]}}
+```
+
+| Feature | What it adds |
+| --- | --- |
+| `attach.ready` | `session.ready` with the output offset where live output starts, `session.end` with a reason before END |
+| `attach.resume` | `resume:{epoch,outputOffset}` continues the output without a gap or a repeat. `accepted:true` reports how much input the PTY took |
+| `attach.takeover` | `takeover:true` with a `sessionId` replaces the present writer |
+| `attach.lease` | `lease:SECONDS` ends the stream after that much silence on the connection. `connection.ping` on stream 0 breaks the silence |
+| `terminal.replies` | `replies:"session"` and `terminal:{…}` let the session answer terminal queries. `session.terminal` on the stream updates the description |
+| `session.id` | `sessionId` in records, attach and close. A name that now belongs to another session is refused |
+| `session.view` | `session.view` with `name` and `sessionId` opens a read-only stream |
+| `session.retain` | `retain:{seconds,screen}` in create keeps the exit status, and the screen if asked |
+| `metadata.v1` | `metadata.get`, `list`, `apply`, `watch` and `unwatch` on stream 0 |
+
+`attach.lease` and `terminal.replies` need `attach.ready`. `attach.resume`,
+`attach.takeover` and `session.view` need `attach.ready` and `session.id`.
+Offsets, epochs and revisions are strings of decimal digits.
+
+Send nothing from this table that `enabled` does not list. An older broker
+ignores a parameter it does not know and carries out the rest of the
+request.
+
+For a client that sent `features` in hello, an error also has `data` with a
+stable `code`, `retriable` and `effects`.
+
+Limits of this implementation: 32 streams and 16 watches per connection,
+256 KiB of output for a resume, 256 KiB of input the PTY has not taken,
+values of 64 KiB, and 256 keys or 1 MiB per metadata scope. The values of a
+session that has ended are deleted after seven days.
 
 ## Agent signals
 
@@ -268,6 +308,7 @@ There is no TRP permission grant, prompt forwarding or file transfer method.
 | 925–926 | Separate broker and SDKs, then per-stream output buffering. Same wire format |
 | tako-core 0.2.0 | First tagged draft. Detaching a run returns an empty END without waiting for the program to exit |
 | tako-core 0.2.2 | Adds revisioned layouts and confirmed session shutdown. The frame format is unchanged. |
+| after 0.3.0 | Adds the extensions, which a client has to offer in hello, and `data` in errors |
 
 When present, consult the feature strings before using extensions.
 `attach.identity` means the server checks the supplied pair. `agent.event`

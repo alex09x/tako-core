@@ -5,18 +5,20 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
-use super::wire::{Result, error, valid_name};
+use super::fail::{Failure, Result, error, invalid};
+use super::protocol4 as p4;
+use super::wire::valid_name;
 use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 const LABEL: &[u8] = b"tako=remote";
+pub use super::session_io::{answer, expect, put, read, socket, write};
 pub use tako_protocol::local::directory;
 pub fn lock(path: &Path) -> Result<File> {
     let f = OpenOptions::new()
@@ -33,45 +35,15 @@ pub fn lock(path: &Path) -> Result<File> {
     Ok(f)
 }
 
-fn socket(name: &str) -> Result<UnixStream> {
-    if !valid_name(name) {
-        return Err("invalid session name".into());
-    }
-    let p = directory()?.join("s").join(name);
-    let stream = UnixStream::connect(p).map_err(|e| format!("session {name}: {e}"))?;
-    let timeout = Some(Duration::from_secs(5));
-    stream.set_read_timeout(timeout).map_err(error)?;
-    stream.set_write_timeout(timeout).map_err(error)?;
-    Ok(stream)
-}
-
-pub fn write(s: &mut UnixStream, tag: u8, data: &[u8]) -> Result<()> {
-    let mut h = [0; 8];
-    h[0] = tag;
-    h[1..5].copy_from_slice(&(data.len() as u32).to_le_bytes());
-    s.write_all(&h)
-        .and_then(|_| s.write_all(data))
-        .map_err(error)
-}
-
-pub fn read(s: &mut impl Read) -> Result<(u8, Vec<u8>)> {
-    let mut h = [0; 8];
-    s.read_exact(&mut h).map_err(error)?;
-    let len = u32::from_le_bytes(h[1..5].try_into().unwrap()) as usize;
-    if len > 32 * 1024 * 1024 {
-        return Err("session frame exceeds 32 MiB".into());
-    }
-    let mut data = vec![0; len];
-    s.read_exact(&mut data).map_err(error)?;
-    Ok((h[0], data))
-}
-
 pub fn info(name: &str) -> Result<Value> {
     let mut s = socket(name)?;
     write(&mut s, 14, &[])?;
-    let (tag, labels) = read(&mut s)?;
+    let (tag, labels) = answer(&mut s)?;
     if tag != 17 || !labels.split(|b| *b == b' ').any(|v| v == LABEL) {
-        return Err("session is not managed by Tako Remote".into());
+        return Err(Failure::new(
+            "session_not_found",
+            "session is not managed by Tako Remote",
+        ));
     }
     let mut value = read_info(&mut s, name)?;
     value["signal"] = super::signals::labels(&labels);
@@ -79,19 +51,25 @@ pub fn info(name: &str) -> Result<Value> {
 }
 
 pub fn read_info(s: &mut UnixStream, name: &str) -> Result<Value> {
-    write(s, 6, &[])?;
-    let (tag, b) = read(s)?;
-    if tag != 6 || b.len() != 552 {
-        return Err("invalid session info".into());
+    let (status, info) = p4::status(s)?;
+    let mut value = record(name, &info);
+    if let Some(status) = status {
+        value["sessionId"] = json!(p4::hex(&status.id));
+        value["writer"] = json!(status.writer);
+        value["viewers"] = json!(status.viewers);
+        value["exit"] = status.exit;
     }
+    Ok(value)
+}
+
+/// The session's 552-byte Info record as JSON.
+pub fn record(name: &str, b: &[u8]) -> Value {
     let n = usize::from(u16::from_le_bytes([b[14], b[15]])).min(256);
     let pid = i32::from_le_bytes(b[8..12].try_into().unwrap());
     let created = u64::from_le_bytes(b[528..536].try_into().unwrap());
     let clients = u64::from_le_bytes(b[0..8].try_into().unwrap());
-    Ok(
-        json!({"name":name,"pid":pid,"created":created,"clients":clients,
-              "cwd":String::from_utf8_lossy(&b[272..272+n])}),
-    )
+    json!({"name":name,"pid":pid,"created":created,"clients":clients,
+           "cwd":String::from_utf8_lossy(&b[272..272+n])})
 }
 
 pub fn list() -> Result<Value> {
@@ -110,6 +88,29 @@ pub fn list() -> Result<Value> {
     ))
 }
 
+/// The ids of every session whose daemon listens. Any answer other than a
+/// refused connection or an id is an error: the caller acts on absence.
+pub fn live_ids() -> Result<std::collections::HashSet<String>> {
+    let mut ids = std::collections::HashSet::new();
+    for file in fs::read_dir(directory()?.join("s")).map_err(error)? {
+        let file = file.map_err(error)?;
+        if !file.file_type().map_err(error)?.is_socket() {
+            continue;
+        }
+        let name = file.file_name().to_string_lossy().into_owned();
+        match socket(&name) {
+            Ok(mut s) => {
+                if let Some(status) = p4::status(&mut s)?.0 {
+                    ids.insert(p4::hex(&status.id));
+                }
+            }
+            Err(e) if e.code == "session_not_found" => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(ids)
+}
+
 pub fn executable() -> Result<PathBuf> {
     let exe = std::env::current_exe().map_err(error)?;
     let dir = exe.parent().ok_or("missing executable directory")?;
@@ -117,6 +118,19 @@ pub fn executable() -> Result<PathBuf> {
         .into_iter()
         .find(|p| p.is_file())
         .ok_or("install tako-session beside the CLI".into())
+}
+
+/// `{"seconds":N,"screen":BOOL}` as the runtime's `--retain` value.
+fn retain(v: &Value) -> Result<Option<String>> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let seconds = v["seconds"]
+        .as_u64()
+        .filter(|s| (1..=604_800).contains(s))
+        .ok_or_else(|| invalid("retain.seconds is 1 to 604800"))?;
+    let screen = if v["screen"] == true { ",screen" } else { "" };
+    Ok(Some(format!("{seconds}{screen}")))
 }
 
 pub fn create(name: &str, params: &Value) -> Result<Value> {
@@ -136,7 +150,7 @@ fn reclaim_refused_socket(name: &str) -> Result<()> {
         return Err("session path is occupied".into());
     }
     match UnixStream::connect(&path) {
-        Ok(_) => return Err("session already exists".into()),
+        Ok(_) => return Err(Failure::new("session_exists", "session already exists")),
         Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => (),
         Err(e) => return Err(error(e)),
     }
@@ -153,17 +167,21 @@ pub fn create_inner(
     gate: Option<&super::launch::Gate>,
 ) -> Result<Value> {
     if !valid_name(name) {
-        return Err("invalid session name".into());
+        return Err(invalid("invalid session name"));
     }
     let argv = params["argv"]
         .as_array()
-        .ok_or("expected argv")?
+        .ok_or_else(|| invalid("expected argv"))?
         .iter()
-        .map(|a| a.as_str().ok_or("expected string argument"))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+        .map(|a| {
+            a.as_str()
+                .ok_or_else(|| invalid("expected string argument"))
+        })
+        .collect::<Result<Vec<_>>>()?;
     if argv.first() == Some(&"") {
-        return Err("empty executable".into());
+        return Err(invalid("empty executable"));
     }
+    let retain = retain(&params["retain"])?;
     let mut cmd = Command::new(executable()?);
     let _creation = lock(&directory()?.join(format!("create-{name}")))?;
     reclaim_refused_socket(name)?;
@@ -198,7 +216,11 @@ pub fn create_inner(
     .env("ZMX_DIR_MODE", "0700")
     .env("ZMX_LOG_MODE", "0600")
     .env("TERM", "xterm-256color")
-    .args(["attach", "--create-only", "--labels", "tako=remote", name]);
+    .args(["attach", "--create-only", "--labels", "tako=remote"]);
+    if let Some(retain) = retain {
+        cmd.args(["--retain", &retain]);
+    }
+    cmd.arg(name);
     if let Some(gate) = gate {
         if argv.is_empty() {
             return Err("missing program".into());
@@ -243,11 +265,36 @@ pub fn guarded(name: &str, close: bool) -> Result<UnixStream> {
     } else {
         write(&mut s, 23, b"tako=remote\n")?;
     }
-    let (tag, status) = read(&mut s)?;
+    let answer = answer(&mut s);
+    let (tag, status) = answer.map_err(|e| if close { e.effects_unknown() } else { e })?;
     if tag != 24 || status != [0] {
         return Err("session identity mismatch".into());
     }
     Ok(s)
+}
+
+/// A connection to the session with this id, or a refusal. The daemon is
+/// one process per PTY, so what follows on the connection reaches it too.
+pub fn verified(name: &str, id: &p4::SessionId) -> Result<UnixStream> {
+    let mut s = guarded(name, false)?;
+    match p4::status(&mut s)?.0 {
+        Some(status) if status.id == *id => Ok(s),
+        Some(_) => Err(p4::replaced()),
+        None => Err(Failure::new(
+            "unsupported_by_session",
+            "the session runs an older runtime without a sessionId",
+        )),
+    }
+}
+
+/// Ends the session with this id, whatever its name leads to by now.
+pub fn close_verified(name: &str, id: &p4::SessionId) -> Result<()> {
+    let mut s = verified(name, id)?;
+    write(&mut s, 22, LABEL).map_err(Failure::effects_unknown)?;
+    match answer(&mut s).map_err(Failure::effects_unknown)? {
+        (24, status) if status == [0] => Ok(()),
+        _ => Err("session identity mismatch".into()),
+    }
 }
 
 /// Hold each verified connection through close, even if a name is reused.
@@ -286,12 +333,12 @@ pub fn close_all(sessions: &Value) -> Result<Value> {
         handles.push(stream);
     }
     for (count, stream) in handles.iter_mut().enumerate() {
-        if !matches!(write(stream, 22, LABEL).and_then(|_| read(stream)),
+        if !matches!(write(stream, 22, LABEL).and_then(|_| answer(stream)),
             Ok((24, status)) if status == [0])
         {
-            return Err(format!(
-                "Close interrupted after {count} acknowledgements. Refresh sessions."
-            ));
+            let message =
+                format!("Close interrupted after {count} acknowledgements. Refresh sessions.");
+            return Err(Failure::from(message).effects_unknown());
         }
     }
     // A matching acknowledgement precedes runtime shutdown. Wait for EOF
@@ -313,13 +360,16 @@ pub fn confirm_exit(stream: &mut UnixStream) -> Result<()> {
 pub fn snapshot(name: &str) -> Result<Value> {
     let mut s = guarded(name, false)?;
     write(&mut s, 8, &[0])?;
-    let (tag, data) = read(&mut s)?;
+    let (tag, data) = answer(&mut s)?;
     if tag != 8 {
         return Err("unexpected history response".into());
     }
     let text = String::from_utf8_lossy(&data);
     if text.len() > super::wire::LIMIT / 6 {
-        return Err("history too large for JSON; use attach".into());
+        return Err(Failure::new(
+            "limit_exceeded",
+            "history too large for JSON; use attach",
+        ));
     }
     Ok(json!({"text":text}))
 }

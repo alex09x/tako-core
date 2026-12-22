@@ -5,7 +5,8 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
-use super::wire::{Result, error, valid_name};
+use super::fail::{Failure, Result, error};
+use super::wire::valid_name;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -17,9 +18,10 @@ use std::sync::Mutex;
 const MAX: usize = 768 * 1024;
 static WRITER: Mutex<()> = Mutex::new(());
 
-fn directory() -> Result<PathBuf> {
+/// Where the broker keeps what must survive a restart of the machine.
+pub fn directory() -> Result<PathBuf> {
     if std::env::var_os("TAKO_SERVER_DIR").is_some() {
-        return super::runtime::directory();
+        return Ok(super::runtime::directory()?);
     }
     let root = PathBuf::from(std::env::var_os("HOME").ok_or("missing HOME")?).join(".tako-layout");
     tako_protocol::local::private_dir(&root)?;
@@ -55,10 +57,8 @@ pub fn set(params: &Value) -> Result<Value> {
     let _file_lock = super::runtime::lock(&root.join("layout.lock"))?;
     let current = read(&root)?;
     if current["revision"] != base {
-        return Err(format!(
-            "layout conflict at revision {}",
-            current["revision"]
-        ));
+        let message = format!("layout conflict at revision {}", current["revision"]);
+        return Err(Failure::new("conflict", message));
     }
     let next = base.checked_add(1).ok_or("revision exhausted")?;
     let bytes = serde_json::to_vec(&json!({"revision":next,"layout":layout})).map_err(error)?;
@@ -83,14 +83,14 @@ pub fn set(params: &Value) -> Result<Value> {
 fn array<'a>(value: &'a Value, field: &str) -> Result<&'a Vec<Value>> {
     value[field]
         .as_array()
-        .ok_or_else(|| format!("expected {field} array"))
+        .ok_or_else(|| format!("expected {field} array").into())
 }
 
 fn id<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
     value[key]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 128)
-        .ok_or_else(|| format!("invalid {key}"))
+        .ok_or_else(|| format!("invalid {key}").into())
 }
 
 fn tree<'a>(

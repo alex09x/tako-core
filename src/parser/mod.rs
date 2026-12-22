@@ -51,6 +51,12 @@ impl Parser {
         }
     }
 
+    /// Whether the input so far ended between sequences: no escape sequence
+    /// and no UTF-8 character is waiting for its other half.
+    pub fn is_at_rest(&self) -> bool {
+        self.state == State::Ground && self.utf8_need == 0
+    }
+
     #[inline(always)]
     pub(super) fn push_osc(&mut self, byte: u8) {
         if self.osc_raw.len() < MAX_OSC_RAW_BYTES {

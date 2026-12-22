@@ -17,6 +17,14 @@ pub const END: u8 = 4;
 pub const LIMIT: usize = 1024 * 1024;
 pub const VERSION: u64 = 1;
 
+/// Lets reads wait as long as it takes. macOS refuses to change a socket
+/// whose peer has already closed it. What the peer sent can still be read,
+/// and nothing would wait after that, so the refusal does not matter.
+#[cfg(unix)]
+pub fn wait_forever(socket: &std::os::unix::net::UnixStream) {
+    let _ = socket.set_read_timeout(None);
+}
+
 pub struct Frame {
     pub stream: u32,
     pub kind: u8,
@@ -119,6 +127,7 @@ pub fn progress(s: &str) -> bool {
         || s.parse::<u8>().is_ok_and(|v| v <= 100)
 }
 
+pub mod base64;
 pub mod local;
 #[cfg(test)]
 mod tests;

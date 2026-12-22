@@ -22,6 +22,8 @@ pub struct AttachArgs {
     pub attach_only: bool,
     pub create_only: bool,
     pub if_label: Option<String>,
+    /// `--retain SECONDS[,screen]` as written; "" when the value is missing.
+    pub retain: Option<String>,
     pub want_help: bool,
     pub missing_labels_value: bool,
     pub missing_if_label_value: bool,
@@ -39,6 +41,10 @@ pub fn parse(argv: &[String]) -> AttachArgs {
             }
             "--attach-only" => p.attach_only = true,
             "--create-only" => p.create_only = true,
+            "--retain" => {
+                p.retain = Some(argv.get(i + 1).cloned().unwrap_or_default());
+                i += 1;
+            }
             "--if-label" => {
                 p.attach_only = true;
                 let Some(value) = argv.get(i + 1) else {
@@ -73,7 +79,7 @@ pub fn parse(argv: &[String]) -> AttachArgs {
         }
         i += 1;
     }
-    p.command_start = i;
+    p.command_start = i.min(argv.len());
     p
 }
 

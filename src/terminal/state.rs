@@ -283,4 +283,10 @@ impl Terminal {
         parser.advance_bytes(self, bytes);
         self.parser = parser;
     }
+
+    /// Whether the output so far ended between sequences. When it did not,
+    /// `replay_state` does not contain the unfinished one.
+    pub fn is_at_rest(&self) -> bool {
+        self.parser.is_at_rest()
+    }
 }
