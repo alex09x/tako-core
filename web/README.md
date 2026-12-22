@@ -54,7 +54,7 @@ or implement mouse reporting or the extended Kitty keyboard protocol.
 ## Build from the repository root
 
 Install the pinned Rust toolchain and run `rustup target add wasm32-unknown-unknown`,
-then `sh web/build.sh`. Cargo produces the browser cdylib. The script stages
+then `sh web/build.sh`. [Mitts](https://mittsbuild.com) builds the browser cdylib. The script stages
 the files in `target/tako-web` and writes a versioned tarball under `target`.
 For the browser test, install Python Playwright and Chromium, then run
 `python3 web/test_browser.py`. Only the test runner uses Playwright.

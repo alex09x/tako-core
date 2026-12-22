@@ -18,7 +18,7 @@ to check for a running broker or `tako server start` to start one.
 The remote crates use a small Cargo workspace with a separate lockfile. A host
 build does not compile the GUI or the terminal engine when using a released
 session runtime. From this directory build the server with
-`cargo build --locked --release -p tako-server`. Install the resulting
+`mitts build --locked --release -p tako-server`. Install the resulting
 `target/release/tako-server` as `~/.local/bin/tako` on an SSH host or as
 `tako-server` next to a local client. Put the matching `tako-session`
 executable beside it. The app bundle keeps both helpers in Contents/Helpers.
@@ -91,9 +91,9 @@ fresh client after a transport failure. Do not replay input or retry run.
 
 ## Focused checks
 
-- Rust wire and client tests: `cargo test --locked --lib --bins`.
+- Rust wire and client tests: `mitts test --locked --lib --bins`.
 - Set `TAKO_TEST_SESSION` to an absolute protocol 3 executable path.
-  Run `cargo test --locked -p tako-server --test remote_sessions -- --ignored`.
+  Run `mitts test --locked -p tako-server --test remote_sessions -- --ignored`.
 - For the Swift interoperability test set `TAKO_TEST_SERVER` to the full
   path to the Rust test server binary and keep `TAKO_TEST_SESSION` set.
   Run `swift test --filter ClientTests`. Without a server the live test skips.

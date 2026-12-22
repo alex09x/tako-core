@@ -24,183 +24,108 @@ env:
   CARGO_TERM_COLOR: never
   HOMEBREW_NO_AUTO_UPDATE: "1"
   MITTS_NO_SOURCE_FALLBACK: "1"
-  # One Mitts release for every job; raise it on purpose, not by upstream drift.
-  MITTS_VERSION: "0.5.7"
+  RUSTUP_TOOLCHAIN: "1.97.1"
 
 jobs:
-  web:
-    name: Tako Web (Chromium)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      RUSTUP_TOOLCHAIN: "1.97.1"
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+  # One runner builds every profile for its cache line. Keep Linux x64
+  # on the session release baseline, including the browser build.
+  main:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      actions: write
+    strategy: &platforms
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-22.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps: &checks
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
-      - run: sh web/build.sh
+      - uses: alex09x/mitts@v0
+      - name: Prepare host Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+      - name: Check remote workspace
+        working-directory: remote
+        run: |
+          mitts fmt --all --check
+          mitts clippy --locked --workspace --all-targets -- -D warnings
+          mitts test --locked --workspace --release --lib --bins
+      - name: Test the server with the session runtime from this checkout
+        run: |
+          mitts build --locked -p tako-session
+          export TAKO_TEST_SESSION="$PWD/target/debug/tako-session"
+          mitts test --locked --release --manifest-path remote/Cargo.toml -p tako-server --test remote_sessions -- --ignored
+          if [ "$RUNNER_OS" = macOS ]; then
+            export TAKO_TEST_SERVER="$PWD/remote/target/release/tako-server"
+            swift test --package-path remote --filter ClientTests
+          fi
+      - name: Format and lint the engine
+        if: runner.os == 'macOS'
+        run: |
+          mitts fmt --all --check
+          mitts clippy --locked --workspace --all-targets --features pty,ssh -- -D warnings
+      - name: Engine and session tests
+        if: matrix.os != 'ubuntu-24.04-arm'
+        run: mitts test --locked --workspace --no-fail-fast --features pty,ssh
+      - name: Session runtime bench gate
+        if: matrix.os == 'ubuntu-22.04'
+        timeout-minutes: 10
+        env:
+          TAKO_SESSION_BENCH_QUICK: "1"
+          TAKO_SESSION_BENCH_GATE: "1"
+        run: mitts bench --locked -p tako-session
+      - name: Build Tako Web
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          sh web/build.sh
       - name: Exercise the packaged browser component
+        if: matrix.os == 'ubuntu-22.04'
         run: |
           python3 -m venv "$RUNNER_TEMP/browser"
           source "$RUNNER_TEMP/browser/bin/activate"
           pip install playwright==1.55.0
           playwright install --with-deps chromium --only-shell
           python web/test_browser.py
-
-  remote:
-    name: TRP and real PTYs (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26, ubuntu-22.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    env:
-      RUSTUP_TOOLCHAIN: "1.97.1"
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Prepare host Rust toolchain
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
-      - name: Check remote workspace
-        working-directory: remote
-        run: |
-          cargo fmt --all --check
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo test --locked --workspace --release --lib --bins
-      - name: Test the server with the session runtime from this checkout
-        run: |
-          cargo build --locked -p tako-session
-          export TAKO_TEST_SESSION="$PWD/target/debug/tako-session"
-          cargo test --locked --release --manifest-path remote/Cargo.toml -p tako-server --test remote_sessions -- --ignored
-          if [ "$RUNNER_OS" = macOS ]; then
-            export TAKO_TEST_SERVER="$PWD/remote/target/release/tako-server"
-            swift test --package-path remote --filter ClientTests
-          fi
-
-  lint:
-    name: fmt and clippy (macOS arm64)
-    runs-on: macos-26
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Bootstrap Mitts
-        run: |
-          set -euo pipefail
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          sh -n "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          test "$("$HOME/.local/bin/mitts" --version | awk '{print $2}')" = "$MITTS_VERSION"
-      - name: rustfmt
-        run: mitts fmt --all --check
-      - name: clippy
-        run: mitts clippy --locked --workspace --all-targets --features pty,ssh -- -D warnings
-
-  engine-macos:
-    name: engine tests (macOS arm64)
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Bootstrap Mitts
-        run: |
-          set -euo pipefail
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          sh -n "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          test "$("$HOME/.local/bin/mitts" --version | awk '{print $2}')" = "$MITTS_VERSION"
-      - name: Test
-        run: mitts test --locked --workspace --no-fail-fast --features pty,ssh
       - name: Engine benches run once (no timing)
+        if: runner.os == 'macOS'
         run: mitts bench --locked --bench throughput -- --test
-
-  engine-linux:
-    name: engine tests (Linux x86_64)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Bootstrap Mitts
-        run: |
-          set -euo pipefail
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          sh -n "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          test "$("$HOME/.local/bin/mitts" --version | awk '{print $2}')" = "$MITTS_VERSION"
-      - name: Test
-        run: mitts test --locked --workspace --no-fail-fast --features pty,ssh
-      # Generous absolute bounds (benches/session.rs GATES): they catch a
-      # busy loop or a stalled pipeline, not a few percent.
-      - name: Session runtime bench gate
-        timeout-minutes: 10
-        env:
-          TAKO_SESSION_BENCH_QUICK: "1"
-          TAKO_SESSION_BENCH_GATE: "1"
-        run: mitts bench --locked -p tako-session
-
-  swift-macos:
-    name: TakoCoreUI tests (macOS arm64)
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Bootstrap Mitts
-        run: |
-          set -euo pipefail
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          sh -n "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          test "$("$HOME/.local/bin/mitts" --version | awk '{print $2}')" = "$MITTS_VERSION"
       - name: Prepare the Metal compiler
+        if: runner.os == 'macOS'
         run: |
-          set -euo pipefail
-          if ! xcrun --sdk macosx metal -v >/dev/null 2>&1; then
+          if ! xcrun --sdk macosx metal -v >/dev/null 2>&1 ||
+             ! xcrun --sdk iphonesimulator metal -v >/dev/null 2>&1; then
             xcodebuild -downloadComponent MetalToolchain
           fi
-      - name: Test
+      - name: Build the XCFramework for both native clients
+        if: runner.os == 'macOS'
+        run: |
+          scripts/build-xcframework.sh
+      - name: TakoCoreUI tests on macOS
+        if: runner.os == 'macOS'
         run: scripts/swift-test.sh
-
-  ios-build:
-    name: TakoCoreUI build and tests (iOS Simulator)
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Bootstrap Mitts
-        run: |
-          set -euo pipefail
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          sh -n "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          test "$("$HOME/.local/bin/mitts" --version | awk '{print $2}')" = "$MITTS_VERSION"
-      - name: Prepare the Metal compiler
-        run: |
-          set -euo pipefail
-          if ! xcrun --sdk iphonesimulator metal -v >/dev/null 2>&1; then
-            xcodebuild -downloadComponent MetalToolchain
-          fi
-      - name: Build the xcframework
-        run: scripts/build-xcframework.sh
       - name: Build the package for iOS Simulator
+        if: runner.os == 'macOS'
         env:
           TAKOCORE_LOCAL_XCFRAMEWORK: "1"
         run: xcodebuild build -scheme TakoCoreUI -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -quiet
       - name: TakoCoreUI tests on the iOS Simulator
+        if: runner.os == 'macOS'
         run: scripts/test-ios-surface.sh
+      - uses: alex09x/mitts/save@v0
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          # The Mac store includes three XCFramework targets and the host tools.
+          max-bytes: ${{ runner.os == 'macOS' && '4294967296' || '2147483648' }}
+          delete-superseded: 'true'
+
+  # PRs and manual runs on other refs use the same steps with read-only tokens.
+  check:
+    if: github.ref != 'refs/heads/main' || github.event_name == 'pull_request'
+    strategy: *platforms
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps: *checks

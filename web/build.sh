@@ -8,9 +8,9 @@
 
 set -eu
 cd "$(dirname "$0")/.."
-# The browser consumes Cargo's cdylib directly, without a JS bindgen step.
+# The browser consumes the cdylib directly, without a JS bindgen step.
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/tako"
-cargo build --locked --lib --release --target wasm32-unknown-unknown
+mitts build --locked --lib --release --target wasm32-unknown-unknown
 dir=target/tako-web
 mkdir -p "$dir"
 cp target/wasm32-unknown-unknown/release/tako_core.wasm "$dir/tako-web.wasm"
