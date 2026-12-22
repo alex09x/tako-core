@@ -71,6 +71,8 @@ fn attach_one(f: &Fixture, text: &str) -> (Peer, impl Fn(i32) + use<>) {
     f.ok(&["session", "create", "two", "--", "/bin/sh", "-c", &script]);
     let mut p = terminal(f, 80);
     p.input(1, b"\n");
+    // Read here, or `resize` takes it for the answer to its own input.
+    p.event(1, "session.accepted");
     p.output(1, text);
     let pid: i32 = fs::read_to_string(pid).unwrap().trim().parse().unwrap();
     // SAFETY: a signal to the client this test has started.

@@ -100,6 +100,7 @@ fn server(mut peer: UnixStream, features: &'static [&'static str]) -> Vec<String
 #[test]
 fn nothing_is_asked_of_a_server_that_did_not_enable_it() {
     use super::super::Options;
+    let _own = crate::tests::TERMINAL.lock();
     let takeover = Options {
         takeover: true,
         ..Options::default()
@@ -133,7 +134,6 @@ fn nothing_is_asked_of_a_server_that_did_not_enable_it() {
         let harmless = |a: &String| a.starts_with("session.info");
         assert!(asked.iter().all(harmless), "{enabled:?}: {asked:?}");
     }
-    let _own = crate::tests::TERMINAL.lock();
     let (stream, peer) = UnixStream::pair().unwrap();
     let task = std::thread::spawn(move || server(peer, &["all"]));
     let mut c = Client::over(stream, None);
