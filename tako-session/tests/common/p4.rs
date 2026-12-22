@@ -41,7 +41,11 @@ pub fn request(rows: u16, cols: u16, flags: u8) -> Attach {
 
 pub fn attach(p: &mut Peer, req: &Attach) -> Attached {
     p.send(Tag::ATTACH, &req.encode());
-    Attached::decode(&p.expect(Tag::ATTACHED)).unwrap()
+    let attached = Attached::decode(&p.expect(Tag::ATTACHED)).unwrap();
+    // Every connection is shown the live output. What came before the answer
+    // is not part of the stream: the restore has it.
+    p.output.clear();
+    attached
 }
 
 pub fn ready(p: &mut Peer) -> u64 {

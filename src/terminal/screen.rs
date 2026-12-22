@@ -19,9 +19,15 @@ impl Terminal {
         if cols == 0 || rows == 0 {
             return;
         }
+        let on_screen = self.active_grid().rows();
+        if (cols, rows) == (self.active_grid().cols(), on_screen) {
+            // The program is not told of it, so what it relies on stays: its
+            // scroll region and a wrap that is due.
+            self.reindex_graphics_rows();
+            return;
+        }
         // A reader's lines are held before the resize moves rows into
         // history: at most the rows on screen now.
-        let on_screen = self.active_grid().rows();
         self.sync_history_hold(on_screen);
         let cols_changed = cols != self.active_grid().cols();
         let cursor_pos = (self.cursor.row, self.cursor.col);

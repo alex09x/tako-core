@@ -79,6 +79,25 @@ fn soft_wrapped_lines_rewrap_at_the_same_width() {
     );
 }
 
+/// A blank just past the right edge, or a row erased after the wrap: there
+/// is nothing to show in it, and what follows still comes one row later.
+#[test]
+fn a_blank_row_that_continues_another_keeps_its_place() {
+    for bytes in [
+        &b"0123456789 \r\nnext"[..],
+        b"0123456789ab\x1b[2K\r\nnext",
+        b"\x1b[?1049h0123456789 \r\nnext",
+        b"0123456789 \x1b[?1049hframe\x1b[?1049l\r\nnext",
+    ] {
+        let src = source(10, 5, bytes);
+        assert_same(&src, &replayed(&src));
+    }
+    let text = |t: &Terminal| String::from_utf8(t.history(HistoryFormat::Plain)).unwrap();
+    let src = source(10, 2, b"0123456789 \r\nnext\r\nlast\r\n");
+    assert_eq!(text(&src), "0123456789\n\nnext\nlast");
+    assert_eq!(text(&replayed(&src)), text(&src));
+}
+
 #[test]
 fn scrollback_comes_back_before_the_screen() {
     let lines: Vec<u8> = (0..12)

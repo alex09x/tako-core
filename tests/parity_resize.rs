@@ -66,4 +66,23 @@ fn resize_through_tiny_intermediate_size_keeps_default_tabstops() {
     );
 }
 
+/// Not an upstream test: a session gives its terminal the size of every
+/// client that attaches. The same size is no news to the program, which
+/// still counts on its scroll region and on the wrap that is due.
+#[test]
+fn resize_to_the_same_size_keeps_the_scroll_region_and_the_pending_wrap() {
+    let mut term = Terminal::new(10, 5);
+    term.feed(b"\x1b[5;1Hstatus\x1b[2;4r\x1b[4;1H0123456789");
+    term.resize(10, 5);
+    assert!(term.pending_wrap());
+
+    term.feed(b"next");
+    assert_eq!(term.cursor(), (3, 4), "the region has scrolled");
+    let screen = term.dump_text();
+    assert!(
+        screen.contains("0123456789\nnext\nstatus"),
+        "only the region has scrolled:\n{screen}"
+    );
+}
+
 // PORTED in tests/parity_revived.rs: "Terminal: resize preserves pixel dimensions when omitted"

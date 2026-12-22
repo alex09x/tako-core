@@ -194,7 +194,9 @@ together: an older daemon answers only `Info`.
 
 An accepted client gets `Attached`, `Output` frames that restore its screen,
 and `Ready`. A refused one gets only `Attached` and may try again on the same
-connection; the refusal has changed nothing in the session.
+connection; the refusal has changed nothing in the session. The daemon shows
+the live output to every connection, so `Output` frames can come before
+`Attached`. The client drops them: the restore has what they say.
 
 The daemon refuses a client that says which modes its terminal has if the
 program uses another one of the four. SGR mouse reports count only while mouse

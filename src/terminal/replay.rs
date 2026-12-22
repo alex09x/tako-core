@@ -144,11 +144,14 @@ fn is_blank(cell: &Cell) -> bool {
 
 impl Terminal {
     /// One line of cells as styled text. `keep_trailing` keeps the blanks at
-    /// the end (a soft-wrapped line needs its full width).
+    /// the end (a soft-wrapped line needs its full width). A line that
+    /// `continues` the one before it is never empty: the destination leaves
+    /// that one only with the next character.
     /// `grid` is the screen the cells belong to (it holds their graphemes).
     fn styled_cells(
         grid: &Grid,
         cells: &[Cell],
+        continues: bool,
         keep_trailing: bool,
         styled: bool,
         out: &mut Vec<u8>,
@@ -159,7 +162,7 @@ impl Terminal {
             cells
                 .iter()
                 .rposition(|c| !is_blank(c) && !c.is_wide_spacer)
-                .map_or(0, |i| i + 1)
+                .map_or(usize::from(continues).min(cells.len()), |i| i + 1)
         };
         let mut last = None;
         for cell in &cells[..end] {
@@ -196,14 +199,15 @@ impl Terminal {
             let Some(line) = grid.scrollback_line(i) else {
                 continue;
             };
+            let continues = grid.scrollback_line_wrapped(i);
             // The next (newer) line continues this one: keep its full width.
-            let continues = if i == 0 {
+            let next_continues = if i == 0 {
                 grid.is_line_wrapped(0)
             } else {
                 grid.scrollback_line_wrapped(i - 1)
             };
-            Self::styled_cells(grid, line, continues, styled, out);
-            if !continues {
+            Self::styled_cells(grid, line, continues, next_continues, styled, out);
+            if !next_continues {
                 out.extend_from_slice(if styled { b"\r\n" } else { b"\n" });
             }
         }
@@ -225,11 +229,13 @@ impl Terminal {
                 0
             });
         for row in 0..=last.min(rows.saturating_sub(1)) {
+            let continues = row > 0 && grid.is_line_wrapped(row);
             let next_continues = row + 1 < rows && grid.is_line_wrapped(row + 1);
-            if row > 0 && !grid.is_line_wrapped(row) {
+            if row > 0 && !continues {
                 out.extend_from_slice(if styled { b"\r\n" } else { b"\n" });
             }
-            Self::styled_cells(grid, grid.row_cells(row), next_continues, styled, out);
+            let cells = grid.row_cells(row);
+            Self::styled_cells(grid, cells, continues, next_continues, styled, out);
         }
     }
 
