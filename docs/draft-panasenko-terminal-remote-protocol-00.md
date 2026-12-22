@@ -487,7 +487,8 @@ with the reason `protocol_error`.
 If a session cannot do this, because it is too old, the server attaches as
 in the base protocol when the request uses no other extension, and the
 response has `ready: false`. `accepted` does not count as a use: the
-server leaves out the reports.
+server leaves out the reports. Any other request fails with
+`unsupported_by_session`.
 
 ## What a restore contains {#restore}
 
@@ -520,7 +521,9 @@ notification or query to which the emulator would reply.
 
 ## Resizing
 
-RESIZE from the writer changes the size of the session's terminal. An
+RESIZE from the writer changes the size of the session's terminal. The
+server MUST apply it before it passes on the INPUT that follows it on the
+stream. A size that the terminal has already changes nothing in it. An
 empty RESIZE frame from the server asks the writer to send its size again.
 On an attach, the server applies the given size before it makes the
 restore.
@@ -550,8 +553,8 @@ modes of {{XTERM}} that a restore contains.
 
 The check covers the moment of the attachment. A server ignores names it
 does not know. The parameter has no effect on a session whose program has
-ended, or on one that is too old for `attach.ready`, where the response has
-`ready: false`.
+ended. If the session is too old for the check, the request fails with
+`unsupported_by_session`, and the client can attach without `modes`.
 
 # Returning after a lost connection {#resume}
 
@@ -599,9 +602,16 @@ it. In any other case, and whenever the server prefers it, the answer is
 
 The offset is the state of an emulator, including its position inside an
 unfinished control sequence. A client that has reset the emulator, printed
-into it or dropped output in any way MUST NOT ask for a delta. It can send
-an offset the session cannot have reached, 18446744073709551615, to get a
-full restore and remain the same writer.
+into it or dropped output in any way MUST NOT ask for a delta. The same
+applies if the emulator has changed its size and the session may not know:
+
+* after a change while there was no connection. A smaller screen can lose
+  text, so this holds even if the old size is back;
+* after a RESIZE, until `session.accepted` covers input that was sent after
+  it ({{input}}).
+
+Such a client can send an offset the session cannot have reached,
+18446744073709551615, to get a full restore and remain the same writer.
 
 If the connection is lost before `session.ready`, the client can count the
 bytes of a delta as they arrive and resume in the middle of it. A full

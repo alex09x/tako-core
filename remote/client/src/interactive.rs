@@ -8,15 +8,13 @@
 //! The user's own terminal joined to a session: attach, view and run.
 use super::client::{Client, Event, FEATURES, REPLY_LIMIT};
 use super::resume::{Place, Start};
-use super::terminal::{Raw, fit, read_keyboard, terminal_size};
+use super::terminal::{DETACH, Raw, Shape, fit, pause, pollin, read_keyboard};
 use super::wire::*;
 use serde_json::{Value, json};
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
-/// Ctrl+\
-const DETACH: u8 = 0x1c;
 /// Seconds the server keeps the writer's place after hearing nothing.
 const LEASE: u64 = 30;
 const PING: Duration = Duration::from_secs(10);
@@ -50,14 +48,6 @@ impl Options {
             false => "attach.resume",
         };
         ["attach.ready", "session.id", own]
-    }
-}
-
-fn pollin(fd: i32) -> libc::pollfd {
-    libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
     }
 }
 
@@ -135,9 +125,7 @@ impl Client {
         if options.reconnect && self.enabled("attach.lease") {
             params["lease"] = json!(LEASE);
         }
-        if place.known() {
-            params["resume"] = place.resume();
-        } else if place.take_over(options.takeover) {
+        if !place.known() && place.take_over(options.takeover) {
             self.need("attach.takeover")?;
             params["takeover"] = json!(true);
         }
@@ -217,9 +205,14 @@ impl Client {
     ) -> Result<u8> {
         let running = method == "session.run";
         let keyboard = io::stdin().is_terminal();
-        let mut size = terminal_size();
+        let now = Shape::now();
+        // The session heard of no change since the last connection.
+        place.look(now, false);
+        if place.known() {
+            params["resume"] = place.resume();
+        }
         if !options.view {
-            params["size"] = size_json(&size, self.enabled("attach.ready"));
+            params["size"] = size_json(&now.size, self.enabled("attach.ready"));
         }
         if running {
             params["pipe_input"] = json!(!keyboard);
@@ -264,10 +257,11 @@ impl Client {
             // SAFETY: two initialized descriptors.
             if unsafe { libc::poll(poll.as_mut_ptr(), 2, 250) } < 0 {
                 let e = io::Error::last_os_error();
-                if e.kind() == io::ErrorKind::Interrupted {
-                    continue;
+                if e.kind() != io::ErrorKind::Interrupted {
+                    return Err(error(e));
                 }
-                return Err(error(e));
+                // Nothing to read, but the terminal may have a new size.
+                poll.fill(pollin(-1));
             }
             let mut resize = false;
             if poll[1].revents != 0 {
@@ -318,10 +312,11 @@ impl Client {
                     self.input(&input[..count])?;
                 }
             }
-            let next = terminal_size();
-            if place.ready && !options.view && (resize || next != size) {
-                size = next;
-                self.send(Frame::packet(self.channel, RESIZE, &size))?;
+            if place.ready && !options.view {
+                let now = Shape::now();
+                if place.look(now, true) || resize {
+                    self.send(Frame::packet(self.channel, RESIZE, &now.size))?;
+                }
             }
             if pings && pinged.elapsed() >= PING {
                 if heard.elapsed() > Duration::from_secs(LEASE) {
@@ -367,30 +362,4 @@ impl Client {
 
 fn show(out: &mut impl Write, data: &[u8]) -> Result<()> {
     out.write_all(data).and_then(|_| out.flush()).map_err(error)
-}
-
-/// Waits before the next try and prints nothing: the screen may continue
-/// exactly where it stopped. Ctrl+\ or Ctrl+C gives up (false); other keys
-/// are dropped, there is no session to take them.
-fn pause(time: Duration) -> Result<bool> {
-    let until = Instant::now() + time;
-    if !io::stdin().is_terminal() {
-        std::thread::sleep(time);
-        return Ok(true);
-    }
-    loop {
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Ok(true);
-        }
-        let mut poll = pollin(0);
-        // SAFETY: one initialized descriptor.
-        if unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32 + 1) } > 0 {
-            let mut keys = [0; 8192];
-            let count = read_keyboard(&mut keys).map_err(error)?;
-            if count == 0 || keys[..count].iter().any(|k| [DETACH, 3].contains(k)) {
-                return Ok(false);
-            }
-        }
-    }
 }

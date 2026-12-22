@@ -11,10 +11,18 @@ fn reply(restore: &str, epoch: &str, same: bool, input: &str) -> Value {
     json!({"ready":true,"restore":restore,"epoch":epoch,"sameWriter":same,"inputOffset":input})
 }
 
+fn shape(columns: u8, changes: usize) -> Shape {
+    Shape {
+        size: [24, 0, columns, 0, 0, 0, 0, 0],
+        changes,
+    }
+}
+
 /// A place that has shown everything up to 110 and typed five bytes, three
 /// of them accepted.
 fn typing() -> Place {
     let mut p = Place::new(&json!("id"), &json!({"inputWindow":8}));
+    assert!(!p.look(shape(80, 0), false));
     let first = reply("full", "1", false, "40");
     assert_eq!(p.begin(&first, true), Start::Clear);
     assert!(p.again().is_empty() && !p.ready);
@@ -54,6 +62,39 @@ fn a_delta_continues_the_screen_and_a_full_restore_replaces_it() {
     assert_eq!(p.resume()["outputOffset"], u64::MAX.to_string());
     p.start(&json!({"offset":"300"}));
     assert_eq!(p.resume(), json!({"epoch":"3","outputOffset":"300"}));
+}
+
+#[test]
+fn a_size_the_session_may_not_know_makes_the_screen_useless() {
+    let exact = |p: &Place| p.resume()["outputOffset"] == "110";
+    let mut p = typing();
+    assert!(!p.look(shape(80, 0), true) && exact(&p), "no change");
+    // The session is told. It knows when it has taken what is typed later.
+    assert!(p.look(shape(90, 1), true));
+    p.typed(b"f");
+    p.accept(&json!({"offset":"45"}));
+    assert!(!exact(&p), "typed before the change");
+    p.accept(&json!({"offset":"46"}));
+    assert!(exact(&p));
+
+    // Smaller for a moment: there is no new size to tell.
+    assert!(!p.look(shape(90, 3), true));
+    p.typed(b"g");
+    p.accept(&json!({"offset":"47"}));
+    assert!(!exact(&p));
+    p.begin(&reply("full", "2", true, "47"), false);
+    p.start(&json!({"offset":"110"}));
+    assert!(exact(&p), "drawn anew");
+
+    // Without a connection it makes no difference which size it has now.
+    for now in [shape(70, 4), shape(70, 6)] {
+        assert!(!p.look(now, false) && !exact(&p));
+        // The try fails, the terminal stays as it is.
+        assert!(!p.look(now, false) && !exact(&p));
+        p.begin(&reply("full", "3", true, "47"), false);
+        p.start(&json!({"offset":"110"}));
+        assert!(exact(&p));
+    }
 }
 
 #[test]

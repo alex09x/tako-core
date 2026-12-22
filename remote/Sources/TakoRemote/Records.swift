@@ -114,7 +114,9 @@ public struct RemoteTerminal: Sendable {
 /// How to attach beyond a name and a size. Each part needs its feature.
 public struct RemoteAttachOptions: Sendable {
     /// The place to continue from: the epoch of the last attachment and the
-    /// output bytes received since the start of the session.
+    /// output bytes received since the start of the session. If the terminal
+    /// was reset, or changed its size without the session knowing, pass
+    /// `UInt64.max` and draw the whole screen that comes.
     public struct Resume: Sendable {
         public let epoch: String
         public let outputOffset: UInt64

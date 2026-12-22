@@ -5,6 +5,7 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
+use super::terminal::{Raw, Shape};
 use super::{host_ok, wire::valid_name};
 #[test]
 fn rejects_names_and_options() {
@@ -16,6 +17,22 @@ fn rejects_names_and_options() {
         assert!(!host_ok(host));
     }
     assert!(host_ok("me@example.org"));
+}
+
+/// The terminal can have its old size back before anybody looks.
+#[test]
+fn changes_of_the_size_are_counted_while_a_session_has_the_terminal() {
+    // SAFETY: SIGWINCH is ignored unless it has a handler.
+    let change = || unsafe { libc::raise(libc::SIGWINCH) };
+    let before = Shape::now();
+    let raw = Raw::enter().unwrap();
+    change();
+    let after = Shape::now();
+    assert_eq!(after.size, before.size);
+    assert_eq!(after.changes, before.changes + 1);
+    drop(raw);
+    change();
+    assert_eq!(Shape::now(), after);
 }
 
 #[test]

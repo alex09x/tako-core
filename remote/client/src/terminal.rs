@@ -7,9 +7,44 @@
 
 use super::wire::{Result, error, valid_size};
 use serde_json::Value;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
-pub(crate) fn terminal_size() -> [u8; 8] {
+/// Ctrl+\
+pub(crate) const DETACH: u8 = 0x1c;
+
+/// How often the terminal has changed its size while a `Raw` was in place.
+static CHANGES: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn count_change(_: libc::c_int) {
+    CHANGES.fetch_add(1, Ordering::SeqCst);
+}
+
+/// The terminal's size, and how often it has changed. A terminal that was
+/// smaller for a moment has the old size again but not the old text, and
+/// only the count tells.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Shape {
+    pub size: [u8; 8],
+    pub changes: usize,
+}
+
+impl Shape {
+    pub(crate) fn now() -> Self {
+        loop {
+            let changes = CHANGES.load(Ordering::SeqCst);
+            let size = terminal_size();
+            // Both of one moment: otherwise the next look would find the
+            // change that `size` shows already, and take it for another one.
+            if CHANGES.load(Ordering::SeqCst) == changes {
+                return Self { size, changes };
+            }
+        }
+    }
+}
+
+fn terminal_size() -> [u8; 8] {
     let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
     unsafe {
         libc::ioctl(1, libc::TIOCGWINSZ, &mut ws);
@@ -28,33 +63,68 @@ pub(crate) fn terminal_size() -> [u8; 8] {
     }
 }
 
-pub(crate) struct Raw(Option<libc::termios>);
+/// The user's terminal while a session has it: its keyboard is raw, and the
+/// changes of its size are counted.
+pub(crate) struct Raw {
+    keyboard: Option<libc::termios>,
+    on_resize: libc::sigaction,
+}
+
 impl Raw {
     pub(crate) fn enter() -> Result<Self> {
-        unsafe {
-            if libc::isatty(0) != 1 {
-                return Ok(Self(None));
-            }
+        let keyboard = raw_keyboard()?;
+        // SAFETY: a zeroed sigaction is valid, and the handler only adds to
+        // an atomic. Interrupted reads and writes restart, `poll` returns.
+        let on_resize = unsafe {
+            let mut new: libc::sigaction = std::mem::zeroed();
+            new.sa_sigaction = count_change as extern "C" fn(libc::c_int) as usize;
+            new.sa_flags = libc::SA_RESTART;
             let mut old = std::mem::zeroed();
-            if libc::tcgetattr(0, &mut old) != 0 {
-                return Err(error(io::Error::last_os_error()));
-            }
-            let mut raw = old;
-            libc::cfmakeraw(&mut raw);
-            if libc::tcsetattr(0, libc::TCSANOW, &raw) != 0 {
-                return Err(error(io::Error::last_os_error()));
-            }
-            Ok(Self(Some(old)))
-        }
+            libc::sigaction(libc::SIGWINCH, &new, &mut old);
+            old
+        };
+        Ok(Self {
+            keyboard,
+            on_resize,
+        })
     }
 }
+
+fn raw_keyboard() -> Result<Option<libc::termios>> {
+    unsafe {
+        if libc::isatty(0) != 1 {
+            return Ok(None);
+        }
+        let mut old = std::mem::zeroed();
+        if libc::tcgetattr(0, &mut old) != 0 {
+            return Err(error(io::Error::last_os_error()));
+        }
+        let mut raw = old;
+        libc::cfmakeraw(&mut raw);
+        if libc::tcsetattr(0, libc::TCSANOW, &raw) != 0 {
+            return Err(error(io::Error::last_os_error()));
+        }
+        Ok(Some(old))
+    }
+}
+
 impl Drop for Raw {
     fn drop(&mut self) {
-        if let Some(old) = &self.0 {
-            unsafe {
+        // SAFETY: both are what `enter` found.
+        unsafe {
+            libc::sigaction(libc::SIGWINCH, &self.on_resize, std::ptr::null_mut());
+            if let Some(old) = &self.keyboard {
                 libc::tcsetattr(0, libc::TCSANOW, old);
             }
         }
+    }
+}
+
+pub(crate) fn pollin(fd: i32) -> libc::pollfd {
+    libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
     }
 }
 
@@ -67,6 +137,32 @@ pub(crate) fn read_keyboard(buf: &mut [u8]) -> io::Result<usize> {
         return Err(io::Error::last_os_error());
     }
     Ok(n as usize)
+}
+
+/// Waits before the next try and prints nothing: the screen may continue
+/// exactly where it stopped. Ctrl+\ or Ctrl+C gives up (false); other keys
+/// are dropped, there is no session to take them.
+pub(crate) fn pause(time: Duration) -> Result<bool> {
+    let until = Instant::now() + time;
+    if !io::stdin().is_terminal() {
+        std::thread::sleep(time);
+        return Ok(true);
+    }
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(true);
+        }
+        let mut poll = pollin(0);
+        // SAFETY: one initialized descriptor.
+        if unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32 + 1) } > 0 {
+            let mut keys = [0; 8192];
+            let count = read_keyboard(&mut keys).map_err(error)?;
+            if count == 0 || keys[..count].iter().any(|k| [DETACH, 3].contains(k)) {
+                return Ok(false);
+            }
+        }
+    }
 }
 
 /// Output wraps and scrolls where the session's screen ends, so a viewer's

@@ -254,6 +254,10 @@ With `attach.ready` a size in JSON is `{"rows":24,"columns":80}`. `attach.resume
 `attach.takeover` and `session.view` need `attach.ready` and `session.id`.
 Offsets, epochs and revisions are strings of decimal digits.
 
+A client whose terminal was reset, or changed its size without the session
+knowing, resumes with the `outputOffset` 18446744073709551615. It is still the
+same writer and gets the whole screen.
+
 Send nothing from this table that `enabled` does not list. An older broker
 ignores a parameter it does not know and carries out the rest of the
 request.

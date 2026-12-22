@@ -7,6 +7,7 @@
 
 //! Where a client stands in a session's output and input: enough to come
 //! back after a lost connection without a gap and without typing twice.
+use super::terminal::Shape;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
@@ -36,6 +37,12 @@ pub(crate) struct Place {
     offset: u64,
     /// The screen shows all output up to `offset`.
     whole: bool,
+    /// The terminal as `look` last saw it.
+    shape: Shape,
+    /// The terminal changed its size, and the session may not know. It does
+    /// once it has accepted the input byte with this number, which is typed
+    /// after the change; u64::MAX if nobody told it.
+    unsure: Option<u64>,
     /// A takeover has been asked for.
     asked: bool,
     /// An earlier connection has drawn something.
@@ -73,8 +80,25 @@ impl Place {
 
     pub fn resume(&self) -> Value {
         // An offset nobody can have reached asks for the whole screen.
-        let offset = if self.whole { self.offset } else { u64::MAX };
+        let exact = self.whole && self.unsure.is_none();
+        let offset = if exact { self.offset } else { u64::MAX };
         json!({"epoch":self.epoch,"outputOffset":offset.to_string()})
+    }
+
+    /// Takes in what the terminal is now. Returns whether the session has to
+    /// be told its size, for which it has to be `connected`. A session that
+    /// is not told goes on from another screen than the one that is there,
+    /// even if the terminal has its old size back: it can have lost text.
+    pub fn look(&mut self, now: Shape, connected: bool) -> bool {
+        let before = std::mem::replace(&mut self.shape, now);
+        if before == now {
+            return false;
+        }
+        let tell = connected && before.size != now.size;
+        let next = self.accepted + self.waiting.len() as u64;
+        let known = if tell { next } else { u64::MAX };
+        self.unsure = self.unsure.max(Some(known));
+        tell
     }
 
     /// Takes over the attach reply.
@@ -88,6 +112,8 @@ impl Place {
         }
         self.whole = reply["restore"] == "delta";
         self.settle(reply, resend);
+        // The request had the size, and the reply is for it.
+        self.unsure = None;
         match std::mem::replace(&mut self.drawn, true) {
             _ if self.whole => Start::Keep,
             true => Start::Reset,
@@ -156,6 +182,7 @@ impl Place {
         let count = offset.saturating_sub(self.accepted) as usize;
         self.waiting.drain(..count.min(self.waiting.len()));
         self.accepted = self.accepted.max(offset);
+        self.unsure = self.unsure.filter(|byte| *byte >= self.accepted);
     }
 }
 

@@ -99,7 +99,8 @@ pub fn open_negotiated(
     let Some(status) = status else {
         // Only the plain attach exists for a session from an older runtime.
         // Without input reports it is still useful, so that wish is dropped.
-        let needs = lease || request.flags & !p4::ACK != 0;
+        // Nobody would check the modes, which is all `modes` asks for.
+        let needs = lease || request.flags & !p4::ACK != 0 || request.modes.is_some();
         if needs || request.id != [0; 16] || !request.terminal.is_empty() {
             return Err(older("these extensions"));
         }

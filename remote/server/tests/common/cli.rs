@@ -73,6 +73,53 @@ fn attach_continues_the_same_screen_after_the_broker_went_away() {
     assert!(seen[0] <= before, "the earlier screen is still there");
 }
 
+/// A window made smaller and back while there is no connection has the size
+/// the session knows, but maybe not all of the text.
+#[test]
+#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
+fn a_terminal_resized_without_a_connection_is_drawn_anew() {
+    let f = Fixture::new();
+    // Draws once, whatever happens to the size later.
+    let script = "stty -echo; printf '\\033[?1049h\\033[5;60Hon-the-right'; read x";
+    f.ok(&["session", "create", "one", "--", "/bin/sh", "-c", script]);
+    let (dir, pid) = (f.0.display(), f.0.join("pid"));
+    let attach = format!("exec {dir}/tako session attach one --reconnect");
+    let script = format!("read go; echo $$ > {}; {attach}", pid.display());
+    f.ok(&["session", "create", "two", "--", "/bin/sh", "-c", &script]);
+    let terminal = |columns: u16| {
+        let mut p = super::peer::Peer::new(&f);
+        let size = json!({"rows":24,"columns":columns});
+        let params = json!({"name":"two","size":size,"accepted":true});
+        p.ok(1, "session.attach", params);
+        p.event(1, "session.ready");
+        p
+    };
+    let mut p = terminal(80);
+    p.input(1, b"\n");
+    p.output(1, "on-the-right");
+    let pid: i32 = fs::read_to_string(pid).unwrap().trim().parse().unwrap();
+    // SAFETY: a signal to the client this test has started.
+    let client = |signal| assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+    // Stops the client between two connections, however slow this machine is.
+    loop {
+        f.command(&["server", "stop"]);
+        client(libc::SIGSTOP);
+        if UnixStream::connect(f.0.join("run/broker.sock")).is_err() {
+            break;
+        }
+        client(libc::SIGCONT);
+    }
+    f.ok(&["server", "start"]);
+    let mut p = terminal(40);
+    frame(&mut p.s, 1, 3, &super::peer::SIZE);
+    // A size is applied before what follows it on the stream is accepted.
+    p.input(1, b"-");
+    p.event(1, "session.accepted");
+    p.pending(1);
+    client(libc::SIGCONT);
+    p.output(1, "on-the-right");
+}
+
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn a_takeover_ends_the_first_client_and_a_view_types_nothing() {
