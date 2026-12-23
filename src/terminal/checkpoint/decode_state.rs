@@ -10,9 +10,9 @@
 
 use super::reader::Reader;
 use super::types::{
-    CheckpointError, HYPERLINK_ID_ENTRY, IMAGE_ENTRY, MIN_BYTES_PER_HYPERLINK_ID,
-    MIN_BYTES_PER_IMAGE, MIN_BYTES_PER_LENGTH_PREFIXED, MIN_BYTES_PER_PENDING,
-    MIN_BYTES_PER_PLACEMENT, PENDING_ENTRY, PLACEMENT_SPINE, STRING_SPINE, map_spine,
+    CheckpointError, IMAGE_ENTRY, MIN_BYTES_PER_IMAGE, MIN_BYTES_PER_LENGTH_PREFIXED,
+    MIN_BYTES_PER_PENDING, MIN_BYTES_PER_PLACEMENT, PENDING_ENTRY, PLACEMENT_SPINE, STRING_SPINE,
+    map_spine,
 };
 use crate::parser::{Parser, ParserSnapshot, State};
 use crate::terminal::palette::Palette;
@@ -127,47 +127,6 @@ pub(crate) fn read_parser_and_charsets(
         gr_slot,
         single_shift,
     ))
-}
-
-pub(crate) fn read_hyperlinks(
-    r: &mut Reader<'_>,
-    version: u32,
-) -> Result<(Vec<String>, HashMap<String, u32>, Option<u32>), CheckpointError> {
-    let h_count = r.read_u32()? as usize;
-    if h_count > 100_000 {
-        return Err(CheckpointError::AllocationLimitExceeded);
-    }
-    r.check_count(h_count, MIN_BYTES_PER_LENGTH_PREFIXED)?;
-    r.charge_spine(h_count, STRING_SPINE)?;
-    let mut hyperlinks = Vec::with_capacity(h_count);
-    for _ in 0..h_count {
-        hyperlinks.push(r.read_string_budgeted()?);
-    }
-    let h_id_count = r.read_u32()? as usize;
-    if h_id_count > 100_000 {
-        return Err(CheckpointError::AllocationLimitExceeded);
-    }
-    r.check_count(h_id_count, MIN_BYTES_PER_HYPERLINK_ID)?;
-    r.charge(map_spine(h_id_count as u64, HYPERLINK_ID_ENTRY))?;
-    let mut hyperlink_ids = HashMap::with_capacity(h_id_count);
-    let key = if version >= 8 { "" } else { "id=" };
-    for _ in 0..h_id_count {
-        let name = r.read_str_budgeted()?;
-        let link = r.read_u32()?;
-        let uri = link
-            .checked_sub(1)
-            .and_then(|index| hyperlinks.get(index as usize));
-        if let Some(uri) = uri {
-            r.charge((key.len() + ";".len() + uri.len()) as u64)?;
-            hyperlink_ids.insert(format!("{key}{name};{uri}"), link);
-        }
-    }
-    let current_hyperlink = if r.read_bool()? {
-        Some(r.read_u32()?)
-    } else {
-        None
-    };
-    Ok((hyperlinks, hyperlink_ids, current_hyperlink))
 }
 
 pub(crate) fn read_title_and_stack(

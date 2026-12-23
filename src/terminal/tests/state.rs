@@ -88,8 +88,7 @@ fn state(t: &Terminal) -> Vec<(&'static str, String)> {
         title,
         cursor_visible,
         parser,
-        hyperlinks: _,
-        hyperlink_ids: _,
+        links: _,
         current_hyperlink,
         g0,
         g1,
@@ -294,8 +293,7 @@ fn a_reset_ends_what_a_program_has_begun() {
     assert_eq!(t.semantic_content, SemanticContent::None);
     assert!(t.in_flight_osc99.is_empty());
     assert!(t.unidentified_osc99.is_none());
-    assert!(t.hyperlinks.is_empty());
-    assert!(t.hyperlink_ids.is_empty());
+    assert!(t.links.targets.is_empty() && t.links.names.is_empty());
 }
 
 #[test]

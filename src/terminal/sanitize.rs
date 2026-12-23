@@ -13,39 +13,6 @@ use std::time::{Duration, Instant};
 use super::state::Terminal;
 
 impl Terminal {
-    /// Handle OSC 8 (`ESC ] 8 ; pairs ; uri ST`): open or close a hyperlink span.
-    pub(crate) fn osc8_hyperlink(&mut self, pairs: &[u8], uri: String) {
-        if uri.is_empty() {
-            self.current_hyperlink = None;
-            return;
-        }
-
-        // Cells belong to one link if both its name and its target are the
-        // same. `id` is the name that a program gives it, `tako` the one from
-        // a restore: a program can never mean that link.
-        let pairs = String::from_utf8_lossy(pairs);
-        let name = |key| {
-            pairs.split(':').find(|pair| {
-                pair.strip_prefix(key)
-                    .is_some_and(|value| !value.is_empty())
-            })
-        };
-        let name = name("tako=").or_else(|| name("id="));
-        let named = name.map(|name| format!("{name};{uri}"));
-        let known = named
-            .as_ref()
-            .and_then(|named| self.hyperlink_ids.get(named));
-        let link = known.copied().unwrap_or_else(|| {
-            self.hyperlinks.push(uri);
-            let link = self.hyperlinks.len() as u32;
-            if let Some(named) = named {
-                self.hyperlink_ids.insert(named, link);
-            }
-            link
-        });
-        self.current_hyperlink = Some(link);
-    }
-
     pub(crate) fn normalize_status_string(raw: &str) -> Option<String> {
         let trimmed = raw.trim().to_ascii_lowercase();
         match trimmed.as_str() {

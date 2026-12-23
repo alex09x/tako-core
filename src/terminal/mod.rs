@@ -27,6 +27,7 @@ pub(crate) mod graphics_scroll;
 pub(crate) mod graphics_viewport;
 pub(crate) mod history;
 mod history_style;
+pub(crate) mod links;
 pub(crate) mod osc99;
 pub(crate) mod perform;
 pub(crate) mod query;

@@ -391,10 +391,4 @@ impl Terminal {
     pub fn cursor_style(&self) -> CursorStyle {
         self.cursor_style
     }
-
-    pub fn hyperlink_uri(&self, id: u32) -> Option<&str> {
-        self.hyperlinks
-            .get((id as usize).checked_sub(1)?)
-            .map(String::as_str)
-    }
 }

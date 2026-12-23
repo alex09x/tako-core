@@ -33,6 +33,9 @@ impl Terminal {
     /// [`Self::export_checkpoint_limited`] in a chosen container version (0 for
     /// the current one), for a peer that reads no newer. See
     /// [`checkpoint::export_version`].
+    ///
+    /// Fails if such a peer would refuse the state or get it wrong: with more
+    /// than 100,000 links before version 8, for example.
     pub fn export_checkpoint_version(
         &self,
         version: u32,

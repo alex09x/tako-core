@@ -16,6 +16,7 @@ use crate::modes::TerminalModes;
 use crate::tabstops::TabStops;
 use crate::title_stack::TitleStack;
 
+use super::links::Links;
 use super::state::Terminal;
 use super::types::{Cursor, GraphemeWidthMethod, ProtectedMode, ScreenBuffer, SemanticContent};
 
@@ -212,8 +213,7 @@ impl Terminal {
         self.title = String::new();
         self.cursor_visible = true;
         self.selection = None;
-        self.hyperlinks.clear();
-        self.hyperlink_ids.clear();
+        self.links = Links::default();
         self.current_hyperlink = None;
         self.graphics.clear();
         self.graphics_placements.clear();

@@ -9,6 +9,7 @@
  */
 
 use super::commands::CommandBlock;
+use super::links::SavedLinks;
 use super::types::{
     CELL_BYTES, COMMAND_RECORD_SPINE, CURRENT_VERSION, GRID_ROW_SPINE, HYPERLINK_ID_ENTRY,
     IMAGE_ENTRY, KITTY_FLAGS_SPINE, OWNER_RUN_SPINE, PENDING_ENTRY, PLACEMENT_SPINE,
@@ -23,7 +24,7 @@ use crate::terminal::Terminal;
 /// Export runs this before it writes anything, so the invariant holds in both
 /// directions: a checkpoint this build produces is one this build accepts.
 /// Anything added to the charge list in `import` belongs here too.
-pub(crate) fn allocation_cost(term: &Terminal, version: u32) -> u64 {
+pub(super) fn allocation_cost(term: &Terminal, links: &SavedLinks<'_>, version: u32) -> u64 {
     let mut total: u64 = 0;
     let mut grid_cost = |grid: &Grid| {
         total = total.saturating_add(
@@ -50,20 +51,7 @@ pub(crate) fn allocation_cost(term: &Terminal, version: u32) -> u64 {
     bytes = bytes.saturating_add(ps.osc_raw.len() as u64);
     bytes = bytes.saturating_add(ps.apc_raw.len() as u64);
     bytes = bytes.saturating_add(term.dcs_buf.len() as u64);
-    bytes = bytes.saturating_add((term.hyperlinks.len() as u64).saturating_mul(STRING_SPINE));
-    for h in &term.hyperlinks {
-        bytes = bytes.saturating_add(h.len() as u64);
-    }
-    bytes = bytes.saturating_add(map_spine(
-        term.hyperlink_ids.len() as u64,
-        HYPERLINK_ID_ENTRY,
-    ));
-    for k in term.hyperlink_ids.keys() {
-        // The key's bytes only: its `String` handle and the `u32` id beside it
-        // are already inside `HYPERLINK_ID_ENTRY`, and import charges the key
-        // the same way.
-        bytes = bytes.saturating_add(k.len() as u64);
-    }
+    bytes = bytes.saturating_add(links.cost());
     bytes = bytes.saturating_add(term.title.len() as u64);
     bytes =
         bytes.saturating_add((term.title_stack.items().len() as u64).saturating_mul(STRING_SPINE));
@@ -110,7 +98,8 @@ pub(crate) fn allocation_cost(term: &Terminal, version: u32) -> u64 {
 
 /// The heap an [`import`] of a checkpoint of `term` will commit to.
 pub fn import_cost(term: &Terminal) -> u64 {
-    allocation_cost(term, CURRENT_VERSION)
+    let (links, _) = SavedLinks::of(term, CURRENT_VERSION);
+    allocation_cost(term, &links, CURRENT_VERSION)
 }
 
 /// The heap `term` is *holding right now*, counted by capacity.
@@ -132,17 +121,16 @@ pub fn retained_cost(term: &Terminal) -> u64 {
     total = total.saturating_add(term.xtversion.capacity() as u64);
     total = total.saturating_add(term.dcs_buf.capacity() as u64);
 
-    total = total.saturating_add((term.hyperlinks.capacity() as u64).saturating_mul(STRING_SPINE));
-    for h in &term.hyperlinks {
-        total = total.saturating_add(h.capacity() as u64);
+    let links = &term.links;
+    total = total.saturating_add((links.targets.capacity() as u64).saturating_mul(STRING_SPINE));
+    for target in &links.targets {
+        total = total.saturating_add(target.capacity() as u64);
     }
-    total = total.saturating_add(map_spine(
-        term.hyperlink_ids.capacity() as u64,
-        HYPERLINK_ID_ENTRY,
-    ));
-    for k in term.hyperlink_ids.keys() {
-        total = total.saturating_add(k.capacity() as u64);
+    total = total.saturating_add(map_spine(links.names.capacity() as u64, HYPERLINK_ID_ENTRY));
+    for named in links.names.keys() {
+        total = total.saturating_add(named.len() as u64);
     }
+    total = total.saturating_add((links.free.capacity() * size_of::<u32>()) as u64);
 
     total = total.saturating_add(
         (term.graphics_placements.capacity() as u64).saturating_mul(PLACEMENT_SPINE),

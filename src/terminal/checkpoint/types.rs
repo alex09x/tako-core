@@ -12,6 +12,7 @@ use crate::grid::{Cell, RowOwner, ScrollbackRow};
 use crate::kitty_keyboard::KittyFlags;
 use crate::terminal::GraphicsPlacement;
 use crate::terminal::commands::CommandRecord;
+use crate::terminal::links::Named;
 
 pub const MAGIC: [u8; 4] = *b"TKCK";
 pub const CURRENT_VERSION: u32 = 8;
@@ -59,7 +60,7 @@ pub const fn map_spine(entries: u64, entry_bytes: u64) -> u64 {
     capacity.saturating_mul(entry_bytes)
 }
 
-pub const HYPERLINK_ID_ENTRY: u64 = std::mem::size_of::<(String, u32)>() as u64;
+pub const HYPERLINK_ID_ENTRY: u64 = std::mem::size_of::<(Box<str>, Named)>() as u64;
 pub const IMAGE_ENTRY: u64 = std::mem::size_of::<(u32, crate::graphics::StoredImage)>() as u64;
 pub const PENDING_ENTRY: u64 =
     std::mem::size_of::<(crate::graphics::ChunkKey, crate::graphics::PendingTransfer)>() as u64;

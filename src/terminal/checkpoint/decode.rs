@@ -12,10 +12,11 @@ use super::api::validate_container;
 use super::commands::{CommandState, read_commands};
 use super::decode_input::{read_cursor, read_kitty_keyboard, read_modes, read_tabstops};
 use super::decode_state::{
-    read_graphics, read_hyperlinks, read_palette, read_parser_and_charsets, read_title_and_stack,
+    read_graphics, read_palette, read_parser_and_charsets, read_title_and_stack,
 };
 use super::grid::{read_clusters, read_grid};
 use super::host::read_host_config;
+use super::links::read_links;
 use super::reader::Reader;
 use super::saved_cursor::read_saved_cursors;
 use super::types::{
@@ -23,6 +24,7 @@ use super::types::{
     MIN_SUPPORTED_VERSION,
 };
 use crate::terminal::commands::CommandLog;
+use crate::terminal::links::Links;
 use crate::terminal::{
     ClipboardPolicy, CursorStyle, GraphemeWidthMethod, ProtectedMode, ResponseQueue, ScreenBuffer,
     SemanticContent, Terminal,
@@ -86,7 +88,15 @@ pub fn import_traced_reserving(
     let (parser, dcs, dcs_buf, g0, g1, g2, g3, shift_out, gr_slot, single_shift) =
         read_parser_and_charsets(&mut r)?;
 
-    let (hyperlinks, hyperlink_ids, current_hyperlink) = read_hyperlinks(&mut r, version)?;
+    let (links, current_hyperlink) = read_links(&mut r, version, Links::default())?;
+    let last_link = links.targets.len() as u32;
+    if r.last_link > last_link {
+        // Damaged. Another link would come to have such a number.
+        let rows = primary.all_rows_mut().chain(alternate.all_rows_mut());
+        for cell in rows.flatten() {
+            cell.hyperlink = cell.hyperlink.filter(|&link| link <= last_link);
+        }
+    }
     let (title, title_stack) = read_title_and_stack(&mut r)?;
     let (mut palette, default_fg, default_bg, cursor_color) = read_palette(&mut r)?;
     let kitty_keyboard = read_kitty_keyboard(&mut r)?;
@@ -185,8 +195,7 @@ pub fn import_traced_reserving(
         title,
         cursor_visible,
         parser,
-        hyperlinks,
-        hyperlink_ids,
+        links,
         current_hyperlink,
         selection,
         g0,

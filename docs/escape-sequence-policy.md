@@ -94,6 +94,9 @@ This document specifies Tako's single, authoritative escape sequence policy, enf
 - **Target Verification & Visual Deception Protection (Track E8)**:
   - Tooltip/hover previews show the canonical target URL.
   - If visible text in the terminal resembles a URL that differs from the underlying target URI (e.g. text says `https://trusted.bank.com` but links to `https://evil.com`), the link is flagged as mismatched and requires explicit user confirmation before opening.
+- **Limits**:
+  - A target is at most 64 KiB long, and so is an `id`. The text of a longer link is printed without one.
+  - The links of a terminal take at most 256 MiB. After that, new ones are ignored until enough of the others have left the screen and the scrollback.
 
 ---
 

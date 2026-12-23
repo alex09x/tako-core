@@ -13,6 +13,8 @@ mod events;
 mod graphics;
 mod history_hold;
 mod keyboard;
+mod link_checkpoints;
+mod link_table;
 mod links;
 mod osc_iterm;
 mod osc_protocols;

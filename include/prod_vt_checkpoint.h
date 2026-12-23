@@ -156,9 +156,15 @@ int prod_vt_checkpoint_measure2(ProdVt *vt, uint64_t max_bytes, size_t *out_len)
  * prod_vt_checkpoint_version(); a version this build cannot write fails with
  * PROD_VT_ERR_UNSUPPORTED_VERSION and *out_len 0. Version 2 leaves out what
  * version 3 adds (the host's base colours, which colours a program set, and
+ * all but the first character of a grapheme cluster).
  * Version 3 leaves out what version 4 adds (the shell's command records), so
  * its import knows no commands. Version 4 leaves out what version 5 adds (retained
  * scrollback semantic prompt marks).
+ *
+ * What an older version would refuse or get wrong is not left out: the export
+ * fails with PROD_VT_ERR_INVALID_DATA and *out_len 0. These are more than
+ * 100,000 links (OSC 8) before version 8, and many placements of Kitty graphics
+ * before version 7.
  */
 int prod_vt_checkpoint_export3(ProdVt *vt,
                                uint32_t version,

@@ -263,13 +263,22 @@ impl Grid {
         self.graphemes.insert(extra, wide).unwrap_or(0)
     }
 
+    /// The cells of the screen and of the history, row by row.
+    pub(crate) fn all_rows(&self) -> impl Iterator<Item = &[Cell]> {
+        let rows = self.cells.iter().map(Vec::as_slice);
+        rows.chain(self.scrollback.iter().map(|row| row.cells.as_slice()))
+    }
+
+    pub(crate) fn all_rows_mut(&mut self) -> impl Iterator<Item = &mut [Cell]> {
+        let rows = self.cells.iter_mut().map(Vec::as_mut_slice);
+        rows.chain(self.scrollback.iter_mut().map(|row| &mut row.cells[..]))
+    }
+
     /// Reclaims every table entry no cell of the grid or its scrollback
     /// names.
     fn collect_graphemes(&mut self) {
         let mut live = GraphemeTable::live_set();
-        let rows = self.cells.iter().map(Vec::as_slice);
-        let history = self.scrollback.iter().map(|row| row.cells.as_slice());
-        for cells in rows.chain(history) {
+        for cells in self.all_rows() {
             for cell in cells {
                 let id = cell.grapheme as usize;
                 live[id / 64] |= 1 << (id % 64);

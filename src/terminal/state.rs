@@ -25,6 +25,7 @@ use crate::title_stack::TitleStack;
 
 use super::commands::CommandLog;
 use super::events::{ContextFrame, TerminalEvent};
+use super::links::Links;
 use super::program_status::ProgramStatusTable;
 use super::types::{
     ClipboardPolicy, Cursor, DcsKind, GraphemeWidthMethod, GraphicsPlacement, InFlightOsc99,
@@ -52,13 +53,8 @@ pub struct Terminal {
     pub(crate) title: String,
     pub(crate) cursor_visible: bool,
     pub(crate) parser: Parser,
-    /// Hyperlink table: numeric id (as stamped onto `Cell::hyperlink`) to
-    /// URI. The id is just the index into this `Vec`.
-    pub(crate) hyperlinks: Vec<String>,
-    /// The links that were opened with a name, by that and their target as
-    /// OSC 8 has them: `id=...;uri`. If one is opened again, after plain text
-    /// for example, it is still the same link.
-    pub(crate) hyperlink_ids: HashMap<String, u32>,
+    /// Where the numbers in `Cell::hyperlink` lead.
+    pub(crate) links: Links,
     /// The hyperlink id currently open via OSC 8, if any. Stamped onto
     /// every cell `print()`s while set, mirroring how `cursor.fg`/`bg`/
     /// `attrs` are stamped onto printed cells.
@@ -223,8 +219,7 @@ impl Terminal {
             title: String::new(),
             cursor_visible: true,
             parser: Parser::new(),
-            hyperlinks: Vec::new(),
-            hyperlink_ids: HashMap::new(),
+            links: Links::default(),
             current_hyperlink: None,
             selection: None,
             g0: Charset::Ascii,

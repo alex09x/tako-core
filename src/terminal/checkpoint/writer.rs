@@ -16,6 +16,8 @@ pub struct Writer {
     pub(crate) count: usize,
     pub(crate) limit: usize,
     pub(crate) retain: bool,
+    /// Which number every link of the terminal has here. 0 is none.
+    pub(crate) links: Vec<u32>,
 }
 
 impl Writer {
@@ -26,6 +28,7 @@ impl Writer {
             count: 0,
             limit,
             retain: true,
+            links: Vec::new(),
         }
     }
 
@@ -36,6 +39,7 @@ impl Writer {
             count: 0,
             limit,
             retain: false,
+            links: Vec::new(),
         }
     }
 
@@ -129,7 +133,11 @@ impl Writer {
         if cell.underline_color != Color::Default {
             flags |= 1 << 3;
         }
-        if cell.hyperlink.is_some() {
+        let link = cell
+            .hyperlink
+            .and_then(|link| self.links.get(link as usize));
+        let link = link.copied().filter(|&link| link > 0);
+        if link.is_some() {
             flags |= 1 << 4;
         }
         self.write_u8(flags);
@@ -137,8 +145,8 @@ impl Writer {
         if cell.underline_color != Color::Default {
             self.write_color(cell.underline_color);
         }
-        if let Some(id) = cell.hyperlink {
-            self.write_u32(id);
+        if let Some(link) = link {
+            self.write_u32(link);
         }
     }
 

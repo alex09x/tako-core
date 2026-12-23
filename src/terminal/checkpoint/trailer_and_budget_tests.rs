@@ -13,9 +13,10 @@
 //! holds -- pending events, links -- is counted in its retained cost; and a
 //! refusal says what was wrong.
 
+use super::links::SavedLinks;
 use super::program_status_tests::{craft_v7_with_ps75, valid_record};
 use super::types::CheckpointError;
-use super::{budget::allocation_cost, export, import, retained_cost};
+use super::{budget::allocation_cost, export, import, import_traced, retained_cost};
 use crate::terminal::{ProgramStatusBlockedKind as Kind, ProgramStatusState as State, Terminal};
 
 #[test]
@@ -156,6 +157,35 @@ fn pending_events_and_links_count_in_the_retained_cost() {
     let _ = term.take_events();
 }
 
+/// What an import of this terminal is charged in this version.
+fn cost(term: &Terminal, version: u32) -> u64 {
+    allocation_cost(term, &SavedLinks::of(term, version).0, version)
+}
+
+/// Some of these names are not in version 7, and no cell has the last link.
+#[test]
+fn the_links_of_a_checkpoint_cost_what_its_import_is_charged() {
+    let mut term = Terminal::new(80, 24);
+    for (pairs, uri) in [
+        ("id=x", "a"),
+        ("id=x", "b"),
+        ("tako=1", "c"),
+        ("", "d"),
+        ("id=y", "e"),
+    ] {
+        term.feed(format!("\x1b]8;{pairs};http://{uri}\x07x").as_bytes());
+    }
+    term.feed(b"\x08\x1b]8;;\x07 ");
+    let mut costs = Vec::new();
+    for version in [7, 8] {
+        let checkpoint = term.export_checkpoint_version(version, 0).unwrap();
+        let (_, trace) = import_traced(&checkpoint).unwrap();
+        assert_eq!(trace.allocated, cost(&term, version));
+        costs.push(trace.allocated);
+    }
+    assert!(costs[0] < costs[1], "{costs:?}");
+}
+
 /// A host reads version 7 with a budget for what that version has.
 #[test]
 fn the_keyboard_flags_of_both_screens_count_since_version_8() {
@@ -163,8 +193,8 @@ fn the_keyboard_flags_of_both_screens_count_since_version_8() {
     let mut term = Terminal::new(80, 24);
     term.feed(b"\x1b[>1u\x1b[?1047h");
     assert!(retained_cost(&term) > retained_cost(&plain));
-    assert!(allocation_cost(&term, 8) > allocation_cost(&plain, 8));
-    assert_eq!(allocation_cost(&term, 7), allocation_cost(&plain, 7));
+    assert!(cost(&term, 8) > cost(&plain, 8));
+    assert_eq!(cost(&term, 7), cost(&plain, 7));
 }
 
 /// Nor does it have what came later.

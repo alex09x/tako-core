@@ -16,6 +16,8 @@ pub struct Reader<'a> {
     pub(crate) pos: usize,
     /// Heap bytes this import has committed to so far, across every field.
     pub(crate) alloc: u64,
+    /// The highest number of a link in a cell so far.
+    pub(crate) last_link: u32,
 }
 
 impl<'a> Reader<'a> {
@@ -29,6 +31,7 @@ impl<'a> Reader<'a> {
             data,
             pos: 0,
             alloc: reserved,
+            last_link: 0,
         }
     }
 
@@ -176,7 +179,9 @@ impl<'a> Reader<'a> {
             Color::Default
         };
         let hyperlink = if has_hyperlink {
-            Some(self.read_u32()?)
+            let link = self.read_u32()?;
+            self.last_link = self.last_link.max(link);
+            Some(link)
         } else {
             None
         };

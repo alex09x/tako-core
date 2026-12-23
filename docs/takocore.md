@@ -100,6 +100,9 @@ renderer from the engine (it has neither).
 | Scrollback in a checkpoint | 1,000,000 lines |
 | Checkpoint container | 64 MiB |
 | Memory a checkpoint import may allocate | 512 MiB |
+| Target of a link (OSC 8), and its `id` | 64 KiB each |
+| All links of a terminal | 256 MiB |
+| Links in a checkpoint before version 8 | 100,000 |
 | Extra text in one grapheme cluster | 256 bytes |
 | Shell command records kept (OSC 133) | 10,000, 2 MB of text |
 | Command line kept per command | 512 characters |
@@ -110,8 +113,8 @@ a state whose import would exceed these limits instead of writing it.
 
 **Checkpoints.** A checkpoint holds the whole terminal -- screen, history,
 cursor, modes, in-flight parser state, colours and shell command records --
-in a versioned, checksummed container. This build writes version 4 and reads
-1 to 4; it can also write 2 or 3 for a peer that reads no newer
+in a versioned, checksummed container. This build writes version 8 and reads
+1 to 8; it can also write 2 to 7 for a peer that reads no newer
 (`prod_vt_checkpoint_supports`, `export3`). A newer container than the reader
 knows fails as an unsupported version, never as corruption.
 

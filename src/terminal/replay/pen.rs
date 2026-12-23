@@ -14,7 +14,6 @@
 use super::cells::Drawing;
 use super::style::{sgr_into, style_of};
 use crate::grid::Cell;
-use crate::parser::MAX_OSC_RAW_BYTES;
 use crate::terminal::{ProtectedMode, Terminal};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -42,11 +41,13 @@ pub(super) struct Marks<'t> {
 
 impl<'t> Marks<'t> {
     pub(super) fn new(term: &'t Terminal) -> Self {
-        let named = term.hyperlink_ids.iter().filter_map(|(key, &link)| {
+        let named = term.links.names.iter().filter_map(|(key, named)| {
             // The target follows the name there.
-            let end = key.len().checked_sub(term.hyperlink_uri(link)?.len())?;
+            let end = key
+                .len()
+                .checked_sub(term.hyperlink_uri(named.link)?.len())?;
             let name = key.get(..end).filter(|name| name.starts_with("id="))?;
-            Some((link, name))
+            Some((named.link, name))
         });
         Self {
             term,
@@ -63,18 +64,14 @@ impl<'t> Marks<'t> {
     /// link. The one that is made up has a key of its own, so that no program
     /// can come to use it. Other terminals know only `id`.
     ///
-    /// This is asked for every run, also when there is no room left. Both can
-    /// be very long, so nothing here may take longer because of that.
+    /// This is asked for every run, also when there is no room left, so the
+    /// name of a program is not copied.
     fn name_and_target(&self, link: u32) -> Option<(Cow<'t, str>, &'t str)> {
         let target = self.term.hyperlink_uri(link)?;
         let name = match self.named.get(&link) {
             Some(&name) => Cow::Borrowed(name),
             None => Cow::Owned(format!("id=tako-{link}:tako={link};")),
         };
-        // The destination cuts a command that is longer, and a part of a
-        // target is another one.
-        let fits = |name: &Cow<str>| "8;".len() + name.len() + target.len() <= MAX_OSC_RAW_BYTES;
-        let name = [name, Cow::Borrowed(";")].into_iter().find(fits)?;
         Some((name, target))
     }
 }

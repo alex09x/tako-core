@@ -13,6 +13,7 @@ use super::commands::write_commands;
 use super::encode_graphics::encode_graphics;
 use super::grid::{write_clusters, write_grid};
 use super::host::{shape_code, write_host_config};
+use super::links::SavedLinks;
 use super::saved_cursor::write_saved_cursors;
 use super::types::{CheckpointError, MAX_DIM, MAX_IMPORT_ALLOC_BYTES};
 use super::writer::Writer;
@@ -51,7 +52,14 @@ pub(crate) fn encode(
         ));
     }
 
-    let cost = allocation_cost(term, version);
+    let (links, numbers) = SavedLinks::of(term, version);
+    if !links.can_be_read() {
+        return Err(CheckpointError::InvalidData(
+            "more than 100000 links require checkpoint version 8",
+        ));
+    }
+
+    let cost = allocation_cost(term, &links, version);
     if cost > MAX_IMPORT_ALLOC_BYTES {
         return Err(CheckpointError::TooLarge {
             size: cost,
@@ -64,6 +72,7 @@ pub(crate) fn encode(
     } else {
         Writer::counting(limit as usize)
     };
+    w.links = numbers;
     w.reserve_header();
 
     w.write_u32(cols as u32);
@@ -87,35 +96,7 @@ pub(crate) fn encode(
     encode_modes(&mut w, term, version);
     encode_parser(&mut w, term);
 
-    // Hyperlinks
-    w.write_u32(term.hyperlinks.len() as u32);
-    for h in &term.hyperlinks {
-        w.write_string(h);
-    }
-    // The names of links, without the targets: those are the links'. Version 8
-    // has their keys, too. Before it, every name was the id of a program.
-    let names = term.hyperlink_ids.iter().filter_map(|(named, &link)| {
-        let (name, _) = named.split_once(';')?;
-        let id = || name.strip_prefix("id=");
-        Some((if version >= 8 { name } else { id()? }, link))
-    });
-    let mut names: Vec<(&str, u32)> = names.collect();
-    if version < 8 {
-        // An id had one link there: the first one that a program gave it.
-        names.sort_unstable();
-        names.dedup_by_key(|(id, _)| *id);
-    }
-    w.write_u32(names.len() as u32);
-    for (name, link) in names {
-        w.write_string(name);
-        w.write_u32(link);
-    }
-    if let Some(id) = term.current_hyperlink {
-        w.write_bool(true);
-        w.write_u32(id);
-    } else {
-        w.write_bool(false);
-    }
+    links.write(&mut w);
 
     // Title & Title Stack
     w.write_string(&term.title);
