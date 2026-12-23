@@ -44,6 +44,23 @@ fn test_events_bell_title_clipboard_notify_pwd() {
     assert!(term.take_events().is_empty());
 }
 
+/// A program that ends brings back the title it has put aside. The host learns
+/// of it as of any other.
+#[test]
+fn a_title_that_comes_back_is_an_event() {
+    let mut term = Terminal::new(10, 3);
+    term.feed(b"\x1b]2;shell\x07\x1b[22;2t\x1b]2;editor\x07");
+    term.take_events();
+    term.feed(b"\x1b[23;2t");
+    assert_eq!(
+        term.take_events(),
+        [TerminalEvent::TitleChanged("shell".into())]
+    );
+    // Nothing is left to bring back.
+    term.feed(b"\x1b[23;2t");
+    assert!(term.take_events().is_empty());
+}
+
 #[test]
 fn test_osc10_11_set_and_query_default_colors() {
     let mut term = Terminal::new(10, 3);

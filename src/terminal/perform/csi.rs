@@ -10,6 +10,7 @@
 
 use crate::grid::Cell;
 use crate::parser::Perform;
+use crate::terminal::events::TerminalEvent;
 use crate::terminal::response;
 use crate::terminal::state::Terminal;
 use crate::terminal::types::ProtectedMode;
@@ -256,7 +257,9 @@ pub(crate) fn perform_csi_dispatch(
                 22 => terminal.title_stack.push(&terminal.title),
                 23 => {
                     if let Some(title) = terminal.title_stack.pop() {
+                        let changed = TerminalEvent::TitleChanged(title.clone());
                         terminal.title = title;
+                        terminal.events.push(changed);
                     }
                 }
                 _ => {}
