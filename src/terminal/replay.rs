@@ -18,6 +18,7 @@ use crate::charset::Charset;
 use crate::cursor_style::CursorShape;
 use crate::grid::{Cell, CellAttrs, Color, Grid};
 use crate::modes::MouseTracking;
+use std::ops::Range;
 
 type Style = (Color, Color, CellAttrs, u8, Color);
 
@@ -143,8 +144,8 @@ fn is_blank(cell: &Cell) -> bool {
 }
 
 impl Terminal {
-    /// One line of cells as styled text. `keep_trailing` keeps the blanks at
-    /// the end (a soft-wrapped line needs its full width). A line that
+    /// One row of cells as styled text. `keep_trailing` keeps the blanks at
+    /// the end (a soft-wrapped row needs its full width). A row that
     /// `continues` the one before it is never empty: the destination leaves
     /// that one only with the next character.
     /// `grid` is the screen the cells belong to (it holds their graphemes).
@@ -153,7 +154,6 @@ impl Terminal {
         cells: &[Cell],
         continues: bool,
         keep_trailing: bool,
-        styled: bool,
         out: &mut Vec<u8>,
     ) {
         let end = if keep_trailing {
@@ -169,12 +169,10 @@ impl Terminal {
             if cell.is_wide_spacer {
                 continue;
             }
-            if styled {
-                let style = style_of(cell);
-                if last != Some(style) {
-                    sgr_into(out, style);
-                    last = Some(style);
-                }
+            let style = style_of(cell);
+            if last != Some(style) {
+                sgr_into(out, style);
+                last = Some(style);
             }
             let ch = if cell.char == '\0' { ' ' } else { cell.char };
             if ch.is_ascii() {
@@ -186,57 +184,33 @@ impl Terminal {
                 out.extend_from_slice(grid.grapheme(cell).as_bytes());
             }
         }
-        if styled && last.is_some() {
+        if last.is_some() {
             out.extend_from_slice(b"\x1b[0m");
         }
     }
 
-    /// Scrollback lines, oldest first, soft-wrapped lines joined, each
-    /// logical line ending in CRLF (LF for plain text).
-    fn scrollback_text(grid: &Grid, styled: bool, out: &mut Vec<u8>) {
-        let len = grid.scrollback_len();
-        for i in (0..len).rev() {
-            let Some(line) = grid.scrollback_line(i) else {
-                continue;
-            };
-            let continues = grid.scrollback_line_wrapped(i);
-            // The next (newer) line continues this one: keep its full width.
-            let next_continues = if i == 0 {
-                grid.is_line_wrapped(0)
-            } else {
-                grid.scrollback_line_wrapped(i - 1)
-            };
-            Self::styled_cells(grid, line, continues, next_continues, styled, out);
-            if !next_continues {
-                out.extend_from_slice(if styled { b"\r\n" } else { b"\n" });
+    /// Rows of the history and the screen, counted from the oldest one, with
+    /// a line break between those that do not wrap.
+    fn rows_text(grid: &Grid, rows: Range<usize>, out: &mut Vec<u8>) {
+        for index in rows.clone() {
+            let continues = index > rows.start && grid.retained_row(index).1;
+            if index > rows.start && !continues {
+                out.extend_from_slice(b"\r\n");
             }
+            let (cells, goes_on) = grid.line_part(index);
+            Self::styled_cells(grid, cells, continues, goes_on, out);
         }
     }
 
-    /// The live screen (wherever the viewport is scrolled), rows joined
-    /// unless soft-wrapped.
+    /// The live screen (wherever the viewport is scrolled).
     /// `cursor_row` is where that screen's cursor is: the rows down to it are
     /// written even when blank, so the cursor can be placed there.
-    fn screen_text(grid: &Grid, cursor_row: usize, styled: bool, out: &mut Vec<u8>) {
-        let rows = grid.rows();
-        let last = (0..rows)
-            .rev()
-            .find(|&r| grid.row_cells(r).iter().any(|c| !is_blank(c)))
-            .unwrap_or(0)
-            .max(if styled {
-                cursor_row.min(rows.saturating_sub(1))
-            } else {
-                0
-            });
-        for row in 0..=last.min(rows.saturating_sub(1)) {
-            let continues = row > 0 && grid.is_line_wrapped(row);
-            let next_continues = row + 1 < rows && grid.is_line_wrapped(row + 1);
-            if row > 0 && !continues {
-                out.extend_from_slice(if styled { b"\r\n" } else { b"\n" });
-            }
-            let cells = grid.row_cells(row);
-            Self::styled_cells(grid, cells, continues, next_continues, styled, out);
-        }
+    fn screen_text(grid: &Grid, cursor_row: usize, out: &mut Vec<u8>) {
+        let used = |&row: &usize| grid.row_cells(row).iter().any(|c| !is_blank(c));
+        let last = (0..grid.rows()).rev().find(used).unwrap_or(0);
+        let last = last.max(cursor_row.min(grid.rows().saturating_sub(1)));
+        let first = grid.scrollback_len();
+        Self::rows_text(grid, first..first + last + 1, out);
     }
 
     /// A screen's history then its rows, as a fresh destination screen
@@ -244,15 +218,27 @@ impl Terminal {
     /// keeps them in scrollback on every terminal, an erase only on some),
     /// then the rows are drawn from home.
     fn screen_with_history(grid: &Grid, cursor_row: usize, out: &mut Vec<u8>) {
-        if grid.scrollback_len() > 0 {
-            Self::scrollback_text(grid, true, out);
-            // The last history line ends in CRLF, except when the screen's
-            // first row continues it: then one more line break is needed.
-            let breaks = grid.rows().saturating_sub(1) + usize::from(grid.is_line_wrapped(0));
-            out.extend_from_slice(&b"\r\n".repeat(breaks));
+        let (history, rows) = (grid.scrollback_len(), grid.rows());
+        if history > 0 {
+            // Rows of the screen that continue the last history line are
+            // written with it too: the destination knows them for one line
+            // only if it has wrapped it. If the history keeps some of that
+            // line at another width, it would wrap in other places.
+            let mut line = (0..history).rev().map(|index| grid.retained_row(index));
+            let same_width = loop {
+                match line.next() {
+                    Some((cells, _)) if cells.len() != grid.cols() => break false,
+                    Some((_, true)) => {}
+                    _ => break true,
+                }
+            };
+            let continues = |&row: &usize| same_width && grid.is_line_wrapped(row);
+            let joined = (0..rows).take_while(continues).count();
+            Self::rows_text(grid, 0..history + joined, out);
+            out.extend_from_slice(&b"\r\n".repeat(rows - joined));
             out.extend_from_slice(b"\x1b[H\x1b[0m");
         }
-        Self::screen_text(grid, cursor_row, true, out);
+        Self::screen_text(grid, cursor_row, out);
     }
 
     /// While a full-screen program runs, the shell's screen behind it: its
@@ -503,7 +489,7 @@ impl Terminal {
         }
         if self.active_screen() == ScreenBuffer::Alternate {
             self.write_primary_behind_alternate(&mut out);
-            Self::screen_text(&self.alternate, self.cursor.row, true, &mut out);
+            Self::screen_text(&self.alternate, self.cursor.row, &mut out);
         } else {
             Self::screen_with_history(&self.primary, self.cursor.row, &mut out);
         }

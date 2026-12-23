@@ -50,9 +50,14 @@ fn text_goes_on_after_its_last_character() {
             let mut t = Terminal::new(first, 2);
             t.feed(text.as_bytes());
             t.resize(second, 2);
-            t.resize(last, 2);
-            t.feed(b"x");
-            assert_eq!(lines(&t), [format!("{text}x")], "{first} {second} {last}");
+            // Also in a terminal that was restored in between.
+            let mut restored = Terminal::new(second, 2);
+            restored.feed(&t.replay_state());
+            for t in [&mut t, &mut restored] {
+                t.resize(last, 2);
+                t.feed(b"x");
+                assert_eq!(lines(t), [format!("{text}x")], "{first} {second} {last}");
+            }
         }
     }
 }

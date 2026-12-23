@@ -98,6 +98,25 @@ fn a_blank_row_that_continues_another_keeps_its_place() {
     assert_eq!(text(&replayed(&src)), text(&src));
 }
 
+/// Rows of one line in the history and on the screen stay one line. If the
+/// history has some of it at another width, at least the screen is the same.
+#[test]
+fn a_line_that_begins_in_the_history_comes_back() {
+    let line: Vec<u8> = (b'!'..=b'~').take(70).collect();
+    let mut src = source(20, 3, &line);
+    for cols in [20, 15] {
+        src.resize(cols, 3);
+        let dst = replayed(&src);
+        assert_same(&src, &dst);
+        assert!(dst.viewport_line_wrapped(0), "{cols}");
+    }
+    // With the cursor above the last row the history is left as it is.
+    src.feed(b"\x1b[H");
+    src.resize(20, 3);
+    assert_eq!(src.active_grid().scrollback_line(0).unwrap().len(), 15);
+    assert_same(&src, &replayed(&src));
+}
+
 #[test]
 fn scrollback_comes_back_before_the_screen() {
     let lines: Vec<u8> = (0..12)

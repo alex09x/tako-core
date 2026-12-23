@@ -25,10 +25,11 @@ impl Dice {
     }
 }
 
-/// Prints lines while the size changes, also in the middle of one. Some are
-/// prompts, whose marks have to stay on them.
-#[test]
-fn no_sequence_of_sizes_changes_a_line() {
+/// Prints lines while the size changes, also in the middle of one. With
+/// `restores` a new terminal sometimes goes on with the restored screen.
+/// Otherwise some lines are prompts, whose marks have to stay on them (a
+/// restore does not bring those back).
+fn print_while_resizing(restores: bool) {
     for seed in 1..=30u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let mut t = Terminal::new(80, 24);
@@ -43,7 +44,7 @@ fn no_sequence_of_sizes_changes_a_line() {
             }
             let mut chars = line.char_indices();
             let (at, _) = chars.nth(dice.roll(line.chars().count())).unwrap();
-            let prompt = dice.roll(4) == 0;
+            let prompt = !restores && dice.roll(4) == 0;
             t.feed(b"\r\n");
             if prompt {
                 t.feed(b"\x1b]133;A\x07");
@@ -54,6 +55,15 @@ fn no_sequence_of_sizes_changes_a_line() {
                 let (cols, rows) = (10 + dice.roll(110), 2 + dice.roll(40));
                 t.resize(cols, rows);
                 change = format!(", {cols}x{rows}");
+            }
+            if restores && dice.roll(3) == 0 {
+                let grid = t.active_grid();
+                let mut next = Terminal::new(grid.cols(), grid.rows());
+                next.feed(&t.replay_state());
+                assert_eq!(next.dump_text(), t.dump_text(), "seed {seed}, line {n}");
+                assert_eq!(next.cursor(), t.cursor(), "seed {seed}, line {n}");
+                t = next;
+                change.push_str(", restored");
             }
             t.feed(&line.as_bytes()[at..]);
             if prompt {
@@ -75,4 +85,14 @@ fn no_sequence_of_sizes_changes_a_line() {
             }
         }
     }
+}
+
+#[test]
+fn no_sequence_of_sizes_changes_a_line() {
+    print_while_resizing(false);
+}
+
+#[test]
+fn neither_does_a_restore_between_them() {
+    print_while_resizing(true);
 }

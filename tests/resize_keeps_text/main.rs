@@ -199,13 +199,17 @@ fn a_line_that_begins_in_the_history_stays_one_line() {
 }
 
 /// A wide character that does not fit at the edge leaves a cell empty there.
-/// That is no text in a wider window.
+/// That is no text in a wider window, also after a restore.
 #[test]
 fn the_cell_before_a_wrapped_wide_character_is_no_text() {
     let mut t = Terminal::new(5, 3);
     t.feed("ab\r\nabcd\u{4e16}x\r\nabcd\u{4e16}x".as_bytes());
-    t.resize(10, 5);
-    assert_eq!(t.dump_text(), "ab\nabcd\u{4e16}x\nabcd\u{4e16}x\n\n");
+    let mut restored = Terminal::new(5, 3);
+    restored.feed(&t.replay_state());
+    for t in [&mut t, &mut restored] {
+        t.resize(10, 5);
+        assert_eq!(t.dump_text(), "ab\nabcd\u{4e16}x\nabcd\u{4e16}x\n\n");
+    }
     // Also when the character was in a row of one cell for a time, and the
     // empty cell in the history.
     let mut t = Terminal::new(5, 3);
