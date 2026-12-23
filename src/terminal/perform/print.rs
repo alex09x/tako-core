@@ -33,10 +33,10 @@ impl Terminal {
         if wrap_due && self.modes.autowrap {
             let (hl, _hr) = self.h_margins();
             self.cursor.col = hl;
-            self.line_feed();
-            let dest_row = self.cursor.row;
             if self.h_margins_full() {
-                self.active_grid_mut().set_line_wrapped(dest_row, true);
+                self.wrap_line();
+            } else {
+                self.line_feed();
             }
         }
 
@@ -107,25 +107,11 @@ impl Terminal {
                 self.pending_wrap = true;
                 return;
             }
-            let row = self.cursor.row;
-            let col = self.cursor.col;
             if right_bound + 1 == cols {
-                self.dissolve_wide_pair_at(row, col);
-                let head = Cell {
-                    char: ' ',
-                    is_wide_spacer_head: true,
-                    bg: self.cursor.bg,
-                    hyperlink: self.current_hyperlink,
-                    protected: self.protected_mode != ProtectedMode::Off,
-                    ..Cell::default()
-                };
-                self.active_grid_mut().set(row, col, head);
-            }
-            self.cursor.col = left_home;
-            self.line_feed();
-            let dest_row = self.cursor.row;
-            if right_bound + 1 == cols {
-                self.active_grid_mut().set_line_wrapped(dest_row, true);
+                self.wrap_wide(&cell, left_home);
+            } else {
+                self.cursor.col = left_home;
+                self.line_feed();
             }
             right_bound = hr;
         }
@@ -188,9 +174,7 @@ impl Terminal {
         while offset < bytes.len() {
             if self.pending_wrap {
                 self.cursor.col = 0;
-                self.line_feed();
-                let row = self.cursor.row;
-                self.active_grid_mut().set_line_wrapped(row, true);
+                self.wrap_line();
             }
 
             let row = self.cursor.row;

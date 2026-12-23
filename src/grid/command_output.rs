@@ -82,6 +82,9 @@ impl Grid {
                     gaps |= seen;
                     mixed_below = true;
                 }
+                // Nothing is written there, as in a row inserted since: the
+                // output can go on above it.
+                RowOwner::Empty => mixed_below = false,
                 _ => {
                     mixed_below = false;
                     // The prompt or command line above the output: done.

@@ -80,6 +80,27 @@ impl Terminal {
         true
     }
 
+    /// The wide character `cell` has no room in the last column. It leaves that
+    /// cell empty and goes to the next row, where the line goes on.
+    pub(crate) fn wrap_wide(&mut self, cell: &Cell, left: usize) {
+        let (row, last) = (self.cursor.row, self.active_grid().cols() - 1);
+        self.dissolve_wide_pair_at(row, last);
+        let empty = Cell {
+            char: ' ',
+            is_wide_spacer_head: true,
+            bg: cell.bg,
+            hyperlink: cell.hyperlink,
+            protected: cell.protected,
+            ..Cell::default()
+        };
+        let grid = self.active_grid_mut();
+        grid.set(row, last, empty);
+        // The row below has continued what was here before.
+        grid.set_line_wrapped(row + 1, false);
+        self.cursor.col = left;
+        self.wrap_line();
+    }
+
     pub(crate) fn widen_cluster(&mut self, row: usize, col: usize, cell: Cell) {
         let cols = self.active_grid().cols();
         if cols == 1 {
@@ -93,26 +114,15 @@ impl Terminal {
             if !self.modes.autowrap || right_bound < left + 1 {
                 return;
             }
-            let leftover = if right_bound + 1 == cols {
-                Cell {
-                    char: ' ',
-                    is_wide_spacer_head: true,
-                    bg: cell.bg,
-                    hyperlink: cell.hyperlink,
-                    protected: cell.protected,
-                    ..Cell::default()
-                }
-            } else {
-                self.bce_blank()
-            };
-            self.active_grid_mut().set(row, col, leftover);
-            self.cursor.col = left;
-            self.line_feed();
-            row = self.cursor.row;
-            col = left;
             if right_bound + 1 == cols {
-                self.active_grid_mut().set_line_wrapped(row, true);
+                self.wrap_wide(&cell, left);
+            } else {
+                let blank = self.bce_blank();
+                self.active_grid_mut().set(row, col, blank);
+                self.cursor.col = left;
+                self.line_feed();
             }
+            (row, col) = (self.cursor.row, left);
             right_bound = right;
         }
         self.dissolve_wide_pair_at(row, col);

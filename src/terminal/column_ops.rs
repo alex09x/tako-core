@@ -120,6 +120,23 @@ impl Terminal {
         }
     }
 
+    /// Whole rows are about to move or to go. Those that move together make the
+    /// same lines as before. Each of these is parted from the row above it and
+    /// does not continue that one any more. The cell which that one has left
+    /// empty for a wide character is a blank then.
+    pub(crate) fn end_lines_before(&mut self, rows: &[usize]) {
+        let grid = self.active_grid_mut();
+        for &row in rows {
+            if !grid.is_line_wrapped(row) {
+                continue;
+            }
+            grid.set_line_wrapped(row, false);
+            if let Some(above) = row.checked_sub(1) {
+                grid.clear_spacer_head(above);
+            }
+        }
+    }
+
     /// A spacer head is only meaningful while the row below still starts
     /// with the wide glyph it made room for; otherwise it degrades into an
     /// ordinary blank cell (upstream converts it the same way).
@@ -140,11 +157,12 @@ impl Terminal {
             }
             let grid = self.active_grid();
             let next_starts_wide = row + 1 < rows
+                && grid.is_line_wrapped(row + 1)
                 && grid
                     .get(row + 1, 0)
                     .is_some_and(|c| !c.is_wide_spacer && grid.leaves_gap(c));
-            if !next_starts_wide && let Some(cell) = self.active_grid_mut().get_mut(row, cols - 1) {
-                cell.clear_spacer_head();
+            if !next_starts_wide {
+                self.active_grid_mut().clear_spacer_head(row);
             }
         }
     }

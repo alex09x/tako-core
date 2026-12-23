@@ -113,6 +113,21 @@ fn a_command_by_id_and_output_written_over_is_reported_incomplete() {
     assert!(out.incomplete, "{out:?}");
 }
 
+/// What is written below a blank row is no part of an output above it.
+#[test]
+fn an_output_above_a_blank_row_is_complete() {
+    let mut t = Terminal::new(20, 10);
+    run(&mut t, "first", "one\r\n", Some(0));
+    let (first, _) = t.last_command(10, 1000).unwrap();
+    // The output of the next command begins in the row of its prompt.
+    t.feed(b"\r\n$ next");
+    t.feed(C);
+    t.feed(b"two");
+    assert_eq!(owners(&t)[2..4], [RowOwner::Empty, RowOwner::Mixed]);
+    let (_, out) = t.command(first.id, 10, 1000).unwrap();
+    assert_eq!((out.text.as_str(), out.incomplete), ("one", false));
+}
+
 #[test]
 fn reading_a_few_lines_of_a_long_output_stops_early() {
     let mut t = Terminal::new(30, 10);

@@ -51,7 +51,8 @@ impl Terminal {
                 for r in 0..row {
                     self.active_grid_mut()
                         .fill_cells_respecting(r, 0, cols, blank, respect);
-                    self.active_grid_mut().set_line_wrapped(r, false);
+                    // Nor does the row below go on with what is gone.
+                    self.end_lines_before(&[r, r + 1]);
                 }
                 self.active_grid_mut().fill_cells_respecting(
                     row,
@@ -143,6 +144,9 @@ impl Terminal {
         let region_height = bottom - top + 1;
         let n = n.min(region_height);
         let full_width = self.h_margins_full();
+        if full_width {
+            self.end_lines_before(&[top, bottom + 1 - n, bottom + 1]);
+        }
         self.blank_split_characters(top..=bottom, hl, hr);
         if n < region_height {
             for row in (top..=(bottom - n)).rev() {
@@ -175,12 +179,11 @@ impl Terminal {
                     .set_row_semantic_prompt(row, SemanticPrompt::Unset);
             }
         }
-        if full_width {
-            self.active_grid_mut().set_line_wrapped(bottom, false);
-        } else {
+        if !full_width {
             for row in top..=bottom {
                 self.fix_wide_orphans(row);
             }
+            self.fix_spacer_heads();
         }
         if full_width && self.active == ScreenBuffer::Primary {
             self.remap_screen_rows_down(top, bottom, n);
@@ -207,6 +210,9 @@ impl Terminal {
         let region_height = bottom - top + 1;
         let n = n.min(region_height);
         let full_width = self.h_margins_full();
+        if full_width {
+            self.end_lines_before(&[top, top + n, bottom + 1]);
+        }
         self.blank_split_characters(top..=bottom, hl, hr);
         if n < region_height {
             for row in top..=(bottom - n) {
@@ -242,11 +248,11 @@ impl Terminal {
             for row in top..=bottom {
                 self.fix_wide_orphans(row);
             }
+            self.fix_spacer_heads();
         }
         if full_width && self.active == ScreenBuffer::Primary {
             self.remap_screen_rows_up(top, bottom, n);
         }
-        self.fix_spacer_heads();
     }
 
     pub(crate) fn remap_screen_rows_down(&mut self, top: usize, bottom: usize, n: usize) {

@@ -73,6 +73,23 @@ impl Terminal {
         }
     }
 
+    /// What is printed goes on in the next row, and that one continues this.
+    /// At the bottom of the screen, below a scroll region, there is no next
+    /// row: the rest goes over the beginning of the same one, and that begins
+    /// a line of its own then.
+    pub(crate) fn wrap_line(&mut self) {
+        let before = self.cursor.row;
+        let last = self.active_grid().rows().saturating_sub(1);
+        let scrolls = before == self.scroll_bottom.min(last);
+        self.line_feed();
+        let row = self.cursor.row;
+        let goes_on = scrolls || row > before;
+        self.active_grid_mut().set_line_wrapped(row, goes_on);
+        if !goes_on {
+            self.fix_spacer_heads();
+        }
+    }
+
     pub(crate) fn line_feed(&mut self) {
         self.pending_wrap = false;
         let rows = self.active_grid().rows();
@@ -160,10 +177,15 @@ impl Terminal {
             None
         };
 
-        if top == 0 && full_width {
-            self.active_grid_mut().stash_top_rows(n);
-        }
         if full_width {
+            if top == 0 {
+                // The rows go to the history, and the next one still continues
+                // the last of them.
+                self.end_lines_before(&[bottom + 1]);
+                self.active_grid_mut().stash_top_rows(n);
+            } else {
+                self.end_lines_before(&[top, top + n, bottom + 1]);
+            }
             let blank = self.bce_blank();
             self.active_grid_mut()
                 .scroll_region_up_with_blank(top, bottom, n, blank);
@@ -215,6 +237,9 @@ impl Terminal {
         self.scroll_graphics_region(n, false);
         self.input_start = None;
 
+        if full_width {
+            self.end_lines_before(&[top, bottom + 1 - n, bottom + 1]);
+        }
         self.blank_split_characters(top..=bottom, left, right);
         if n < region_height {
             for row in (top + n..=bottom).rev() {
@@ -251,11 +276,11 @@ impl Terminal {
             for row in top..=bottom {
                 self.fix_wide_orphans(row);
             }
+            self.fix_spacer_heads();
         }
         if full_width && self.active == ScreenBuffer::Primary {
             self.remap_screen_rows_down(top, bottom, n);
         }
-        self.fix_spacer_heads();
         self.refresh_graphics_rows();
     }
 }

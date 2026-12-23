@@ -161,6 +161,22 @@ impl Grid {
         self.mark_dirty(row);
     }
 
+    /// The cell that a wide character has left empty at the end of `row` is a
+    /// blank like any other now. Nothing is written here by that, so the row
+    /// still belongs to the command that has printed it.
+    pub(crate) fn clear_spacer_head(&mut self, row: usize) {
+        if row >= self.rows {
+            return;
+        }
+        let physical = self.phys(row);
+        if let Some(last) = self.cells[physical].last_mut()
+            && last.is_wide_spacer_head
+        {
+            last.clear_spacer_head();
+            self.mark_dirty(row);
+        }
+    }
+
     /// Write a double-width `cell` at `(row, col)` together with its
     /// spacer at `(row, col + 1)`.
     ///
