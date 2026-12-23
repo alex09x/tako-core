@@ -214,6 +214,22 @@ fn a_restore_brings_it_back() {
             "\x1b[2;4r\x1b[?6h\x1b[?69h\x1b[1;5sabc\u{4e16}\x1b[?69l",
         ),
         (
+            "the live cursor behind one that became narrow at a margin",
+            "\x1b[2;1HKEEP\x1b[?69h\x1b[1;5sabcde\x1b7\x1b[?69l\x1b[1;5H\u{231A}\u{FE0E}\x1b[?69h\x1b[1;5s\x1b8",
+        ),
+        (
+            "the live cursor behind one that became wide, then without the mode",
+            "\x1b[2;1HKEEP\x1b[H01234567\u{2764}\u{FE0F}\x1b[?2027l",
+        ),
+        (
+            "the live cursor behind half of a flag",
+            "\x1b[2;1HKEEP\u{1F1FA}\u{1F1F8}\x1b[H012345678\u{1F1F8}\x1b7\x1b[1;9H\u{1F1FA}\x1b8",
+        ),
+        (
+            "the live cursor behind one that has not joined a wide one",
+            "\x1b[2;1HKEEP\u{1F1FA}\u{1F1F8}\x1b[H012345..\u{1F467}\x1b7\x1b[1;7H\u{1F469}\u{200D}\x1b8",
+        ),
+        (
             "the live cursor in another origin mode",
             "\x1b[?69h\x1b[1;5sabcde\x1b7\x1b[?6h\x1b[Habcde\x1b[?69l",
         ),

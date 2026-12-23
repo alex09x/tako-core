@@ -13,6 +13,10 @@ use std::collections::VecDeque;
 use super::grapheme::GraphemeTable;
 use super::types::{Cell, DEFAULT_SCROLLBACK_CAPACITY, Grid, RowOwner, SemanticPrompt};
 
+fn char_is_wide(c: char) -> bool {
+    unicode_width::UnicodeWidthChar::width(c).unwrap_or(1) >= 2
+}
+
 impl Grid {
     /// Create a new grid of `cols` x `rows`, filled with default (blank)
     /// cells, using the default scrollback capacity.
@@ -212,7 +216,19 @@ impl Grid {
         {
             return wide;
         }
-        unicode_width::UnicodeWidthChar::width(cell.char).unwrap_or(1) >= 2
+        char_is_wide(cell.char)
+    }
+
+    /// Whether `cell` was wide until the rest of its cluster came, and is
+    /// narrow now. By then it has had no room in the last column.
+    #[inline]
+    pub(crate) fn is_narrowed(&self, cell: &Cell) -> bool {
+        cell.grapheme != 0 && !self.cell_is_wide(cell) && char_is_wide(cell.char)
+    }
+
+    /// Whether `cell` leaves the last column empty and goes to the next row.
+    pub(crate) fn leaves_gap(&self, cell: &Cell) -> bool {
+        self.cell_is_wide(cell) || self.is_narrowed(cell)
     }
 
     /// The id for a cluster whose codepoints after the base character are

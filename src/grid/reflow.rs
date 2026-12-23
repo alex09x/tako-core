@@ -235,7 +235,7 @@ impl Grid {
         for line in lines {
             let above = out.dropped + out.rows.len();
             let abs_line = |row: usize| (self.history_evicted + first + above + row) as u64;
-            let wrapped = WrappedLine::new(&line.cells, new_cols);
+            let wrapped = WrappedLine::new(self, &line.cells, new_cols);
             // Blanks at the end of a line keep their background, but take no
             // row below its last one, unless something points there.
             let mut used = wrapped.position(line.last_row).0 + 1;

@@ -203,6 +203,47 @@ fn the_cell_before_a_wrapped_wide_character_is_no_text() {
         t.resize(cols, 3);
     }
     assert_eq!(t.dump_text(), "abcd\u{4e16}xy\n\n");
+    // Also for one that a selector made narrow, and in rows that have moved.
+    let mut t = Terminal::new(5, 4);
+    t.feed("abcd\u{231A}\u{FE0E}xy\x1b[T".as_bytes());
+    t.resize(10, 4);
+    assert_eq!(t.dump_text(), "\nabcd\u{231A}\u{FE0E}xy\n\n");
+}
+
+/// Every row ends where it would if the text was printed at that width. A
+/// selector can make a character narrow, but by then it has had no room at the
+/// edge.
+#[test]
+fn a_line_wraps_as_if_it_was_printed() {
+    let text = "ab\u{231A}\u{FE0E}c\u{4e16}d\u{2764}\u{FE0F}\u{231A}\u{FE0E}\u{231A}\u{FE0E}\
+                e\u{1F1FA}\u{1F1F8}fg\u{231A}\u{FE0E}\r\n";
+    let printed = |cols| {
+        let mut t = Terminal::new(cols, 20);
+        t.feed(text.as_bytes());
+        t
+    };
+    let state = |t: &Terminal| {
+        let rows = (0..20).map(|index| row(t, index));
+        let rows: Vec<_> = rows.map(|(cells, wraps)| (cells.to_vec(), wraps)).collect();
+        (rows, t.cursor(), t.pending_wrap())
+    };
+    for from in 1..=20 {
+        for to in 1..=20 {
+            let mut t = printed(from);
+            t.resize(to, 20);
+            let (is, should) = (state(&t), state(&printed(to)));
+            for (index, (is, should)) in is.0.iter().zip(&should.0).enumerate() {
+                assert_eq!(is, should, "{from} to {to}, row {index}");
+            }
+            assert_eq!((is.1, is.2), (should.1, should.2), "{from} to {to}");
+        }
+    }
+    // One that was pushed to the edge has room in a wider window.
+    let mut t = Terminal::new(10, 3);
+    t.feed("0123456\u{231A}\u{FE0E}\x1b[1;8H\x1b[2@\r\nnext".as_bytes());
+    assert_eq!(t.active_grid().row_cells(0)[9].char, '\u{231A}');
+    t.resize(12, 3);
+    assert_eq!(t.dump_text(), "0123456  \u{231A}\u{FE0E}\nnext\n");
 }
 
 /// Without the character it was left for it is a blank like any other.

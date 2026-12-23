@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+use super::cells::Drawing;
 use super::designator;
 use super::style::{sgr_into, style_of};
 use crate::cursor_style::CursorShape;
@@ -102,18 +103,11 @@ fn character_at(grid: &Grid, row: usize, col: usize) -> Option<(usize, usize, &C
     Some((first, last, cell))
 }
 
-/// One cell again, in its own style, with its whole grapheme.
-fn reprint_cell(grid: &Grid, cell: &Cell, out: &mut Vec<u8>) {
-    sgr_into(out, style_of(cell));
-    let ch = if cell.char == '\0' { ' ' } else { cell.char };
-    out.extend_from_slice(ch.encode_utf8(&mut [0u8; 4]).as_bytes());
-    out.extend_from_slice(grid.grapheme(cell).as_bytes());
-}
-
 impl Terminal {
     /// The scroll region, and the cursor with all that belongs to it. The
     /// screen is drawn, and its saved cursor is saved.
-    pub(super) fn write_cursor(&self, out: &mut Vec<u8>) {
+    pub(super) fn write_cursor(&self, drawing: &mut Drawing) {
+        let out = &mut drawing.out;
         let rows = self.active_grid().rows();
         if self.scroll_top != 0 || self.scroll_bottom + 1 != rows {
             out.extend_from_slice(
@@ -125,7 +119,8 @@ impl Terminal {
                 format!("\x1b[{};{}s", self.scroll_left + 1, self.scroll_right + 1).as_bytes(),
             );
         }
-        self.place_cursor(out);
+        self.place_cursor(drawing);
+        let out = &mut drawing.out;
         if !self.modes.autowrap {
             out.extend_from_slice(b"\x1b[?7l");
         }
@@ -153,7 +148,8 @@ impl Terminal {
 
     /// Moves the cursor to its place in the origin mode it has. Nothing that
     /// moves it may follow: a wrap can be due there.
-    fn place_cursor(&self, out: &mut Vec<u8>) {
+    fn place_cursor(&self, drawing: &mut Drawing) {
+        let out = &mut drawing.out;
         let grid = self.active_grid();
         let end_of_row = grid.cols().saturating_sub(1);
         let (left, right) = self.h_margins();
@@ -171,8 +167,12 @@ impl Terminal {
             .flatten()
             .filter(|&(first, ..)| in_reach(first));
         let edge = |first| if first > right { end_of_row } else { right };
+        // One that is narrow by now needed more room when it was printed.
+        let has_room = |cell| end_of_row == 0 || !grid.is_narrowed(cell);
         let is_exact = match character {
-            Some((first, last, cell)) => last == edge(first) && last == col && cell.char != '\0',
+            Some((first, last, cell)) => {
+                last == edge(first) && last == col && cell.char != '\0' && has_room(cell)
+            }
             None => !self.pending_wrap && in_reach(col),
         };
         if !is_exact {
@@ -192,6 +192,7 @@ impl Terminal {
         // is never in the first column.
         let margins = self.modes.left_right_margin_mode;
         let (at, again, margin) = match character {
+            Some((_, last, cell)) if !has_room(cell) => (end_of_row.min(last + 1), None, None),
             Some((first, last, cell)) if last == edge(first) => (first, Some(cell), None),
             Some((first, last, cell)) if !margins && last > 0 => (first, Some(cell), Some(last)),
             Some((_, last, _)) => (end_of_row.min(last + 1), None, None),
@@ -208,10 +209,14 @@ impl Terminal {
             go_to(row, at, out);
         }
         if let Some(cell) = again {
-            reprint_cell(grid, cell, out);
+            sgr_into(out, style_of(cell));
+            let before = at
+                .checked_sub(1)
+                .and_then(|col| character_at(grid, row, col));
+            drawing.character(grid, cell, before.map(|(.., cell)| cell));
         }
         if margin.is_some() {
-            out.extend_from_slice(b"\x1b[?69l");
+            drawing.out.extend_from_slice(b"\x1b[?69l");
         }
     }
 }

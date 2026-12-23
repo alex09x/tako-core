@@ -15,12 +15,11 @@
 
 use super::{GraphemeWidthMethod, ScreenBuffer, Terminal};
 use crate::charset::Charset;
-use crate::grid::{Cell, Color, Grid};
 use crate::modes::MouseTracking;
+use cells::Drawing;
 use cursor::{default_pen, save_cursor};
-use std::ops::Range;
-use style::{is_blank, sgr_into, style_of};
 
+mod cells;
 mod cursor;
 mod style;
 
@@ -34,151 +33,26 @@ fn designator(charset: Charset) -> Option<u8> {
 }
 
 impl Terminal {
-    /// One row of cells as styled text. `keep_trailing` keeps the blanks at
-    /// the end (a soft-wrapped row needs its full width). A row that
-    /// `continues` the one before it is never empty: the destination leaves
-    /// that one only with the next character.
-    /// `grid` is the screen the cells belong to (it holds their graphemes),
-    /// `col` the column of the destination's cursor.
-    fn styled_cells(
-        grid: &Grid,
-        cells: &[Cell],
-        continues: bool,
-        keep_trailing: bool,
-        col: &mut usize,
-        out: &mut Vec<u8>,
-    ) {
-        let end = if keep_trailing {
-            cells.len()
-        } else {
-            cells
-                .iter()
-                .rposition(|c| !is_blank(c) && !c.is_wide_spacer)
-                .map_or(usize::from(continues).min(cells.len()), |i| i + 1)
-        };
-        // Without its second cell in a row of one.
-        let lone = matches!(cells, [wide] if grid.cell_is_wide(wide));
-        let (cols, mut at) = (grid.cols(), *col);
-        let mut last = None;
-        for (index, cell) in cells[..end].iter().enumerate() {
-            if cell.is_wide_spacer {
-                at += 1;
-                continue;
-            }
-            let mut leaves_color = false;
-            if at + 1 >= cols {
-                let second = cells.get(index + 1).is_some_and(|c| c.is_wide_spacer);
-                let width = 1 + usize::from(second || lone);
-                if at + width > cols {
-                    // If the screen has to scroll for the new row, all of it
-                    // gets the background of its first character.
-                    leaves_color = cell.bg != Color::Default && width < cols;
-                    at = 0;
-                }
-            }
-            at += 1;
-            let style = style_of(cell);
-            if last != Some(style) {
-                sgr_into(out, style);
-                last = Some(style);
-            }
-            let ch = if cell.char == '\0' { ' ' } else { cell.char };
-            if ch.is_ascii() {
-                out.push(ch as u8);
-            } else {
-                out.extend_from_slice(ch.encode_utf8(&mut [0u8; 4]).as_bytes());
-            }
-            if cell.grapheme != 0 {
-                out.extend_from_slice(grid.grapheme(cell).as_bytes());
-            }
-            if leaves_color {
-                out.extend_from_slice(b"\x1b[0m\x1b[K");
-                last = None;
-            }
-        }
-        if last.is_some() {
-            out.extend_from_slice(b"\x1b[0m");
-        }
-        *col = at + usize::from(lone);
-    }
-
-    /// Rows of the history and the screen, counted from the oldest one, with
-    /// a line break between those that do not wrap.
-    fn rows_text(grid: &Grid, rows: Range<usize>, out: &mut Vec<u8>) {
-        let mut col = 0;
-        for index in rows.clone() {
-            let continues = index > rows.start && grid.retained_row(index).1;
-            if index > rows.start && !continues {
-                out.extend_from_slice(b"\r\n");
-                col = 0;
-            }
-            let (cells, goes_on) = grid.line_part(index);
-            Self::styled_cells(grid, cells, continues, goes_on, &mut col, out);
-        }
-    }
-
-    /// The live screen (wherever the viewport is scrolled).
-    /// `cursor_row` is where that screen's cursor is: the rows down to it are
-    /// written even when blank, so the cursor can be placed there. So is a
-    /// blank row that continues a line.
-    fn screen_text(grid: &Grid, cursor_row: usize, out: &mut Vec<u8>) {
-        let used = |&row: &usize| {
-            grid.is_line_wrapped(row) || grid.row_cells(row).iter().any(|c| !is_blank(c))
-        };
-        let last = (0..grid.rows()).rev().find(used).unwrap_or(0);
-        let last = last.max(cursor_row.min(grid.rows().saturating_sub(1)));
-        let first = grid.scrollback_len();
-        Self::rows_text(grid, first..first + last + 1, out);
-    }
-
-    /// A screen's history then its rows, as a fresh destination screen
-    /// receives them: the newest history lines are scrolled off (a scroll
-    /// keeps them in scrollback on every terminal, an erase only on some),
-    /// then the rows are drawn from home.
-    fn screen_with_history(grid: &Grid, cursor_row: usize, out: &mut Vec<u8>) {
-        let (history, rows) = (grid.scrollback_len(), grid.rows());
-        if history > 0 {
-            // Rows of the screen that continue the last history line are
-            // written with it too: the destination knows them for one line
-            // only if it has wrapped it. If the history keeps some of that
-            // line at another width, it would wrap in other places.
-            let mut line = (0..history).rev().map(|index| grid.retained_row(index));
-            let same_width = loop {
-                match line.next() {
-                    Some((cells, _)) if cells.len() != grid.cols() => break false,
-                    Some((_, true)) => {}
-                    _ => break true,
-                }
-            };
-            let continues = |&row: &usize| same_width && grid.is_line_wrapped(row);
-            let joined = (0..rows).take_while(continues).count();
-            Self::rows_text(grid, 0..history + joined, out);
-            out.extend_from_slice(&b"\r\n".repeat(rows - joined));
-            out.extend_from_slice(b"\x1b[H\x1b[0m");
-        }
-        Self::screen_text(grid, cursor_row, out);
-    }
-
     /// While a full-screen program runs, the shell's screen behind it: its
     /// history and rows, then the cursor and pen saved on entering the
     /// alternate screen, so leaving it later (1049l) lands where it would
     /// have. Entering with 1049h saves exactly that cursor again.
-    fn write_primary_behind_alternate(&self, out: &mut Vec<u8>) {
+    fn write_primary_behind_alternate(&self, drawing: &mut Drawing) {
         if let Some(saved) = &self.saved_behind {
-            save_cursor(&self.primary, saved, out);
-            Self::screen_with_history(&self.primary, saved.row, out);
-            out.extend_from_slice(b"\x1b8\x1b[?1049h");
-            default_pen(saved, out);
+            save_cursor(&self.primary, saved, &mut drawing.out);
+            drawing.screen_with_history(&self.primary, saved.row);
+            drawing.out.extend_from_slice(b"\x1b8\x1b[?1049h");
+            default_pen(saved, &mut drawing.out);
             if saved.origin_mode {
-                out.extend_from_slice(b"\x1b[?6l");
+                drawing.out.extend_from_slice(b"\x1b[?6l");
             }
         } else {
             // Entered without saving a cursor (47 or 1047): the shell
             // screen comes back, but nothing is saved for leaving.
-            Self::screen_with_history(&self.primary, self.primary.rows().saturating_sub(1), out);
-            out.extend_from_slice(b"\x1b[?1047h");
+            drawing.screen_with_history(&self.primary, self.primary.rows().saturating_sub(1));
+            drawing.out.extend_from_slice(b"\x1b[?1047h");
         }
-        out.extend_from_slice(b"\x1b[H\x1b[0m");
+        drawing.out.extend_from_slice(b"\x1b[H\x1b[0m");
     }
 
     fn write_modes(&self, out: &mut Vec<u8>) {
@@ -283,31 +157,26 @@ impl Terminal {
     pub fn replay_state(&self) -> Vec<u8> {
         let grid = self.active_grid();
         let lines = grid.scrollback_len() + grid.rows();
-        let mut out = Vec::with_capacity(lines * (grid.cols() + 16));
-        self.write_color_overrides(&mut out);
-        // Cluster widths decide where every later cell lands: set them first.
-        let cluster_default = self.grapheme_width_method == GraphemeWidthMethod::Unicode;
-        if self.modes.grapheme_cluster != cluster_default {
-            out.extend_from_slice(if self.modes.grapheme_cluster {
-                b"\x1b[?2027h"
-            } else {
-                b"\x1b[?2027l"
-            });
-        }
+        let clusters = self.grapheme_width_method == GraphemeWidthMethod::Unicode;
+        let out = Vec::with_capacity(lines * (grid.cols() + 16));
+        let mut drawing = Drawing::new(out, clusters);
+        self.write_color_overrides(&mut drawing.out);
         let on_alternate = self.active_screen() == ScreenBuffer::Alternate;
         if on_alternate {
-            self.write_primary_behind_alternate(&mut out);
+            self.write_primary_behind_alternate(&mut drawing);
         }
         if let Some(saved) = &self.cursor.saved {
-            save_cursor(grid, saved, &mut out);
+            save_cursor(grid, saved, &mut drawing.out);
         }
         if on_alternate {
-            Self::screen_text(grid, self.cursor.row, &mut out);
+            drawing.screen(grid, self.cursor.row);
         } else {
-            Self::screen_with_history(grid, self.cursor.row, &mut out);
+            drawing.screen_with_history(grid, self.cursor.row);
         }
-        self.write_modes(&mut out);
-        self.write_cursor(&mut out);
+        self.write_modes(&mut drawing.out);
+        self.write_cursor(&mut drawing);
+        drawing.set_clusters(self.modes.grapheme_cluster);
+        let mut out = drawing.out;
         self.write_charsets(&mut out);
         self.write_pwd(&mut out);
         if !self.title.is_empty() {

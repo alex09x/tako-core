@@ -142,7 +142,7 @@ impl Terminal {
             let next_starts_wide = row + 1 < rows
                 && grid
                     .get(row + 1, 0)
-                    .is_some_and(|c| !c.is_wide_spacer && grid.cell_is_wide(c));
+                    .is_some_and(|c| !c.is_wide_spacer && grid.leaves_gap(c));
             if !next_starts_wide && let Some(cell) = self.active_grid_mut().get_mut(row, cols - 1) {
                 cell.clear_spacer_head();
             }

@@ -17,6 +17,7 @@ pub(super) fn is_blank(cell: &Cell) -> bool {
 
 /// One line wrapped at some width.
 pub(super) struct WrappedLine<'a> {
+    grid: &'a Grid,
     line: &'a [Cell],
     cols: usize,
     /// The cell of the line each row begins with.
@@ -24,26 +25,39 @@ pub(super) struct WrappedLine<'a> {
 }
 
 impl<'a> WrappedLine<'a> {
-    pub(super) fn new(line: &'a [Cell], cols: usize) -> Self {
-        let mut starts = vec![0];
+    pub(super) fn new(grid: &'a Grid, line: &'a [Cell], cols: usize) -> Self {
+        let starts = vec![0];
+        let mut wrapped = Self {
+            grid,
+            line,
+            cols,
+            starts,
+        };
         let mut start = 0;
         loop {
-            let (end, splits) = Self::row_end(line, start, cols);
+            let (end, splits) = wrapped.row_end(start);
             start = end + usize::from(splits && cols == 1);
             if start >= line.len() {
-                return Self { line, cols, starts };
+                return wrapped;
             }
-            starts.push(start);
+            wrapped.starts.push(start);
         }
     }
 
     /// Where the row that begins with cell `start` ends, and whether that is
-    /// inside a wide character. The whole character goes to the next row then.
-    /// In a row of one cell it stays without the second one.
-    fn row_end(line: &[Cell], start: usize, cols: usize) -> (usize, bool) {
-        let end = line.len().min(start + cols);
-        let splits = line.get(end).is_some_and(|cell| cell.is_wide_spacer);
-        (end - usize::from(splits && cols > 1), splits)
+    /// because a wide character has no room at the edge. The whole character
+    /// goes to the next row then, and so does one that was wide when it was
+    /// printed. In a row of one cell it stays without the second one.
+    fn row_end(&self, start: usize) -> (usize, bool) {
+        let end = self.line.len().min(start + self.cols);
+        let is_second = |cell: &Cell| cell.is_wide_spacer;
+        let splits = self.line.get(end).is_some_and(is_second);
+        if self.cols == 1 {
+            return (end, splits);
+        }
+        let is_full = end == start + self.cols;
+        let splits = splits || (is_full && self.grid.is_narrowed(&self.line[end - 1]));
+        (end - usize::from(splits), splits)
     }
 
     /// The row and column of a cell of the line.
@@ -54,7 +68,7 @@ impl<'a> WrappedLine<'a> {
 
     pub(super) fn row(&self, row: usize) -> Vec<Cell> {
         let start = self.starts[row];
-        let (end, splits) = Self::row_end(self.line, start, self.cols);
+        let (end, splits) = self.row_end(start);
         let mut cells = Vec::with_capacity(self.cols);
         cells.extend_from_slice(&self.line[start..end]);
         if splits && self.cols > 1 {
@@ -84,9 +98,9 @@ impl Grid {
         let Some((next, true)) = next else {
             return (cells, false);
         };
-        let wide = next.first().is_some_and(|cell| self.cell_is_wide(cell));
+        let leaves_gap = next.first().is_some_and(|cell| self.leaves_gap(cell));
         match cells.split_last() {
-            Some((last, rest)) if wide && last.is_wide_spacer_head => (rest, true),
+            Some((last, rest)) if leaves_gap && last.is_wide_spacer_head => (rest, true),
             _ => (cells, true),
         }
     }

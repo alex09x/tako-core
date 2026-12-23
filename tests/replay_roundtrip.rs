@@ -256,6 +256,18 @@ fn a_cursor_out_of_reach_changes_nothing_else() {
         // column. Another character would push the last one out there.
         ("\x1b[?69h0123456789\x1b[Z", (0, 8), (0, 9)),
         ("0123456789\x1b[9Z\x1b[4h", (0, 0), (0, 1)),
+        // The text has moved. The character there is narrow by now, but was
+        // wide when it was printed: it has no room at the margin.
+        (
+            "\x1b[2Habcd\u{231A}\u{FE0E}\r\nKEEP\x1b[?69h\x1b[1;5s.....\x1b[S",
+            (0, 4),
+            (0, 5),
+        ),
+        (
+            "\x1b[2Habcd\u{231A}\u{FE0E}\r\nKEEP\x1b[?69h\x1b[1;5s.....\x1b[S\x1b[?69l",
+            (0, 4),
+            (0, 5),
+        ),
     ] {
         let src = source(10, 5, input.as_bytes());
         assert_eq!((src.cursor(), src.pending_wrap()), (cursor, true));
