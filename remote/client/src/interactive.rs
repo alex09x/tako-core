@@ -75,6 +75,9 @@ impl Client {
         }
         result?;
         drop(guard);
+        if place.unheard {
+            eprintln!("tako: detached while the connection was down");
+        }
         if place.dropped > 0 {
             eprintln!(
                 "tako: {} typed bytes were lost with the connection; --resend types them again",
@@ -118,7 +121,8 @@ impl Client {
             };
             failed += 1;
             if !pause(Duration::from_secs(*seconds))? {
-                return Err("detached while the connection was down".into());
+                place.unheard = true;
+                return Ok(());
             }
             client = Client::open_with(host, true, &FEATURES)
                 .ok()

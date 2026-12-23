@@ -172,8 +172,20 @@ impl Client {
                     self.input(eof)?;
                     continue;
                 }
-                if count == 0 || (input[..count] == [DETACH] && (!running || keyboard)) {
-                    self.send(Frame::packet(self.channel, END, &[]))?;
+                let key = input[..count] == [DETACH] && (!running || keyboard);
+                if count == 0 || key {
+                    // The server may know already that this stream is to end.
+                    let told = match leaving {
+                        true => Ok(()),
+                        false => self.send(Frame::packet(self.channel, END, &[])),
+                    };
+                    // The user is gone, whether the server can hear of it or
+                    // not. What a script has typed may have to go out again.
+                    if key {
+                        place.unheard = told.is_err();
+                    } else {
+                        told?;
+                    }
                     return Ok(0);
                 }
                 if !options.view {

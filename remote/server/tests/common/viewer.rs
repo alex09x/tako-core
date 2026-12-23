@@ -7,7 +7,7 @@
 
 //! The command line client that only watches, in a window whose size somebody
 //! changes.
-use super::cli::{client, resize, screen, wait, width};
+use super::cli::{client, listens, resize, screen, server, wait, width};
 use super::peer::Peer;
 use super::*;
 
@@ -113,21 +113,28 @@ fn a_viewer_that_fell_behind_gets_a_new_screen() {
     wait("the last screen", || shown("two") == "the-end");
 }
 
-/// The key that leaves works all the same, though the size never settles.
+/// The key that leaves works all the same, though the size never settles. It
+/// needs no server either: a viewer that starts another one is still there.
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn a_viewer_can_be_left_while_somebody_changes_the_window() {
-    let f = Fixture::new();
-    session(&f);
-    let (mut p, _) = client(&f, &f, "session view one", "on-the-screen");
-    for change in 0..60 {
-        width(&mut p, 60 + change % 2);
-        if change == 20 {
-            p.input(1, &[0x1c]);
+    for alive in [true, false] {
+        let (desk, f) = (Fixture::new(), Fixture::new());
+        session(&f);
+        let (mut p, _) = client(&desk, &f, "session view one", "on-the-screen");
+        let server = server(&f);
+        for change in 0..60 {
+            width(&mut p, 60 + change % 2);
+            match change {
+                10 if !alive => server(libc::SIGKILL),
+                20 => p.input(1, &[0x1c]),
+                _ => {}
+            }
+            std::thread::sleep(Duration::from_millis(30));
         }
-        std::thread::sleep(Duration::from_millis(30));
+        p.output(1, "code=0");
+        assert_eq!(listens(&f), alive);
     }
-    p.output(1, "code=0");
 }
 
 /// The viewer has asked for the end of its stream, to begin anew, when the
@@ -138,14 +145,11 @@ fn a_viewer_that_was_leaving_when_the_server_died_can_be_left() {
     let (desk, f) = (Fixture::new(), Fixture::new());
     session(&f);
     let (mut p, _) = client(&desk, &f, "session view one", "on-the-screen");
-    let status: Value = serde_json::from_str(&f.ok(&["server", "status"])).unwrap();
-    let server = status["pid"].as_i64().unwrap() as i32;
-    // SAFETY: signals to the server that this test has started.
-    let signal = |signal| assert_eq!(unsafe { libc::kill(server, signal) }, 0);
-    signal(libc::SIGSTOP);
+    let server = server(&f);
+    server(libc::SIGSTOP);
     width(&mut p, 70);
     std::thread::sleep(Duration::from_millis(500));
-    signal(libc::SIGKILL);
+    server(libc::SIGKILL);
 
     p.output(1, ASK);
     width(&mut p, 80);

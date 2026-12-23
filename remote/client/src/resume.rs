@@ -35,6 +35,8 @@ pub(crate) struct Place {
     /// It has had another size, and the stream is over because of that: it
     /// needs a new screen.
     pub misfit: bool,
+    /// The user has left, and the server could not be told.
+    pub unheard: bool,
     /// Typed bytes that never reached the program.
     pub dropped: usize,
     /// Empty until the first attach, and without the extensions.

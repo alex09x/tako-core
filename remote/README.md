@@ -110,13 +110,16 @@ extensions, and `enabled` tells what the server turned on. `Client::join`
 runs the interactive attach with `Options`. With `view` the terminal needs the
 session's grid, and `join` asks it for that with `CSI 8 ; rows ; cols t`. Any
 program can print the same, so if yours draws the terminal itself, give the
-client `Callbacks` whose `grid` takes the size. To drive a stream yourself, send
-`session.attach` or `session.view` with `call` and read `event`. Name the
-modes your terminal has in `modes`. The `tako` command cannot know what the
-terminal it runs in has, and sends none. After a
-refused call, `refusal` has the error code. To return with `resume` after the
-terminal was reset, or has changed its size since the last whole screen, pass
-the `outputOffset` 18446744073709551615 and draw the whole screen that comes.
+client `Callbacks` whose `grid` takes the size. `join` returns `Ok` when the
+user leaves, also while the connection is down, and when the session ends.
+
+To drive a stream yourself, send `session.attach` or `session.view` with
+`call` and read `event`. Name the modes your terminal has in `modes`. The
+`tako` command cannot know what the terminal it runs in has, and sends none.
+After a refused call, `refusal` has the error code. To return with `resume`
+after the terminal was reset, or has changed its size since the last whole
+screen, pass the `outputOffset` 18446744073709551615 and draw the whole screen
+that comes.
 
 ## Swift
 

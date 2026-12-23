@@ -94,6 +94,18 @@ pub fn client(desk: &Fixture, f: &Fixture, args: &str, text: &str) -> (Peer, imp
     (p, client)
 }
 
+/// Sends a signal to the running server.
+pub fn server(f: &Fixture) -> impl Fn(i32) + use<> {
+    let status: Value = serde_json::from_str(&f.ok(&["server", "status"])).unwrap();
+    let pid = status["pid"].as_i64().unwrap() as i32;
+    // SAFETY: a signal to the server this test has started.
+    move |signal| assert_eq!(unsafe { libc::kill(pid, signal) }, 0)
+}
+
+pub fn listens(f: &Fixture) -> bool {
+    UnixStream::connect(f.0.join("run/broker.sock")).is_ok()
+}
+
 /// The numbers of whole "tick_N," marks on a screen, in order. A mark may
 /// go on in the next row.
 fn ticks(text: &str) -> Vec<u32> {
@@ -138,7 +150,7 @@ fn a_terminal_resized_without_a_connection_is_drawn_anew() {
     loop {
         f.command(&["server", "stop"]);
         client(libc::SIGSTOP);
-        if UnixStream::connect(f.0.join("run/broker.sock")).is_err() {
+        if !listens(&f) {
             break;
         }
         client(libc::SIGCONT);
@@ -177,6 +189,33 @@ fn a_terminal_resized_before_output_came_is_drawn_anew() {
     assert_eq!((column("one"), column("two")), (Some(79), Some(94)));
     f.ok(&["server", "stop"]);
     wait("the session's screen", || column("two") == Some(79));
+}
+
+/// A client that has seen its server go waits before it tries again. While it
+/// still has output to show, it does not know yet. It can be left either way,
+/// and that is no failure.
+#[test]
+#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
+fn a_client_can_be_left_without_a_server() {
+    for known in [true, false] {
+        let (desk, f) = (Fixture::new(), Fixture::new());
+        let script = "while :; do echo tick; sleep 0.05; done";
+        f.ok(&["session", "create", "one", "--", "/bin/sh", "-c", script]);
+        let (mut p, client) = client(&desk, &f, "session attach one --reconnect", "tick");
+        if !known {
+            client(libc::SIGSTOP);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        server(&f)(libc::SIGKILL);
+        wait("the end of the server", || !listens(&f));
+        p.input(1, &[0x1c]);
+        if !known {
+            p.event(1, "session.accepted");
+            client(libc::SIGCONT);
+        }
+        p.output(1, "code=0");
+        assert!(known || !listens(&f), "it started another server");
+    }
 }
 
 #[test]
