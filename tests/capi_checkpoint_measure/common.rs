@@ -15,17 +15,26 @@ pub use std::os::raw::{c_int, c_void};
 thread_local! {
     static ALLOCATED: Cell<u64> = const { Cell::new(0) };
     static LIVE: Cell<i64> = const { Cell::new(0) };
+    static PEAK: Cell<i64> = const { Cell::new(0) };
     static COUNTING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub struct Counting;
+
+fn add_live(bytes: i64) {
+    let live = LIVE.try_with(|n| {
+        n.set(n.get().saturating_add(bytes));
+        n.get()
+    });
+    let _ = PEAK.try_with(|n| n.set(n.get().max(live.unwrap_or(0))));
+}
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let _ = COUNTING.try_with(|on| {
             if on.get() {
                 let _ = ALLOCATED.try_with(|n| n.set(n.get().saturating_add(layout.size() as u64)));
-                let _ = LIVE.try_with(|n| n.set(n.get().saturating_add(layout.size() as i64)));
+                add_live(layout.size() as i64);
             }
         });
         unsafe { System.alloc(layout) }
@@ -34,7 +43,7 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         let _ = COUNTING.try_with(|on| {
             if on.get() {
-                let _ = LIVE.try_with(|n| n.set(n.get().saturating_sub(layout.size() as i64)));
+                add_live(-(layout.size() as i64));
             }
         });
         unsafe { System.dealloc(ptr, layout) }
@@ -45,8 +54,7 @@ unsafe impl GlobalAlloc for Counting {
             if on.get() {
                 let grown = new_size.saturating_sub(layout.size());
                 let _ = ALLOCATED.try_with(|n| n.set(n.get().saturating_add(grown as u64)));
-                let delta = new_size as i64 - layout.size() as i64;
-                let _ = LIVE.try_with(|n| n.set(n.get().saturating_add(delta)));
+                add_live(new_size as i64 - layout.size() as i64);
             }
         });
         unsafe { System.realloc(ptr, layout, new_size) }
@@ -60,9 +68,18 @@ pub fn bytes_allocated_by<T>(body: impl FnOnce() -> T) -> (T, u64) {
     (out, ALLOCATED.with(|n| n.get()))
 }
 
+/// How far the memory of this thread rose above what it was before.
+pub fn peak_bytes_of<T>(body: impl FnOnce() -> T) -> (T, i64) {
+    arm_counter();
+    let out = body();
+    disarm_counter();
+    (out, PEAK.with(|n| n.get()))
+}
+
 pub fn arm_counter() {
     ALLOCATED.with(|n| n.set(0));
     LIVE.with(|n| n.set(0));
+    PEAK.with(|n| n.set(0));
     COUNTING.with(|on| on.set(true));
 }
 

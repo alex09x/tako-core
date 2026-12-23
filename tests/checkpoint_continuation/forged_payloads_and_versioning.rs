@@ -310,37 +310,14 @@ fn test_cell_size_and_allocation_budget_arithmetic() {
     let mut restored = Terminal::new(1200, 400);
     restored.feed(b"the destination this import replaces");
 
-    // Peak accounting, measured rather than assumed: the destination's own
-    // state is still live while the replacement is decoded, so the peak spans
-    // the staged decode, the wire buffer, and the old state that has not been
-    // dropped yet.
-    let rss_before = peak_rss_bytes();
+    // What this takes at its peak is measured where every allocation is
+    // counted, in tests/capi_checkpoint_measure.
     restored.import_checkpoint(&ckpt).unwrap();
-    let rss_after = peak_rss_bytes();
-    let cells_per_pair = 2 * 1200u64 * 400 * CELL_BYTES;
-    println!(
-        "import peak accounting: payload {} B, decoded cells {} B/pair, \
-         retained old state {} B/pair, process peak RSS {} -> {} B (delta {} B)",
-        ckpt.len(),
-        cells_per_pair,
-        cells_per_pair,
-        rss_before,
-        rss_after,
-        rss_after.saturating_sub(rss_before),
-    );
     assert_eq!(restored.export_checkpoint().unwrap(), ckpt);
     assert!(
         (ckpt.len() as u64) < 1200 * 400 * CELL_BYTES,
         "payload {} bytes vs {} bytes of cells per grid",
         ckpt.len(),
         1200 * 400 * CELL_BYTES
-    );
-    // Two live copies of the pair, plus the payload and decode temporaries.
-    // The bound is what the budget promises, not a hope: nothing in the import
-    // path holds a third copy.
-    assert!(
-        rss_after.saturating_sub(rss_before) < 4 * cells_per_pair,
-        "peak grew by {} B, more than two live copies plus slack",
-        rss_after.saturating_sub(rss_before)
     );
 }

@@ -47,21 +47,6 @@ pub(crate) fn reseal(mut ckpt: Vec<u8>) -> Vec<u8> {
     ckpt
 }
 
-pub(crate) fn peak_rss_bytes() -> u64 {
-    unsafe {
-        let mut usage: libc::rusage = std::mem::zeroed();
-        if libc::getrusage(libc::RUSAGE_SELF, &mut usage) != 0 {
-            return 0;
-        }
-        let raw = usage.ru_maxrss as u64;
-        if cfg!(target_os = "macos") {
-            raw
-        } else {
-            raw * 1024
-        }
-    }
-}
-
 pub(crate) fn as_v1_with_selection(
     v2: &[u8],
     anchor: (u32, u32),

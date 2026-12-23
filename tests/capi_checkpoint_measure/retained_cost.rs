@@ -103,3 +103,27 @@ fn test_retained_cost_counts_the_payloads_of_queued_events() {
         );
     }
 }
+
+/// The state that an import replaces stays until the new one is complete. The
+/// import budget counts on it that nothing holds a third copy.
+#[test]
+fn test_import_decodes_one_copy_besides_the_state_it_replaces() {
+    use tako_core::terminal::Terminal;
+    use tako_core::terminal::checkpoint::CELL_BYTES;
+
+    let mut source = Terminal::new(1200, 400);
+    source.feed(b"large but legal");
+    let checkpoint = source.export_checkpoint().unwrap();
+    let mut replaced = Terminal::new(1200, 400);
+    replaced.feed(b"the destination this import replaces");
+
+    let (imported, peak) = peak_bytes_of(|| replaced.import_checkpoint(&checkpoint));
+    imported.unwrap();
+    assert_eq!(replaced.export_checkpoint().unwrap(), checkpoint);
+
+    let screens = 2 * 1200 * 400 * CELL_BYTES as i64;
+    assert!(
+        (screens..screens + screens / 2).contains(&peak),
+        "importing two screens of {screens} bytes in all took {peak} bytes"
+    );
+}
