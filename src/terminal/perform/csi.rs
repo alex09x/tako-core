@@ -260,10 +260,9 @@ pub(crate) fn perform_csi_dispatch(
                     );
                     terminal.response.push_str(&reply);
                 }
-                21 => {
-                    let reply = format!("\x1b]l{}\x1b\\", terminal.title);
-                    terminal.response.push_str(&reply);
-                }
+                // Not the title itself: a file or another host may have chosen
+                // it, and a shell would read the answer as typed.
+                21 => terminal.response.push_str("\x1b]l\x1b\\"),
                 22 => terminal.title_stack.push(&terminal.title),
                 23 => {
                     if let Some(title) = terminal.title_stack.pop() {

@@ -12,22 +12,6 @@
 
 const OSC_133_A: &[u8] = b"\x1b]133;A";
 
-const TITLE_REPORT: &[u8] = b"\x1b]l";
-
-/// Empties every window title in the terminal's replies (CSI 21 t). The
-/// title is text some program chose, often from a file or another host, and
-/// a shell would read the reply as typed.
-pub fn without_titles(mut replies: Vec<u8>) -> Vec<u8> {
-    let mut from = 0;
-    while let Some(at) = find(&replies[from..], TITLE_REPORT) {
-        from += at + TITLE_REPORT.len();
-        let rest = &replies[from..];
-        let title = memchr(0x1b, rest).unwrap_or(rest.len());
-        replies.drain(from..from + title);
-    }
-    replies
-}
-
 /// The first `byte` in `hay`, through libc's `memchr` (vectorised in every
 /// libc we run on), since output is mostly text with few escapes.
 fn memchr(byte: u8, hay: &[u8]) -> Option<usize> {

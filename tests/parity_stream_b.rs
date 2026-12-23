@@ -69,7 +69,8 @@ fn size_report_no_effect_callback() {
     assert!(t.take_output().is_empty());
 }
 
-/// Upstream test: "size report csi_21_t title"
+/// Upstream test: "size report csi_21_t title". Here the answer has no title,
+/// as a shell would read it as typed.
 #[test]
 fn size_report_csi_21_t_title() {
     let mut t = Terminal::new(80, 24);
@@ -79,7 +80,7 @@ fn size_report_csi_21_t_title() {
 
     // CSI 21 t - report title (no size effect needed)
     t.feed(b"\x1b[21t");
-    assert_eq!(t.take_output(), b"\x1b]lMy Title\x1b\\");
+    assert_eq!(t.take_output(), b"\x1b]l\x1b\\");
 }
 
 /// Upstream test: "enquiry no effect"

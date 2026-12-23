@@ -18,6 +18,7 @@ This document specifies Tako's single, authoritative escape sequence policy, enf
 - **Length Limit**: Titles are truncated to a maximum of 512 bytes.
 - **Sanitization**: All C0 control characters (except tab) and C1 control characters are stripped. Newlines, carriage returns, escape characters (`\x1b`), and backspaces are eliminated to prevent control-sequence injection in window lists and UI dialogs.
 - **Host Behavior**: The host may display the title in the tab bar or window title, but it is treated strictly as untrusted text and never interpreted as markup or shell input.
+- **Reports**: `CSI 21 t` is answered with an empty title. A file or another host may have chosen the title, and a shell would read the answer as typed input.
 
 ---
 

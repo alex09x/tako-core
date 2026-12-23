@@ -12,7 +12,7 @@
 //! needs to show the same comes out.
 
 use super::Daemon;
-use crate::pty_text::{rewrite_prompt_redraw, without_titles};
+use crate::pty_text::rewrite_prompt_redraw;
 use std::borrow::Cow;
 
 /// Program output that the screen has taken.
@@ -30,7 +30,7 @@ impl Daemon {
     pub fn feed<'a>(&mut self, bytes: &'a [u8]) -> Fed<'a> {
         let shown = self.draw(bytes);
         self.unfinished.follow(bytes, self.term.is_at_rest());
-        let replies = without_titles(self.term.take_output());
+        let replies = self.term.take_output();
         let _ = self.term.take_events();
         self.set_pwd();
         self.has_pty_output = true;
