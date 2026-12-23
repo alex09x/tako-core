@@ -139,7 +139,18 @@ This document specifies Tako's single, authoritative escape sequence policy, enf
 
 ---
 
-## 9. Fuzzing and Engine Enforcement
+## 9. Answers of the Terminal
+
+A program reads an answer like typed keys, and a shell would run a command in it.
+
+- `DCS + q` (XTGETTCAP) with a name that is no hex is answered without the name. A name in hex comes back in hex.
+- A Kitty graphics command with an unsupported action, format or compression is refused with a fixed text that does not quote the value.
+- The ID in the answer to `OSC 99` has at most 128 ASCII letters, digits and `_`, `-`, `+`, `.`.
+- Of the control characters only ESC and BEL can be in an answer. The answerback to ENQ is a text of the host and is sent as it is.
+
+---
+
+## 10. Fuzzing and Engine Enforcement
 
 - Every escape sequence implemented by Tako has a corresponding generator in `fuzz/src/streams.rs` (`EscapeToken`) and is continuously exercised under libFuzzer via `fuzz/fuzz_targets/escape_sequences.rs`.
 - Fuzzing verifies that arbitrary, malformed, or boundary-breaking escape sequence payloads:

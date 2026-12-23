@@ -81,8 +81,13 @@ impl ResponseQueue {
     }
 
     /// Push a standard device reply (`DA`, `DSR`, `CPR`, `XTVERSION`, etc.).
+    ///
+    /// The program that runs reads it like typed keys, so of the control
+    /// characters only ESC and BEL, which begin and end a reply, go through.
     pub fn push_str(&mut self, s: &str) {
-        let _ = self.push_classified(TerminalReplyClass::StandardDevice, s.as_bytes());
+        let of_a_reply = |c: &char| !c.is_control() || matches!(c, '\x1b' | '\x07');
+        let reply: String = s.chars().filter(of_a_reply).collect();
+        let _ = self.push_classified(TerminalReplyClass::StandardDevice, reply.as_bytes());
     }
 
     /// Push a classified reply into the FIFO queue. Returns `false` and records
@@ -206,6 +211,14 @@ mod tests {
             xtversion_response("tako-core 0.1.0"),
             "\x1bP>|tako-core 0.1.0\x1b\\"
         );
+    }
+
+    #[test]
+    fn a_reply_has_no_control_characters_but_its_own() {
+        let mut queue = ResponseQueue::new();
+        let controls: String = ('\0'..='\u{9f}').filter(|c| c.is_control()).collect();
+        queue.push_str(&format!("\x1b]l{controls}é漢\x07"));
+        assert_eq!(queue.take(), "\x1b]l\x07\x1bé漢\x07".as_bytes());
     }
 
     #[test]

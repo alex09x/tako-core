@@ -55,7 +55,7 @@ impl GraphicsState {
             'p' => self.display_stored(&cmd),
             'd' => self.delete(&cmd),
             'q' => self.query(&cmd, payload),
-            other => GraphicsResponse::Error(format!("unsupported action a={other}")),
+            _ => GraphicsResponse::Error("unsupported action".to_string()),
         };
 
         if let GraphicsResponse::Query { reply } = &resp {
@@ -76,6 +76,7 @@ impl GraphicsState {
                 GraphicsResponse::Stored { .. } if quiet == 0 && !more => {
                     self.last_reply = Some(format!("\x1b_Gi={id};OK\x1b\\"));
                 }
+                // The text is always one of ours: nothing of the command.
                 GraphicsResponse::Error(msg) if quiet < 2 => {
                     self.last_reply = Some(format!("\x1b_Gi={id};EINVAL:{msg}\x1b\\"));
                 }
@@ -122,15 +123,13 @@ impl GraphicsState {
         let compressed = match cmd.get('o') {
             None => self.pending.get(&key).is_some_and(|p| p.compressed),
             Some("z") => true,
-            Some(other) => {
-                return GraphicsResponse::Error(format!("unsupported compression o={other}"));
-            }
+            Some(_) => return GraphicsResponse::Error("unsupported compression".to_string()),
         };
         let format = match cmd.get('f') {
             None | Some("32") => ImageFormat::Rgba,
             Some("24") => ImageFormat::Rgb,
             Some("100") => ImageFormat::Png,
-            Some(other) => return GraphicsResponse::Error(format!("unsupported format f={other}")),
+            Some(_) => return GraphicsResponse::Error("unsupported format".to_string()),
         };
 
         let explicit_id = match key {

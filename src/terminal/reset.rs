@@ -122,9 +122,10 @@ impl Terminal {
     }
 
     /// XTGETTCAP (`DCS + q <hex names> ST`): report terminfo capabilities.
+    /// A name that is no hex is answered without a name, as xterm does.
     pub(crate) fn xtgettcap(&mut self, req: &[u8]) {
-        fn from_hex(s: &[u8]) -> Option<String> {
-            if !s.len().is_multiple_of(2) || s.is_empty() {
+        fn from_hex(s: &[u8]) -> Option<Vec<u8>> {
+            if !s.len().is_multiple_of(2) {
                 return None;
             }
             let mut out = Vec::with_capacity(s.len() / 2);
@@ -133,44 +134,31 @@ impl Terminal {
                 let lo = (pair[1] as char).to_digit(16)? as u8;
                 out.push(hi << 4 | lo);
             }
-            String::from_utf8(out).ok()
+            Some(out)
         }
-        fn to_hex(s: &str) -> String {
-            s.bytes().map(|b| format!("{:02X}", b)).collect()
+        fn to_hex(s: &[u8]) -> String {
+            s.iter().map(|b| format!("{:02X}", b)).collect()
         }
 
         for name_hex in req.split(|&b| b == b';') {
             let Some(name) = from_hex(name_hex) else {
-                self.response.push_str(&format!(
-                    "\x1bP0+r{}\x1b\\",
-                    String::from_utf8_lossy(name_hex)
-                ));
+                self.response.push_str("\x1bP0+r\x1b\\");
                 continue;
             };
-            let value = match name.as_str() {
-                "TN" | "name" => Some("xterm-256color".to_string()),
-                "Co" | "colors" => Some("256".to_string()),
-                "RGB" => Some("8/8/8".to_string()),
-                "bce" => Some(String::new()),
+            let value = match name.as_slice() {
+                b"TN" | b"name" => Some("xterm-256color"),
+                b"Co" | b"colors" => Some("256"),
+                b"RGB" => Some("8/8/8"),
+                b"bce" => Some(""),
                 _ => None,
             };
-            match value {
-                Some(v) if v.is_empty() => {
-                    self.response
-                        .push_str(&format!("\x1bP1+r{}\x1b\\", to_hex(&name)));
-                }
-                Some(v) => {
-                    self.response.push_str(&format!(
-                        "\x1bP1+r{}={}\x1b\\",
-                        to_hex(&name),
-                        to_hex(&v)
-                    ));
-                }
-                None => {
-                    self.response
-                        .push_str(&format!("\x1bP0+r{}\x1b\\", to_hex(&name)));
-                }
-            }
+            let name = to_hex(&name);
+            let reply = match value {
+                Some("") => format!("\x1bP1+r{name}\x1b\\"),
+                Some(v) => format!("\x1bP1+r{name}={}\x1b\\", to_hex(v.as_bytes())),
+                None => format!("\x1bP0+r{name}\x1b\\"),
+            };
+            self.response.push_str(&reply);
         }
     }
 

@@ -9,6 +9,7 @@
  */
 
 use crate::graphics::GraphicsResponse;
+use crate::response::TerminalReplyClass;
 
 use super::super::events::TerminalEvent;
 use super::super::state::Terminal;
@@ -30,8 +31,10 @@ impl Terminal {
             0x0E => self.shift_out = true,
             0x0F => self.shift_out = false,
             0x05 => {
-                let s = self.answerback.clone();
-                self.response.push_str(&s);
+                // The host's own text, which may end with a line end.
+                let class = TerminalReplyClass::StandardDevice;
+                self.response
+                    .push_classified(class, self.answerback.as_bytes());
             }
             0x07 => self.events.push(TerminalEvent::Bell),
             _ => {}
