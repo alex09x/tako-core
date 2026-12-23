@@ -45,10 +45,10 @@ pub(crate) struct Marks<'a> {
 }
 
 impl Marks<'_> {
-    pub(super) fn on_screen(self, grid: &Grid) -> Self {
+    pub(super) fn map(self, place: impl Fn(CursorAt) -> CursorAt) -> Self {
         Self {
-            cursor: self.cursor.map(|at| grid.cursor_on_screen(at)),
-            saved: self.saved.map(|at| grid.cursor_on_screen(at)),
+            cursor: self.cursor.map(&place),
+            saved: self.saved.map(&place),
             ..self
         }
     }
@@ -80,17 +80,21 @@ impl Grid {
     pub(crate) fn cursor_on_screen(&self, at: CursorAt) -> CursorAt {
         let row = at.row.min(self.rows - 1);
         let col = at.col.min(self.cols - 1);
-        let (part, _) = self.line_part(self.scrollback.len() + row);
-        if at.wrap_due && col >= part.len() {
-            // No text ends in this cell: a wide character had no room there.
-            // The next character goes where that one is.
+        CursorAt { row, col, ..at }
+    }
+
+    /// The place in the text. A wrap can be due in a cell where none ends: a
+    /// wide character had no room there. The next one goes where that one is.
+    pub(crate) fn cursor_in_text(&self, at: CursorAt) -> CursorAt {
+        let (part, _) = self.line_part(self.scrollback.len() + at.row);
+        if at.wrap_due && at.col >= part.len() {
             return CursorAt {
-                row: row + 1,
+                row: at.row + 1,
                 col: 0,
                 wrap_due: false,
             };
         }
-        CursorAt { row, col, ..at }
+        at
     }
 
     /// Both cursors on the screen after a resize that took them to rows

@@ -63,6 +63,19 @@ fn a_taller_window_brings_back_rows_of_its_width() {
     assert_eq!(t.dump_text(), "b\nc\nd\ne\nf\n");
 }
 
+/// The next character replaces the one at the cursor, also where a wide one
+/// had no room.
+#[test]
+fn a_cursor_before_a_wide_character_stays_in_its_row() {
+    for (cols, rows, screen) in [(10, 5, "012345678X\n\u{4e16}"), (6, 4, "01234X\n\u{4e16}")] {
+        let mut t = without_autowrap("0123456789\x1b7\x1b[H012345678\u{4e16}\x1b8");
+        t.resize(cols, rows);
+        t.feed(b"X\x1b8");
+        assert_eq!(t.plain_string(), screen, "{cols}x{rows}");
+        assert_eq!(t.cursor(), (0, cols - 1), "{cols}x{rows}");
+    }
+}
+
 /// Only the screen of that program is cut. What it was drawn over is wrapped.
 #[test]
 fn text_is_cut_at_the_edge() {

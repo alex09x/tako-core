@@ -228,7 +228,8 @@ impl Terminal {
             );
         }
         let grid = self.active_grid();
-        let CursorAt { row, col, wrap_due } = grid.cursor_on_screen(self.cursor_at());
+        let CursorAt { row, col, wrap_due } =
+            grid.cursor_in_text(grid.cursor_on_screen(self.cursor_at()));
         let reprint = wrap_due
             .then(|| pending_wrap_cell(grid, row, col))
             .flatten();

@@ -25,7 +25,7 @@ impl Grid {
         new_rows: usize,
         marks: Marks<'_>,
     ) -> Moved {
-        let marks = marks.on_screen(self);
+        let marks = marks.map(|at| self.cursor_on_screen(at));
         // Rows that go to the history take all of their text with them.
         let shorter = new_rows < self.rows;
         if !shorter {

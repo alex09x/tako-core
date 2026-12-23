@@ -214,6 +214,14 @@ fn a_saved_cursor_away_from_the_text() {
             (0, 4),
             "0123X",
         ),
+        // At the same width it stays where it is.
+        (
+            (5, 3),
+            "01234\x1b7\x1b[H0123\u{4e16}",
+            (5, 4),
+            (0, 4),
+            "0123\nX",
+        ),
         // Its row went to the history.
         ((10, 3), "ab\x1b7\r\nc\r\nd", (10, 1), (0, 2), "d X"),
         ((10, 3), "ab\x1b7\r\nc\r\nd", (12, 1), (0, 2), "d X"),

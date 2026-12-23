@@ -72,7 +72,8 @@ impl Grid {
     ) -> Moved {
         let new_cols = new_cols.max(1);
         let new_rows = new_rows.max(1);
-        let marks = marks.on_screen(self);
+        let on_screen = marks.map(|at| self.cursor_on_screen(at));
+        let marks = on_screen.map(|at| self.cursor_in_text(at));
 
         // Upstream grows the active area into adjacent history when the cursor
         // is at the bottom, so rows archived by a transient one-row
@@ -86,7 +87,7 @@ impl Grid {
         // The history keeps every row at the width it was printed at.
         let mut widths = (history - taken..history).map(|index| self.retained_row(index).0.len());
         if new_cols == self.cols && widths.all(|width| width == new_cols) {
-            return self.resize_rows_only(new_rows, marks);
+            return self.resize_rows_only(new_rows, on_screen);
         }
 
         let most = self.scrollback_limit().saturating_add(new_rows);
