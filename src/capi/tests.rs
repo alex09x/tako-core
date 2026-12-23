@@ -208,15 +208,63 @@ fn ansi_render_keeps_an_accent_on_a_space() {
     prod_vt_free(vt);
 }
 
-/// Blanks at the end of a row are left out with the colours they have.
+/// A wrap can be due above other text, at a margin, or behind a back tab. A
+/// snapshot keeps the one at the end of its text.
+#[test]
+fn a_snapshot_puts_the_cursor_where_it_is() {
+    let place = |data: &[u8]| {
+        let vt = prod_vt_new(10, 4, 100);
+        prod_vt_write(vt, data.as_ptr(), data.len());
+        let (x, y, visible) = (0, 0, 0);
+        let mut cursor = ProdVtCursor { x, y, visible };
+        assert_eq!(prod_vt_cursor_state(vt, &mut cursor), 1);
+        let snapshot = unsafe { take(|o, l| prod_vt_snapshot_ansi_v2(vt, o, l)) };
+        prod_vt_free(vt);
+        ((cursor.y, cursor.x), snapshot.unwrap())
+    };
+    let after_next = |data: &[u8]| place(&[data, b"x"].concat()).0;
+    for (program, next) in [
+        ("abcdefghij", (1, 1)),
+        ("abcdefgh\u{4e16}", (1, 1)),
+        // Blanks at the end of a row are left out.
+        ("abc       ", (1, 1)),
+        ("\x1b[4;1H          ", (3, 1)),
+        ("abc      \x1b[41m ", (1, 1)),
+        ("abcdefghij\x1b[10G", (0, 9)),
+        ("\r\n\r\nbelow\x1b[Habcdefghij", (0, 9)),
+        ("abcdefghij\x1b[Z", (0, 9)),
+        ("\x1b[?69h\x1b[1;4s\x1b[Habcd", (0, 4)),
+        // The history is off the screen before its rows are written.
+        ("old\r\n\r\n\r\n\r\n\x1b[Habcdefghij", (1, 1)),
+        ("old\r\n\r\n\r\n\r\n\x1b[Habc       ", (1, 1)),
+        ("1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[2;3H\x1b[J", (1, 3)),
+        (
+            "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9\x1b[2J\x1b[H",
+            (0, 1),
+        ),
+    ] {
+        let (at, snapshot) = place(program.as_bytes());
+        assert_eq!(place(&snapshot), (at, snapshot.clone()), "{program:?}");
+        assert_eq!(after_next(&snapshot), next, "{program:?}");
+    }
+}
+
+/// Blanks at the end of a row are left out with the colours they have, if
+/// nothing of them is seen.
 #[test]
 fn ansi_render_leaves_out_blanks_of_any_colour() {
-    let vt = prod_vt_new(20, 1, 100);
-    let data = b"x\x1b[31m \x1b[32m ";
-    prod_vt_write(vt, data.as_ptr(), data.len());
-    let ansi = unsafe { take(|o, l| prod_vt_viewport_ansi(vt, o, l)) }.unwrap();
-    assert_eq!(String::from_utf8(ansi).unwrap(), "\x1b[0mx\x1b[0m");
-    prod_vt_free(vt);
+    for (data, row) in [
+        ("x\x1b[31m \x1b[32m ", ""),
+        ("x\x1b[41m \x1b[0m ", "\x1b[0;41m "),
+        ("x\x1b[4m \x1b[0m ", "\x1b[0;4m "),
+    ] {
+        let vt = prod_vt_new(20, 1, 100);
+        prod_vt_write(vt, data.as_ptr(), data.len());
+        let ansi = unsafe { take(|o, l| prod_vt_viewport_ansi(vt, o, l)) }.unwrap();
+        let row = format!("\x1b[0mx{row}\x1b[0m");
+        assert_eq!(String::from_utf8(ansi).unwrap(), row);
+        prod_vt_free(vt);
+    }
 }
 
 #[test]
@@ -278,4 +326,23 @@ fn snapshot_includes_scrollback() {
     assert!(s.contains("one"), "scrollback must be included: {:?}", s);
     assert!(s.contains("three"), "{:?}", s);
     prod_vt_free(vt);
+}
+
+/// As many line feeds as take the history off the screen, and none without it.
+#[test]
+fn a_snapshot_begins_with_the_history() {
+    let two = "\x1b[0mtwo\x1b[0m\r\n";
+    for (data, snapshot) in [
+        ("two\r\n3", format!("{two}\x1b[0m3\x1b[0m\x1b[2;2H")),
+        (
+            "one\r\ntwo\r\n3",
+            format!("one\r\n\n\x1b[H{two}\x1b[0m3\x1b[0m\x1b[2;2H"),
+        ),
+    ] {
+        let vt = prod_vt_new(5, 2, 100);
+        prod_vt_write(vt, data.as_ptr(), data.len());
+        let bytes = unsafe { take(|o, l| prod_vt_snapshot_ansi_v2(vt, o, l)) };
+        assert_eq!(String::from_utf8(bytes.unwrap()).unwrap(), snapshot);
+        prod_vt_free(vt);
+    }
 }

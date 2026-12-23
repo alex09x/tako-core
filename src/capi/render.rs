@@ -8,8 +8,14 @@
  * SPDX-License-Identifier: MIT
  */
 
-use crate::grid::{CellAttrs, Color};
+use crate::grid::{Cell, CellAttrs, Color};
 use crate::terminal::Terminal;
+
+/// Nothing is seen of this cell. At the end of a row such cells are left out.
+pub(super) fn is_blank(cell: &Cell) -> bool {
+    let is_empty = cell.is_space() && !cell.is_wide_spacer;
+    is_empty && cell.attrs.is_empty() && cell.bg == Color::Default
+}
 
 /// Render one row as ANSI: SGR runs plus the row's text.
 pub(crate) fn row_ansi(term: &Terminal, row: usize, out: &mut Vec<u8>) {
@@ -32,8 +38,7 @@ pub(crate) fn row_ansi(term: &Terminal, row: usize, out: &mut Vec<u8>) {
         let mut buf = [0u8; 4];
         line.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
         line.extend_from_slice(term.active_grid().grapheme(cell).as_bytes());
-        let is_blank = cell.is_space() && cell.attrs.is_empty() && cell.bg == Color::Default;
-        if !is_blank {
+        if !is_blank(cell) {
             end = line.len();
         }
     }

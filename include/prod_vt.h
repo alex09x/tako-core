@@ -91,7 +91,9 @@ int prod_vt_viewport_ansi(ProdVt *vt, uint8_t **out, size_t *out_len);
 /* History as text, then the styled screen. */
 int prod_vt_snapshot_ansi(ProdVt *vt, uint8_t **out, size_t *out_len);
 /* Like prod_vt_snapshot_ansi, without trailing blank rows and ending with
- * the cursor's position. For restoring the whole state, use a checkpoint. */
+ * the cursor's position. A history is followed by the line feeds that take it
+ * off a screen of this size, and by CSI H. For restoring the whole state, use
+ * a checkpoint. */
 int prod_vt_snapshot_ansi_v2(ProdVt *vt, uint8_t **out, size_t *out_len);
 int prod_vt_title(ProdVt *vt, uint8_t **out, size_t *out_len);
 
