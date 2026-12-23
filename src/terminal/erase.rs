@@ -129,6 +129,7 @@ impl Terminal {
         let region_height = bottom - top + 1;
         let n = n.min(region_height);
         let full_width = self.h_margins_full();
+        self.blank_split_characters(top..=bottom, hl, hr);
         if n < region_height {
             for row in (top..=(bottom - n)).rev() {
                 for col in hl..=hr {
@@ -192,6 +193,7 @@ impl Terminal {
         let region_height = bottom - top + 1;
         let n = n.min(region_height);
         let full_width = self.h_margins_full();
+        self.blank_split_characters(top..=bottom, hl, hr);
         if n < region_height {
             for row in top..=(bottom - n) {
                 for col in hl..=hr {

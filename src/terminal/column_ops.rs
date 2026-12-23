@@ -8,6 +8,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+use std::ops::RangeInclusive;
+
 use crate::grid::Cell;
 
 use super::state::Terminal;
@@ -33,8 +35,9 @@ impl Terminal {
         let start = self.cursor.col;
         let n = n.min(hr + 1 - start);
         let blank = self.bce_blank();
+        self.blank_split_characters(top..=bottom, start, hr);
         for row in top..=bottom {
-            for col in (start..=hr.saturating_sub(n)).rev() {
+            for col in (start..hr + 1 - n).rev() {
                 let cell = self
                     .active_grid()
                     .get(row, col)
@@ -69,6 +72,7 @@ impl Terminal {
         let start = self.cursor.col;
         let n = n.min(hr + 1 - start);
         let blank = self.bce_blank();
+        self.blank_split_characters(top..=bottom, start, hr);
         for row in top..=bottom {
             for col in start..=hr {
                 let cell = if col + n <= hr {
@@ -145,6 +149,24 @@ impl Terminal {
         }
     }
 
+    /// The cells from column `left` to `right` are about to move. A wide
+    /// character with only one half among them becomes blank. The other half
+    /// would stay, and could join the half of another character.
+    pub(crate) fn blank_split_characters(
+        &mut self,
+        rows: RangeInclusive<usize>,
+        left: usize,
+        right: usize,
+    ) {
+        let grid = self.active_grid_mut();
+        for (row, col) in rows.flat_map(|row| [(row, left), (row, right + 1)]) {
+            if grid.get(row, col).is_some_and(|cell| cell.is_wide_spacer) {
+                grid.set(row, col, Cell::default());
+                grid.set(row, col.saturating_sub(1), Cell::default());
+            }
+        }
+    }
+
     /// Repair wide-pair invariants on `row` after a horizontal shift: a
     /// wide head (width >= 2 char) must be followed by its spacer, and a
     /// spacer must follow a wide head -- any orphaned half becomes a blank.
@@ -197,7 +219,7 @@ impl Terminal {
         }
         let row = self.cursor.row;
         let start = self.cursor.col.min(cols - 1);
-        self.dissolve_wide_pair_at(row, start);
+        self.blank_split_characters(row..=row, start, hr);
         let end = hr + 1;
         let n = n.min(end - start);
         if n == 0 {
@@ -232,7 +254,7 @@ impl Terminal {
         }
         let row = self.cursor.row;
         let start = self.cursor.col.min(cols - 1);
-        self.dissolve_wide_pair_at(row, start);
+        self.blank_split_characters(row..=row, start, hr);
         let end = hr + 1;
         let n = n.min(end - start);
         if n == 0 {

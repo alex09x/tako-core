@@ -304,6 +304,7 @@ impl Terminal {
             }
             return;
         }
+        self.blank_split_characters(top..=bottom, left, right);
         if n < region_height {
             for row in top..=(bottom - n) {
                 for col in left..=right {
@@ -344,6 +345,7 @@ impl Terminal {
         self.scroll_graphics_region(n, false);
         self.input_start = None;
 
+        self.blank_split_characters(top..=bottom, left, right);
         if n < region_height {
             for row in (top + n..=bottom).rev() {
                 for col in left..=right {
