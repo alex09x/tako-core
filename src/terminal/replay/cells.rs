@@ -37,18 +37,20 @@ struct Place<'a> {
 /// What is written so far, and how the destination takes the next character.
 pub(super) struct Drawing {
     pub(super) out: Vec<u8>,
-    /// Mode 2027 there: characters join by the rules of Unicode.
-    clusters: bool,
+    /// Mode 2027 there: characters join by the rules of Unicode. It is not
+    /// known at first, since every host has its own default.
+    clusters: Option<bool>,
 }
 
 impl Drawing {
-    pub(super) fn new(out: Vec<u8>, clusters: bool) -> Self {
+    pub(super) fn new(out: Vec<u8>) -> Self {
+        let clusters = None;
         Self { out, clusters }
     }
 
     pub(super) fn set_clusters(&mut self, on: bool) {
-        if self.clusters != on {
-            self.clusters = on;
+        if self.clusters != Some(on) {
+            self.clusters = Some(on);
             let mode = if on { b"\x1b[?2027h" } else { b"\x1b[?2027l" };
             self.out.extend_from_slice(mode);
         }
@@ -71,7 +73,7 @@ impl Drawing {
     fn cluster(&mut self, grid: &Grid, cell: &Cell, before: Option<&Cell>) {
         let (base, extra) = (shown(cell), grid.grapheme(cell));
         let joins = |it: &Cell| continues_cluster(shown(it), grid.grapheme(it), base);
-        if self.clusters && before.is_some_and(joins) {
+        if self.clusters != Some(false) && before.is_some_and(joins) {
             self.set_clusters(false);
         }
         self.push(base.encode_utf8(&mut [0; 4]));

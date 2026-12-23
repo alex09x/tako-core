@@ -284,7 +284,7 @@ fn a_character_is_as_wide_as_it_was_printed() {
     assert_eq!(restored("narrow", t), [&narrow, "next"]);
 }
 
-/// Only where it must be. The terminal can have it off by default as well.
+/// It is set once, and changed only where it must be.
 #[test]
 fn the_mode_is_changed_for_a_character() {
     let text = format!("{FAMILY}{FLAG}{HEART}{THUMB}{WATCH}\u{4e16}q\u{0323}");
@@ -292,26 +292,42 @@ fn the_mode_is_changed_for_a_character() {
         let bytes = String::from_utf8(t.replay_state()).unwrap();
         bytes.matches("\x1b[?2027").count()
     };
-    let t = terminal(30, &text);
-    assert_eq!(count(&t), 0);
+    for text in ["", "abc", &text] {
+        assert_eq!(count(&terminal(30, text)), 1);
+    }
     // For the skin tone, and the family after it.
     let apart = format!("\x1b[3G\u{1F3FD}\x1b[1G\u{1F44D}\x1b[5G{FAMILY}");
     let t = terminal(30, &apart);
     assert_eq!(count(&t), 2);
     let first = format!("\u{1F44D}<\u{1F3FD}<{FAMILY}<");
     assert_eq!(restored("apart", t), [first, String::new()]);
-    // On all the time, but not by default.
-    let legacy = || {
-        let mut t = Terminal::new(30, 5);
-        t.set_grapheme_width_method(GraphemeWidthMethod::Legacy);
-        t
-    };
-    let mut t = legacy();
-    t.feed(format!("\x1b[?2027h{text}").as_bytes());
-    let mut next = legacy();
-    next.feed(&t.replay_state());
-    assert_eq!((rows(&next), cells(&next)), (rows(&t), cells(&t)));
-    assert_eq!((count(&t), next.cursor()), (1, t.cursor()));
+}
+
+/// The two terminals can have different settings for it.
+#[test]
+fn the_other_host_has_another_default() {
+    use GraphemeWidthMethod::{Legacy, Unicode};
+    let text = format!("{HEART}x{FLAG}{WATCH}x");
+    for (from, to) in [(Unicode, Legacy), (Legacy, Unicode), (Legacy, Legacy)] {
+        for begin in ["", "abc", &text, &format!("\x1b[?2027h{text}")] {
+            let [mut t, mut next] = [from, to].map(|method| {
+                let mut t = Terminal::new(30, 5);
+                t.set_grapheme_width_method(method);
+                t
+            });
+            t.feed(begin.as_bytes());
+            next.feed(&t.replay_state());
+            // What comes next is printed alike as well.
+            for more in ["", &text] {
+                let state = |t: &mut Terminal| {
+                    t.feed(format!("{more}\x1b[?2027$p").as_bytes());
+                    (rows(t), cells(t), t.cursor(), t.take_output())
+                };
+                let (is, should) = (state(&mut next), state(&mut t));
+                assert_eq!(is, should, "{from:?} to {to:?}: {begin:?} {more:?}");
+            }
+        }
+    }
 }
 
 /// Halves of a flag, or a hand and a skin tone, that never met.

@@ -13,7 +13,7 @@
 //! cursor, title, working directory). A session runtime sends them to a
 //! client that attaches to a running session.
 
-use super::{GraphemeWidthMethod, ScreenBuffer, Terminal};
+use super::{ScreenBuffer, Terminal};
 use crate::charset::Charset;
 use crate::modes::MouseTracking;
 use cells::Drawing;
@@ -157,9 +157,7 @@ impl Terminal {
     pub fn replay_state(&self) -> Vec<u8> {
         let grid = self.active_grid();
         let lines = grid.scrollback_len() + grid.rows();
-        let clusters = self.grapheme_width_method == GraphemeWidthMethod::Unicode;
-        let out = Vec::with_capacity(lines * (grid.cols() + 16));
-        let mut drawing = Drawing::new(out, clusters);
+        let mut drawing = Drawing::new(Vec::with_capacity(lines * (grid.cols() + 16)));
         self.write_color_overrides(&mut drawing.out);
         let on_alternate = self.active_screen() == ScreenBuffer::Alternate;
         if on_alternate {
