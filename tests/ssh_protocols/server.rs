@@ -30,7 +30,9 @@ pub struct TestServer {
 
 impl TestServer {
     /// Starts a server. `host_key_type` is an `ssh-keygen -t` name;
-    /// `extra_config` lets a test pin ciphers, MACs or kex algorithms.
+    /// `extra_config` lets a test pin ciphers, MACs or kex algorithms. A
+    /// connection gets the real shell of whoever runs the tests, so what is
+    /// typed there is kept out of their history.
     pub fn start(host_key_type: &str, client_key_type: &str, extra_config: &str) -> Option<Self> {
         if !Path::new(SSHD).exists() {
             return None;
@@ -48,6 +50,8 @@ impl TestServer {
         keygen(host_key_type, &dir.join("host_key"))?;
         keygen(client_key_type, &dir.join("client"))?;
         std::fs::copy(dir.join("client.pub"), dir.join("authorized_keys")).ok()?;
+        // Without a file of its own zsh asks its questions for new users.
+        std::fs::write(dir.join(".zshrc"), "").ok()?;
 
         // `free_port` has an unavoidable bind/drop/spawn handoff: sshd cannot
         // inherit the probe listener. Without serialising just this startup
@@ -81,6 +85,7 @@ impl TestServer {
                  UsePAM no\n\
                  StrictModes no\n\
                  PidFile {dir}/sshd.pid\n\
+                 SetEnv HISTFILE=/dev/null ZDOTDIR={dir} fish_history=\n\
                  LogLevel ERROR\n\
                  {extra_config}\n",
                 dir = dir.display()
