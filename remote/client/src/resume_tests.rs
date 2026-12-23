@@ -24,8 +24,11 @@ fn typing() -> Place {
     let mut p = Place::new(&json!("id"), &json!({"inputWindow":8}));
     assert!(!p.look(shape(80, 0), false));
     let first = reply("full", "1", false, "40");
+    // Until something was drawn there is nothing to throw away.
+    assert_eq!(p.begin(&first, true), Start::Clear);
     assert_eq!(p.begin(&first, true), Start::Clear);
     assert!(p.again().is_empty() && !p.ready);
+    p.drawn = true;
     p.shown(5000);
     p.start(&json!({"offset":"100"}));
     p.shown(10);

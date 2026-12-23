@@ -62,6 +62,9 @@ mod files;
 #[path = "common/viewer.rs"]
 mod viewer;
 
+#[path = "common/leave.rs"]
+mod leave;
+
 impl Fixture {
     fn new() -> Self {
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

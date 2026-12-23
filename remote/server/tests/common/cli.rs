@@ -73,15 +73,27 @@ fn attach_one(f: &Fixture, text: &str) -> (Peer, impl Fn(i32) + use<>) {
 }
 
 /// The same for `tako ARGS`, in a terminal that can be on another server than
-/// the session. The exit code is on its screen in the end.
+/// the session. It has colors, a mode and keyboard flags of its own. In the end
+/// the exit code is on its screen, and then a tab, a line feed and a move to
+/// the left of the first column, each with a character behind it. `args` can
+/// have more for the shell to run: `args ; after` or `before ; args ; after`.
 pub fn client(desk: &Fixture, f: &Fixture, args: &str, text: &str) -> (Peer, impl Fn(i32) + use<>) {
     let (dir, pid) = (f.0.display(), f.0.join("pid"));
     let own = format!(
         "echo $$ > {}; export TAKO_SERVER_DIR={dir}/run",
         pid.display()
     );
+    let [before, args, then] = match args.split(" ; ").collect::<Vec<_>>()[..] {
+        [args] => [":", args, ":"],
+        [args, then] => [":", args, then],
+        [before, args, then] => [before, args, then],
+        _ => panic!("{args}"),
+    };
     let start = format!("/bin/sh -c '{own}; exec {dir}/tako {args}'");
-    let script = format!("read go; {start}; echo \"code=$?\"; sleep 60");
+    let own = "\\033]10;#abcdef\\007\\033]4;2;#fedcba\\007\\033[?2004h\\033[>8u";
+    let end = "printf \"code=$code\\t|\\n|\\r\\033[D+\\r\\n\"";
+    let end = format!("code=$?; {then}; stty -onlcr; {end}; sleep 60");
+    let script = format!("printf '{own}'; read go; {before}; {start}; {end}");
     desk.ok(&["session", "create", "two", "--", "/bin/sh", "-c", &script]);
     let mut p = terminal(desk, 80);
     p.input(1, b"\n");

@@ -82,7 +82,7 @@ impl Client {
             self.aim(place, &attached);
             held = Some(first);
         } else {
-            show(&mut stdout, first)?;
+            show(&mut stdout, place, first)?;
         }
         // The end is asked for: the terminal has had another size.
         let mut leaving = false;
@@ -98,7 +98,7 @@ impl Client {
                 // Until then nobody listens to the server, which can wait.
                 heard = Instant::now();
                 if place.fit.step(&mut stdout, Shape::now(), heard)? {
-                    show(&mut stdout, first)?;
+                    show(&mut stdout, place, first)?;
                     held = None;
                 }
             }
@@ -141,7 +141,7 @@ impl Client {
                     Event::End(_) => return self.ended(&end),
                     _ if leaving => {}
                     Event::Output(data) => {
-                        show(&mut stdout, &data)?;
+                        show(&mut stdout, place, &data)?;
                         place.shown(data.len());
                     }
                     Event::Resize => resize = true,
@@ -157,7 +157,7 @@ impl Client {
                             self.aim(place, &notice["params"]);
                             held = Some(RESET);
                         }
-                        Some("session.restore") => show(&mut stdout, RESET)?,
+                        Some("session.restore") => show(&mut stdout, place, RESET)?,
                         _ => {}
                     },
                 }
@@ -183,6 +183,7 @@ impl Client {
                     // The user is gone, whether the server can hear of it or
                     // not. What a script has typed may have to go out again.
                     if key {
+                        place.left = true;
                         place.unheard = told.is_err();
                     } else {
                         told?;
@@ -255,6 +256,8 @@ impl Client {
     }
 }
 
-fn show(out: &mut impl Write, data: &[u8]) -> Result<()> {
+fn show(out: &mut impl Write, place: &mut Place, data: &[u8]) -> Result<()> {
+    place.drawn |= !data.is_empty();
+    place.traces.follow(data);
     out.write_all(data).and_then(|_| out.flush()).map_err(error)
 }

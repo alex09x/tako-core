@@ -7,6 +7,7 @@
 
 //! The user's own terminal joined to a session: attach, view and run.
 use super::client::{Client, FEATURES};
+use super::leave::give_back;
 use super::relay::LEASE;
 use super::resume::Place;
 use super::terminal::{Raw, pause};
@@ -73,6 +74,7 @@ impl Client {
         if options.view {
             (callbacks.grid)(None);
         }
+        give_back(&place, result.is_err());
         result?;
         drop(guard);
         if place.unheard {
@@ -121,7 +123,7 @@ impl Client {
             };
             failed += 1;
             if !pause(Duration::from_secs(*seconds))? {
-                place.unheard = true;
+                (place.left, place.unheard) = (true, true);
                 return Ok(());
             }
             client = Client::open_with(host, true, &FEATURES)
@@ -182,8 +184,9 @@ impl Client {
         let params = json!({"name":name,"identity":identity});
         let _guard = Raw::enter()?;
         let mut place = Place::default();
-        self.interact("session.attach", params, &mut place, Options::default())
-            .map(|_| ())
+        let result = self.interact("session.attach", params, &mut place, Options::default());
+        give_back(&place, result.is_err());
+        result.map(|_| ())
     }
 
     pub fn run_program(&mut self, mut params: Value) -> Result<u8> {
@@ -197,6 +200,8 @@ impl Client {
             params["accepted"] = json!(true);
             place = Place::new(&Value::Null, &self.hello["limits"]);
         }
-        self.interact("session.run", params, &mut place, Options::default())
+        let result = self.interact("session.run", params, &mut place, Options::default());
+        give_back(&place, result.is_err());
+        result
     }
 }

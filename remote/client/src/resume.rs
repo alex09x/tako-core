@@ -9,6 +9,7 @@
 //! back after a lost connection without a gap and without typing twice.
 use super::fit::Fit;
 use super::terminal::Shape;
+use super::traces::Traces;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
@@ -35,10 +36,16 @@ pub(crate) struct Place {
     /// It has had another size, and the stream is over because of that: it
     /// needs a new screen.
     pub misfit: bool,
-    /// The user has left, and the server could not be told.
+    /// The user has left with the key for it.
+    pub left: bool,
+    /// The server could not be told of that.
     pub unheard: bool,
     /// Typed bytes that never reached the program.
     pub dropped: usize,
+    /// The terminal has got output of the session, over this connection or
+    /// before.
+    pub drawn: bool,
+    pub traces: Traces,
     /// Empty until the first attach, and without the extensions.
     epoch: String,
     /// The output byte the client expects next.
@@ -49,8 +56,6 @@ pub(crate) struct Place {
     shape: Shape,
     /// A takeover has been asked for.
     asked: bool,
-    /// An earlier connection has drawn something.
-    drawn: bool,
     /// Sent and not reported as accepted; tracked only with a window.
     waiting: VecDeque<u8>,
     accepted: u64,
@@ -110,7 +115,7 @@ impl Place {
         }
         self.whole = reply["restore"] == "delta";
         self.settle(reply, resend);
-        match std::mem::replace(&mut self.drawn, true) {
+        match self.drawn {
             _ if self.whole => Start::Keep,
             true => Start::Reset,
             false if self.ready => Start::Keep,
