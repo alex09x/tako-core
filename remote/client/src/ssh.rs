@@ -7,6 +7,7 @@
 
 //! The SSH process that carries a connection to another host.
 use super::wire::Result;
+use std::ffi::{OsStr, OsString};
 use std::process::Command;
 
 pub fn host_ok(host: &str) -> bool {
@@ -18,11 +19,26 @@ pub fn host_ok(host: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"@_-.:".contains(&c))
 }
 
+/// Never one that the user's PATH finds. The tests put a stand-in here, which
+/// no release looks for.
+fn program() -> OsString {
+    #[cfg(debug_assertions)]
+    if let Some(program) = std::env::var_os("TAKO_TEST_SSH") {
+        return program;
+    }
+    "/usr/bin/ssh".into()
+}
+
 pub fn ssh(host: &str) -> Result<Command> {
+    command(host, true)
+}
+
+/// One that never `asks` fails where it would need the user.
+pub(crate) fn command(host: &str, asks: bool) -> Result<Command> {
     if !host_ok(host) {
         return Err("expected an SSH host or user@host".into());
     }
-    let mut ssh = Command::new("/usr/bin/ssh");
+    let mut ssh = Command::new(program());
     if let Some(port) = std::env::var_os("TAKO_REMOTE_PORT") {
         let port = port
             .to_str()
@@ -31,10 +47,10 @@ pub fn ssh(host: &str) -> Result<Command> {
             .ok_or("invalid SSH port")?;
         ssh.arg("-p").arg(port.to_string());
     }
-    if std::env::var_os("TAKO_REMOTE_BATCH").is_some() {
+    if !asks || std::env::var_os("TAKO_REMOTE_BATCH").is_some() {
         ssh.args(["-o", "BatchMode=yes"]);
     }
-    if std::env::var_os("TAKO_REMOTE_SHARE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+    if std::env::var_os("TAKO_REMOTE_SHARE").as_deref() == Some(OsStr::new("1")) {
         // %C covers resolved user, host and port. Keep distinct SSH aliases
         // separate even if they currently resolve to the same endpoint.
         use sha2::{Digest, Sha256};

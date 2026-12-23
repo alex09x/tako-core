@@ -36,7 +36,10 @@ impl Client {
     ) -> Result<u8> {
         let result = self.relay(method, params, place, options);
         let _ = self.stream.set_read_timeout(REPLY_LIMIT);
-        result
+        result.map_err(|e| match self.lost {
+            true => format!("the connection is lost: {e}"),
+            false => e,
+        })
     }
 
     fn relay(
@@ -65,6 +68,7 @@ impl Client {
             let name = attached["attached"].as_str().unwrap_or("");
             eprintln!("Session {name} (Ctrl+\\ to detach)");
         }
+        self.showing(true);
         (self.callbacks.signal)(&attached["signal"]);
         wait_forever(&self.stream);
         let _guard = if running { Some(Raw::enter()?) } else { None };

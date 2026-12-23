@@ -65,6 +65,9 @@ mod viewer;
 #[path = "common/leave.rs"]
 mod leave;
 
+#[path = "common/lost.rs"]
+mod lost;
+
 impl Fixture {
     fn new() -> Self {
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -96,6 +99,7 @@ impl Fixture {
         Command::new(self.0.join("tako"))
             .env("TAKO_SERVER_DIR", self.0.join("run"))
             .env("ZMX_DIR", "/nonexistent")
+            .env("TAKO_TEST_SSH", self.0.join("ssh"))
             .args(args)
             .current_dir(&self.0)
             .output()
@@ -111,7 +115,12 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        for name in ["one", "two"] {
+        // No program of a test goes on after it, however the test has ended.
+        let list = self.command(&["--json", "session", "list"]).stdout;
+        let list: Value = serde_json::from_slice(&list).unwrap_or_default();
+        let listed = list["result"].as_array().into_iter().flatten();
+        let listed = listed.filter_map(|session| session["name"].as_str());
+        for name in ["one", "two"].into_iter().chain(listed) {
             self.command(&["session", "close", name]);
         }
         self.command(&["server", "stop"]);

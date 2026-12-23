@@ -240,6 +240,11 @@ impl Traces {
         }
     }
 
+    /// A screen that the program has to itself is shown.
+    pub(crate) fn on_alternate(&self) -> bool {
+        self.now.alternate.is_some()
+    }
+
     /// What brings the terminal back. After a failure (`stays`) the screen of
     /// the program is still shown.
     pub(crate) fn undo(&self, stays: bool) -> String {

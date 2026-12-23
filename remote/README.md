@@ -32,11 +32,16 @@ tako remote attach HOST NAME --reconnect            # come back after a lost con
 tako remote create HOST NAME --retain 3600,screen -- make test
 ```
 
-`--reconnect` waits 1, 2, 4, 8 and 16 seconds between tries and prints
-nothing meanwhile, because the screen usually continues where it stopped.
-Ctrl+\ or Ctrl+C gives up. Keys that had not reached the program are
-reported at the end; add `--resend` to have them typed again. A session or
-host with an older version gets the plain attach.
+`--reconnect` waits 1, 2, 4, 8 and 16 seconds between tries. After a short
+break the screen continues where it stopped. After three seconds a line below
+the picture says that the connection is lost. Ctrl+\ or Ctrl+C gives up at any
+time. ssh cannot ask for a password in these tries, so a login that needs one
+ends them. Keys that had not reached the program are reported at the end; add
+`--resend` to have them typed again. A session or host with an older version
+gets the plain attach.
+
+While a session is shown, messages of ssh do not get into the picture. If the
+connection fails for good, the last one is part of the error.
 
 `--retain` keeps the exit status for that many seconds after the program
 ends, and with `,screen` also the last screen. `tako session info-live NAME`

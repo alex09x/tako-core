@@ -15,7 +15,7 @@ use super::peer::Peer;
 use super::*;
 
 /// What a new client gets of the terminal, with `text` on it.
-fn restored(desk: &Fixture, text: &str) -> String {
+pub fn restored(desk: &Fixture, text: &str) -> String {
     let mut late = Peer::new(desk);
     let info = late.ok(0, "session.info", json!({"name":"two"}));
     let params = json!({"name":"two","sessionId":info["sessionId"]});
@@ -37,7 +37,7 @@ enum End {
 
 /// What the program turns on, on the shell's screen and on its own.
 const SHELL: &str = "\\033[3g\\033[20h\\033[?45;1045h\\033[>3u\\033[>2u\\033[?1049h";
-const FULL: &str = "\\033[?1000;1006;2004h\\033[>1u\\033[?25l\\033[5 q\\033[4;9r\\033[2;1H";
+const FULL: &str = "\\033[?1000;1006;2004h\\033[>1u\\033[?25l\\033[5 q\\033[4;9r\\033[12;1H";
 /// What shows that in a terminal.
 const MARKS: [&str; 12] = [
     "[3g", "[20h", "?45h", "?1045h", "[>3u", "[>2u", "?1000h", "?2004h", "[>1u", "?25l", "[5 q",
@@ -210,12 +210,13 @@ fn the_screen_that_was_shown_before_the_session_stays() {
     }
 }
 
-/// Whoever had the session can see what was on the screen.
+/// Whoever had the session can see what was on the screen. The client's message
+/// and what the shell prints then have pushed it up.
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn a_failure_leaves_the_last_picture() {
     let (screen, state) = after("attach one", "", End::Takeover);
-    assert!(screen[1].starts_with("full-screen"), "{screen:?}");
+    assert!(screen[7].starts_with("full-screen"), "{screen:?}");
     only_its_own(&state);
 }
 

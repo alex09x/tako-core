@@ -52,14 +52,15 @@ jobs:
         run: |
           mitts fmt --all --check
           mitts clippy --locked --workspace --all-targets -- -D warnings
-          mitts test --locked --workspace --release --lib --bins
+          mitts test --locked --workspace --lib --bins
       - name: Test the server with the session runtime from this checkout
         run: |
           mitts build --locked -p tako-session
           export TAKO_TEST_SESSION="$PWD/target/debug/tako-session"
-          mitts test --locked --release --manifest-path remote/Cargo.toml -p tako-server --test remote_sessions -- --ignored
+          # Not a release: that one starts no stand-in for ssh.
+          mitts test --locked --manifest-path remote/Cargo.toml -p tako-server --test remote_sessions -- --ignored
           if [ "$RUNNER_OS" = macOS ]; then
-            export TAKO_TEST_SERVER="$PWD/remote/target/release/tako-server"
+            export TAKO_TEST_SERVER="$PWD/remote/target/debug/tako-server"
             swift test --package-path remote --filter ClientTests
           fi
       - name: Format and lint the engine

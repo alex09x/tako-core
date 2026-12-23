@@ -80,7 +80,7 @@ fn attach_one(f: &Fixture, text: &str) -> (Peer, impl Fn(i32) + use<>) {
 pub fn client(desk: &Fixture, f: &Fixture, args: &str, text: &str) -> (Peer, impl Fn(i32) + use<>) {
     let (dir, pid) = (f.0.display(), f.0.join("pid"));
     let own = format!(
-        "echo $$ > {}; export TAKO_SERVER_DIR={dir}/run",
+        "echo $$ > {}; export TAKO_SERVER_DIR={dir}/run TAKO_TEST_SSH={dir}/ssh",
         pid.display()
     );
     let [before, args, then] = match args.split(" ; ").collect::<Vec<_>>()[..] {

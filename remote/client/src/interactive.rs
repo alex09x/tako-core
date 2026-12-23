@@ -6,18 +6,15 @@
 // SPDX-License-Identifier: MIT
 
 //! The user's own terminal joined to a session: attach, view and run.
-use super::client::{Client, FEATURES};
+use super::client::Client;
 use super::leave::give_back;
 use super::relay::LEASE;
 use super::resume::Place;
-use super::terminal::{Raw, pause};
+use super::retry::Retry;
+use super::terminal::Raw;
 use super::wire::*;
 use serde_json::{Value, json};
 use std::time::Duration;
-
-/// Together longer than the lease, so a place held by a connection that is
-/// already dead comes free while the client still tries.
-const RETRY: [u64; 5] = [1, 2, 4, 8, 16];
 
 #[derive(Clone, Copy, Default)]
 pub struct Options {
@@ -99,36 +96,31 @@ impl Client {
         options: Options,
     ) -> Result<()> {
         let callbacks = self.callbacks;
-        let mut client = Some(self);
-        let mut failed = 0;
+        let mut next = Ok(self);
+        let mut retry = Retry::default();
         loop {
-            let failure = match client.take() {
-                Some(mut c) => match c.join_once(name, place, options) {
+            let failure = match next {
+                Ok(mut c) => match c.join_once(name, place, options) {
                     Ok(_) if std::mem::take(&mut place.misfit) => {
-                        client = Some(c);
+                        next = Ok(c);
                         continue;
                     }
                     Ok(_) => return Ok(()),
                     Err(e) if !options.reconnect => return Err(e),
-                    Err(e) if c.lost || (failed > 0 && c.refusal["retriable"] == true) => e,
+                    Err(e) if c.lost || (retry.count > 0 && c.refusal["retriable"] == true) => e,
                     Err(e) => return Err(e),
                 },
-                None => "cannot reach the server".into(),
+                Err(e) => e,
             };
             if std::mem::take(&mut place.joined) {
-                failed = 0;
+                retry = Retry::default();
             }
-            let Some(seconds) = RETRY.get(failed) else {
-                return Err(failure);
-            };
-            failed += 1;
-            if !pause(Duration::from_secs(*seconds))? {
+            let open = || Self::again(host);
+            let Some(opened) = retry.next(place, failure, open)? else {
                 (place.left, place.unheard) = (true, true);
                 return Ok(());
-            }
-            client = Client::open_with(host, true, &FEATURES)
-                .ok()
-                .map(|c| c.with_callbacks(callbacks));
+            };
+            next = opened.map(|c| c.with_callbacks(callbacks));
         }
     }
 
@@ -186,6 +178,7 @@ impl Client {
         let mut place = Place::default();
         let result = self.interact("session.attach", params, &mut place, Options::default());
         give_back(&place, result.is_err());
+        self.showing(false);
         result.map(|_| ())
     }
 
@@ -202,6 +195,7 @@ impl Client {
         }
         let result = self.interact("session.run", params, &mut place, Options::default());
         give_back(&place, result.is_err());
+        self.showing(false);
         result
     }
 }

@@ -6,12 +6,12 @@
 // SPDX-License-Identifier: MIT
 
 use super::fit::Grid;
-use super::ssh::ssh;
-use super::{local, wire::*};
+use super::open::Carrier;
+use super::wire::*;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::os::{fd::OwnedFd, unix::net::UnixStream};
-use std::process::{Child, Stdio};
+use std::io;
+use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 /// Everything a client may ask a newer server to turn on.
@@ -37,7 +37,7 @@ pub(crate) fn like_here(mut params: Value) -> Value {
     params
 }
 
-pub(super) const REPLY_LIMIT: Option<Duration> = Some(Duration::from_secs(60));
+pub(crate) const REPLY_LIMIT: Option<Duration> = Some(Duration::from_secs(60));
 
 /// What the program around a client is told besides the output.
 #[derive(Clone, Copy)]
@@ -62,7 +62,7 @@ impl Default for Callbacks {
 
 pub struct Client {
     pub(crate) stream: UnixStream,
-    child: Option<Child>,
+    pub(crate) carrier: Option<Carrier>,
     id: u64,
     pub(crate) channel: u32,
     pub(crate) attached: bool,
@@ -95,18 +95,14 @@ mod output_tests;
 impl Drop for Client {
     fn drop(&mut self) {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
-        if let Some(child) = &mut self.child {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
     }
 }
 
 impl Client {
-    fn over(stream: UnixStream, child: Option<Child>) -> Self {
+    pub(crate) fn over(stream: UnixStream, carrier: Option<Carrier>) -> Self {
         Self {
             stream,
-            child,
+            carrier,
             id: 0,
             channel: 0,
             attached: false,
@@ -145,44 +141,6 @@ impl Client {
         self.call("session.create", like_here(params))
     }
 
-    /// A connection with the original TRP 1 behaviour.
-    pub fn open(host: Option<&str>, start: bool) -> Result<Self> {
-        Self::open_with(host, start, &[])
-    }
-
-    /// Offers `features`; `enabled` tells which of them the server turned
-    /// on. Offering none is the original exchange, byte for byte.
-    pub fn open_with(host: Option<&str>, start: bool, features: &[&str]) -> Result<Self> {
-        let (stream, child) = if let Some(host) = host {
-            let (a, b) = UnixStream::pair().map_err(error)?;
-            let input = OwnedFd::from(b.try_clone().map_err(error)?);
-            let output = OwnedFd::from(b);
-            let child = ssh(host)?
-                .arg("exec \"$HOME/.local/bin/tako\" server connect")
-                .stdin(Stdio::from(input))
-                .stdout(Stdio::from(output))
-                .spawn()
-                .map_err(error)?;
-            (a, Some(child))
-        } else {
-            (local::connect(start)?, None)
-        };
-        stream.set_read_timeout(REPLY_LIMIT).map_err(error)?;
-        stream
-            .set_write_timeout(Some(Duration::from_secs(15)))
-            .map_err(error)?;
-        let mut c = Self::over(stream, child);
-        let mut offer = json!({"version":VERSION});
-        if !features.is_empty() {
-            offer["features"] = json!(features);
-        }
-        c.hello = c.call("hello", offer)?;
-        if c.hello["version"] != VERSION {
-            return Err("unsupported TRP version".into());
-        }
-        Ok(c)
-    }
-
     pub fn enabled(&self, feature: &str) -> bool {
         let enabled = self.hello["enabled"].as_array();
         enabled.is_some_and(|v| v.iter().any(|f| f == feature))
@@ -196,20 +154,33 @@ impl Client {
     }
 
     pub(crate) fn send(&mut self, frame: Frame) -> Result<()> {
-        frame.write(&mut self.stream).map_err(|e| {
-            self.lost = true;
-            error(e)
-        })
+        frame.write(&mut self.stream).map_err(|e| self.broken(e))
     }
 
     fn receive(&mut self) -> Result<Frame> {
-        Frame::read(&mut self.stream).map_err(|e| {
-            self.lost = true;
-            error(e)
+        Frame::read(&mut self.stream).map_err(|e| self.broken(e))
+    }
+
+    /// The connection is of no use any more. The best reason is the one that
+    /// ssh gives.
+    pub(crate) fn broken(&mut self, e: io::Error) -> String {
+        use io::ErrorKind::*;
+        self.lost = true;
+        let ssh = self.carrier.as_ref().and_then(|ssh| ssh.messages.reason());
+        ssh.unwrap_or_else(|| match e.kind() {
+            UnexpectedEof | ConnectionReset | BrokenPipe => "the server hung up".into(),
+            WouldBlock | TimedOut => "the server does not answer".into(),
+            _ => error(e),
         })
     }
 
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        let stream = self.ask(method, params)?;
+        self.answer(method, stream)
+    }
+
+    /// Sends a request. Returns the stream that its `answer` belongs to.
+    pub(crate) fn ask(&mut self, method: &str, params: Value) -> Result<u32> {
         if self.attached {
             return Err("stream active: use another client or drain through END".into());
         }
@@ -228,10 +199,15 @@ impl Client {
             n,
             json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}),
         ))?;
+        Ok(n)
+    }
+
+    pub(crate) fn answer(&mut self, method: &str, n: u32) -> Result<Value> {
         let value = loop {
-            let reply = self
-                .receive()
-                .map_err(|e| format!("no reply to {method}: {e}; not retried"))?;
+            let reply = self.receive().map_err(|e| match method {
+                "hello" => e,
+                _ => format!("no reply to {method}, which is not retried: {e}"),
+            })?;
             if reply.kind != JSON || (reply.stream != n && reply.stream != 0) {
                 return Err("unexpected response".into());
             }

@@ -29,6 +29,23 @@ fn output_keeps_reading_after_a_signal() {
     assert_eq!(client.output().unwrap_err(), "session ended");
 }
 
+/// What the system calls it depends on the moment and on the system.
+#[test]
+fn a_connection_that_ends_has_one_name() {
+    use io::ErrorKind::*;
+    let (stream, _peer) = UnixStream::pair().unwrap();
+    for (kinds, text) in [
+        (&[UnexpectedEof, ConnectionReset, BrokenPipe][..], "hung up"),
+        (&[WouldBlock, TimedOut], "does not answer"),
+    ] {
+        for kind in kinds {
+            let mut c = Client::over(stream.try_clone().unwrap(), None);
+            assert_eq!(c.broken((*kind).into()), format!("the server {text}"));
+            assert!(c.lost);
+        }
+    }
+}
+
 #[test]
 fn second_attach_cannot_steal_the_active_stream() {
     let (stream, mut peer) = UnixStream::pair().unwrap();

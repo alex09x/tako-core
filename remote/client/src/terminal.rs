@@ -8,8 +8,9 @@
 use super::keys::{BACKSLASH, C, ctrl};
 use super::wire::{Result, error, valid_size};
 use std::io::{self, IsTerminal};
+use std::os::{fd::AsRawFd, unix::net::UnixStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// How often the terminal has changed its size while a `Raw` was in place.
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
@@ -142,30 +143,48 @@ pub(crate) fn read_keyboard(buf: &mut [u8]) -> io::Result<usize> {
     Ok(n as usize)
 }
 
-/// Waits before the next try and prints nothing: the screen may continue
-/// exactly where it stopped. Ctrl+\ or Ctrl+C gives up (false); other keys
-/// are dropped, there is no session to take them.
-pub(crate) fn pause(time: Duration) -> Result<bool> {
-    let until = Instant::now() + time;
-    if !io::stdin().is_terminal() {
-        std::thread::sleep(time);
-        return Ok(true);
-    }
+/// What has ended a `pause`.
+pub(crate) enum Pause {
+    /// The time is over.
+    Over,
+    /// There is something to read.
+    Ready,
+    /// The user does not want to wait.
+    Left,
+}
+
+/// Waits `until` then for something to read from `ready`, if there is any.
+/// Ctrl+\ or Ctrl+C gives up; other keys are dropped, there is no session to
+/// take them.
+pub(crate) fn pause(ready: Option<&UnixStream>, until: Instant) -> Result<Pause> {
+    let keyboard = if io::stdin().is_terminal() { 0 } else { -1 };
+    let ready = ready.map_or(-1, AsRawFd::as_raw_fd);
     loop {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Ok(true);
+            return Ok(Pause::Over);
         }
-        let mut poll = pollin(0);
-        // SAFETY: one initialized descriptor.
-        if unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32 + 1) } > 0 {
+        let wait = left.as_millis() as i32 + 1;
+        let mut poll = [pollin(keyboard), pollin(ready)];
+        // SAFETY: two initialized descriptors.
+        if unsafe { libc::poll(poll.as_mut_ptr(), 2, wait) } < 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() != io::ErrorKind::Interrupted {
+                return Err(error(e));
+            }
+            continue;
+        }
+        if poll[0].revents != 0 {
             let mut keys = [0; 8192];
             let count = read_keyboard(&mut keys).map_err(error)?;
             let keys = &keys[..count];
             let gives_up = |key| keys.contains(&(key & 0x1f)) || ctrl(key, keys);
             if count == 0 || gives_up(BACKSLASH) || gives_up(C) {
-                return Ok(false);
+                return Ok(Pause::Left);
             }
+        }
+        if poll[1].revents != 0 {
+            return Ok(Pause::Ready);
         }
     }
 }

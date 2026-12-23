@@ -104,6 +104,12 @@ impl Place {
         connected && before.size != now.size
     }
 
+    /// The terminal gets a `text` that is not the session's.
+    pub fn disturb(&mut self, text: &str) {
+        self.traces.follow(text.as_bytes());
+        self.whole = false;
+    }
+
     /// Takes over the attach reply.
     pub fn begin(&mut self, reply: &Value, resend: bool) -> Start {
         self.epoch = reply["epoch"].as_str().unwrap_or("").to_owned();
