@@ -11,6 +11,68 @@
 use super::{assert_no_orphans, fill_row, row_chars, wide};
 use crate::grid::*;
 
+/// A line can need many more rows in a narrow window than the history keeps.
+/// Those are counted, but not built. The result is the same as if they had
+/// gone through the history.
+#[test]
+fn test_reflow_builds_only_the_rows_that_stay() {
+    let mut g = Grid::with_scrollback_capacity(60, 2, 50);
+    for n in 0..22 {
+        let row = n.min(1);
+        if n > 1 {
+            g.scroll_up(1);
+        }
+        fill_row(&mut g, row, char::from(b'a' + n as u8));
+        g.set_line_wrapped(row, n % 9 != 0);
+        if n % 9 == 0 {
+            g.set_row_semantic_prompt(row, SemanticPrompt::Prompt);
+        }
+    }
+    let reflowed = g.reflow(20, 1, 52, None, &[]);
+    assert_eq!((reflowed.rows.len(), reflowed.dropped), (52, 22 * 60 - 52));
+
+    let cursor = Some(CursorAt {
+        row: 1,
+        col: 59,
+        wrap_due: true,
+    });
+    let anchors = [(2, 30), (13, 0), (21, 59)];
+    for (cols, rows, capacity) in (0..80).map(|n| {
+        let (cols, rows) = ([1, 4, 25, 59, 150][n % 5], [1, 2, 5, 30][n / 5 % 4]);
+        (cols, rows, [0, 1, 20, 50][n / 20])
+    }) {
+        let mut small = g.clone();
+        small.set_scrollback_capacity(capacity);
+        let mut large = small.clone();
+        large.set_scrollback_capacity(if capacity == 0 { 0 } else { 5000 });
+        let moved = small.resize_with_cursor_and_anchors(cols, rows, cursor, &anchors);
+        let expected = large.resize_with_cursor_and_anchors(cols, rows, cursor, &anchors);
+        large.set_scrollback_capacity(capacity);
+        assert_eq!(moved, expected, "{cols}x{rows}, {capacity}");
+        assert_eq!(format!("{small:?}"), format!("{large:?}"));
+    }
+}
+
+/// A prompt goes on to the end of its line, or to the next one. The rows of the
+/// line above it are no part of it.
+#[test]
+fn test_reflow_marks_the_rows_of_a_prompt() {
+    use SemanticPrompt::{Prompt, PromptContinuation as Goes, Unset};
+    let mut g = Grid::new(4, 4);
+    for (row, c) in ('a'..='d').enumerate() {
+        fill_row(&mut g, row, c);
+        g.set_line_wrapped(row, row > 0);
+    }
+    g.set_row_semantic_prompt(1, Prompt);
+    g.set_row_semantic_prompt(3, Prompt);
+    let marks = |g: &Grid| -> Vec<_> { (0..g.rows()).map(|r| g.row_semantic_prompt(r)).collect() };
+    g.resize(2, 8);
+    let narrow = [Unset, Unset, Prompt, Goes, Goes, Goes, Prompt, Goes];
+    assert_eq!(marks(&g), narrow);
+    g.resize(4, 4);
+    assert_eq!(marks(&g), [Unset, Prompt, Goes, Prompt]);
+}
+
 #[test]
 fn test_reflow_never_splits_wide_pair() {
     let mut g = Grid::new(6, 2);
@@ -55,7 +117,7 @@ fn test_reflow_never_splits_wide_pair() {
 
     assert_eq!(g.get(0, 0).unwrap().char, 'a');
     assert_eq!(g.get(0, 1).unwrap().char, 'b');
-    assert_eq!(g.get(0, 2).unwrap(), &Cell::default());
+    assert!(g.get(0, 2).unwrap().is_wide_spacer_head);
 
     assert_eq!(g.get(1, 0).unwrap().char, 'あ');
     assert!(g.get(1, 1).unwrap().is_wide_spacer);

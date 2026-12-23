@@ -233,6 +233,13 @@ fn kitty_interop_reflow_preserves_images_on_blank_lines() {
     core.resize(5, 8);
     let placement = core.snapshot().graphics_placements[0];
     assert_eq!((placement.row, placement.col), (3, 4));
+    // Right of the new edge its line takes a second row, above the text below.
+    let core = crate::ffi::TakoCore::new(10, 8);
+    core.feed(b"\x1b[1;8H\x1b_Ga=T,i=1,q=2,f=32,s=1,v=1,C=1;AQIDBA==\x1b\\\x1b[2;1Hbelow".to_vec());
+    core.resize(5, 8);
+    let placement = core.snapshot().graphics_placements[0];
+    assert_eq!((placement.row, placement.col), (1, 2));
+    assert_eq!(core.get_line(2), "below");
 }
 
 #[test]

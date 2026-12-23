@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-use crate::grid::{Cell, RowOwner, SemanticPrompt};
+use crate::grid::{Cell, CursorAt, RowOwner, SemanticPrompt};
 use crate::tabstops::TabStops;
 
 use super::state::Terminal;
@@ -30,7 +30,11 @@ impl Terminal {
         // history: at most the rows on screen now.
         self.sync_history_hold(on_screen);
         let cols_changed = cols != self.active_grid().cols();
-        let cursor_pos = (self.cursor.row, self.cursor.col);
+        let cursor = CursorAt {
+            row: self.cursor.row,
+            col: self.cursor.col,
+            wrap_due: self.pending_wrap,
+        };
         let anchors = |screen| {
             self.graphics_placements
                 .iter()
@@ -64,7 +68,7 @@ impl Terminal {
                     let (pos, remaps, p_moves) = self.primary.resize_with_cursor_and_anchors(
                         cols,
                         rows,
-                        Some(cursor_pos),
+                        Some(cursor),
                         &primary_positions,
                     );
                     let (_, _, a_moves) = self.alternate.resize_with_cursor_and_anchors(
@@ -85,7 +89,7 @@ impl Terminal {
                     let (pos, _, a_moves) = self.alternate.resize_with_cursor_and_anchors(
                         cols,
                         rows,
-                        Some(cursor_pos),
+                        Some(cursor),
                         &alternate_positions,
                     );
                     (pos, remaps, p_moves, a_moves)
@@ -94,15 +98,8 @@ impl Terminal {
         } else {
             self.primary.resize_no_reflow(cols, rows);
             self.alternate.resize_no_reflow(cols, rows);
-            (
-                Some((
-                    self.cursor.row.min(rows.saturating_sub(1)),
-                    self.cursor.col.min(cols.saturating_sub(1)),
-                )),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-            )
+            let cursor = self.active_grid().cursor_after_resize(cursor, 0);
+            (Some(cursor), Vec::new(), Vec::new(), Vec::new())
         };
         for (anchors, moves) in [
             (&primary_anchors, primary_moves),
@@ -133,14 +130,9 @@ impl Terminal {
         self.scroll_right = cols.saturating_sub(1);
         self.scroll_top = 0;
         self.scroll_bottom = rows.saturating_sub(1);
-        if let Some((r, c)) = new_cursor {
-            self.cursor.row = r.min(rows.saturating_sub(1));
-            self.cursor.col = c.min(cols.saturating_sub(1));
-        } else {
-            self.cursor.row = self.cursor.row.min(rows.saturating_sub(1));
-            self.cursor.col = self.cursor.col.min(cols.saturating_sub(1));
+        if let Some(CursorAt { row, col, wrap_due }) = new_cursor {
+            (self.cursor.row, self.cursor.col, self.pending_wrap) = (row, col, wrap_due);
         }
-        self.pending_wrap = false;
         if let Some(sel) = self.selection.as_mut() {
             let clamp = |(r, c): (usize, usize)| (r, c.min(cols.saturating_sub(1)));
             sel.anchor = clamp(sel.anchor);

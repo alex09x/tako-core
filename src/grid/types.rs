@@ -146,6 +146,16 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// The second cell of this double-width one.
+    pub(crate) fn wide_spacer(&self) -> Cell {
+        Cell {
+            char: ' ',
+            is_wide_spacer: true,
+            grapheme: 0,
+            ..*self
+        }
+    }
+
     /// Turn a spacer head into a blank like any other, with its background.
     pub(crate) fn clear_spacer_head(&mut self) {
         if self.is_wide_spacer_head {

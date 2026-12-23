@@ -10,6 +10,14 @@
 
 use super::types::{Cell, Grid, RowOwner, ScrollbackRow, SemanticPrompt};
 
+/// Where a cursor is, and whether the next character begins a new row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CursorAt {
+    pub(crate) row: usize,
+    pub(crate) col: usize,
+    pub(crate) wrap_due: bool,
+}
+
 impl Grid {
     /// Resize without reflow: each row is truncated or padded to the new
     /// width, rows are truncated/padded to the new height. Used when
@@ -53,6 +61,19 @@ impl Grid {
             self.row_owner[r] = owner;
 
             self.cells[r][..min_cols].copy_from_slice(&old_row[..min_cols]);
+            if new_cols > old_cols
+                && let Some(last) = self.cells[r][..old_cols].last_mut()
+            {
+                // Away from the edge this is a blank.
+                last.clear_spacer_head();
+            }
+            // A wide character had no second cell in a row of one.
+            if let [wide] = old_row[..]
+                && new_cols > 1
+                && self.cell_is_wide(&wide)
+            {
+                self.cells[r][1] = wide.wide_spacer();
+            }
 
             if new_cols < old_cols && min_cols > 0 {
                 // The truncation would leave a wide cell whose spacer fell
@@ -82,29 +103,53 @@ impl Grid {
         new_rows: usize,
         cursor: Option<(usize, usize)>,
     ) -> Option<(usize, usize)> {
-        self.resize_with_cursor_and_remaps(new_cols, new_rows, cursor)
-            .0
+        let wrap_due = false;
+        let cursor = cursor.map(|(row, col)| CursorAt { row, col, wrap_due });
+        let (cursor, ..) = self.resize_with_cursor_and_anchors(new_cols, new_rows, cursor, &[]);
+        cursor.map(|at| (at.row, at.col))
     }
 
+    /// The cursor on the screen after a resize that took it to `at`, counted
+    /// from `above` rows higher: these went to the history. A wrap that was
+    /// due stays so at the edge. Anywhere else text goes on after its last
+    /// character, as upstream has it.
+    pub(crate) fn cursor_after_resize(&self, at: CursorAt, above: usize) -> CursorAt {
+        let edge = self.cols - 1;
+        let row = at.row.saturating_sub(above).min(self.rows - 1);
+        let col = at.col.min(edge);
+        // Without its own row there is no text for it to go on after.
+        if !at.wrap_due || row + above != at.row {
+            let wrap_due = false;
+            return CursorAt { row, col, wrap_due };
+        }
+        // In one column a wide character has no second cell for the cursor.
+        let second = self.get(row, col + 1).is_some_and(|c| c.is_wide_spacer);
+        let last = col + usize::from(second);
+        CursorAt {
+            row,
+            col: edge.min(last + 1),
+            wrap_due: last == edge,
+        }
+    }
+
+    /// Resize at the same width. Rows that come back from the history have to
+    /// have it too.
     pub(crate) fn resize_rows_only(
         &mut self,
         new_rows: usize,
-        cursor: Option<(usize, usize)>,
-    ) -> (usize, Option<(usize, usize)>) {
+        cursor: Option<CursorAt>,
+    ) -> Option<CursorAt> {
         use std::cmp::Ordering;
         if new_rows == self.rows {
-            return (0, cursor);
+            return cursor;
         }
         self.normalize();
         match new_rows.cmp(&self.rows) {
-            Ordering::Equal => (0, cursor),
+            Ordering::Equal => cursor,
             Ordering::Greater => {
                 let extra = new_rows - self.rows;
-                let cursor_row = cursor.map(|(row, _)| row.min(self.rows.saturating_sub(1)));
-                let cursor_at_bottom = cursor_row
-                    .map(|row| row >= self.rows.saturating_sub(1))
-                    .unwrap_or(false);
-                let restored_count = if cursor_at_bottom {
+                let at_bottom = cursor.is_some_and(|at| at.row + 1 >= self.rows);
+                let restored_count = if at_bottom {
                     extra.min(self.scrollback.len())
                 } else {
                     0
@@ -129,17 +174,7 @@ impl Grid {
                     self.dirty = Vec::with_capacity(new_rows);
                     self.row_may_have_wide = Vec::with_capacity(new_rows);
 
-                    for mut history_row in restored {
-                        let old_len = history_row.cells.len();
-                        if old_len > self.cols
-                            && self.cols > 0
-                            && !history_row.cells[self.cols - 1].is_wide_spacer
-                            && history_row.cells[self.cols].is_wide_spacer
-                        {
-                            history_row.cells[self.cols - 1] = Cell::default();
-                        }
-                        history_row.cells.resize(self.cols, Cell::default());
-                        history_row.cells.truncate(self.cols);
+                    for history_row in restored {
                         let may_have_wide = history_row
                             .cells
                             .iter()
@@ -177,23 +212,18 @@ impl Grid {
                 if restored_count > 0 {
                     self.mark_all_dirty();
                 }
-                let new_cursor = cursor.map(|(r, c)| {
-                    (
-                        r.saturating_add(restored_count)
-                            .min(new_rows.saturating_sub(1)),
-                        c.min(self.cols.saturating_sub(1)),
-                    )
-                });
-                (restored_count, new_cursor)
+                cursor.map(|at| {
+                    let row = at.row + restored_count;
+                    self.cursor_after_resize(CursorAt { row, ..at }, 0)
+                })
             }
             Ordering::Less => {
                 let removed = self.rows - new_rows;
 
-                let cursor_row = cursor.map(|(row, _)| row.min(self.rows.saturating_sub(1)));
                 let mut trim_bottom = 0;
                 while trim_bottom < removed {
                     let row = self.rows - trim_bottom - 1;
-                    if cursor_row.is_some_and(|cursor| row <= cursor) {
+                    if cursor.is_some_and(|at| row <= at.row) {
                         break;
                     }
                     let has_text = self.row_slice(row).iter().any(|cell| cell.char != '\0');
@@ -234,13 +264,7 @@ impl Grid {
                 self.row_slots = (0..new_rows).collect();
                 self.mark_all_dirty();
 
-                let new_cursor = cursor.map(|(r, c)| {
-                    (
-                        r.saturating_sub(remove_top).min(new_rows.saturating_sub(1)),
-                        c.min(self.cols.saturating_sub(1)),
-                    )
-                });
-                (0, new_cursor)
+                cursor.map(|at| self.cursor_after_resize(at, remove_top))
             }
         }
     }

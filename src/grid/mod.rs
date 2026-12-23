@@ -26,6 +26,7 @@ pub use command_output::CommandOutput;
 pub(crate) use grapheme::{
     MAX_EXTRA_BYTES, always_breaks, continues_cluster, unicode_cluster_is_wide,
 };
+pub(crate) use resize::CursorAt;
 pub use search::{SearchChunk, SearchHit};
 pub use types::*;
 

@@ -10,117 +10,84 @@
 
 use super::types::{Cell, Grid};
 
-impl Grid {
-    /// Split one logical line into `new_cols`-wide rows while carrying an
-    /// optional logical cursor offset and a set of cell offsets through the reflow.
-    pub(crate) fn rewrap_line_with_cursor(
-        logical: &[Cell],
-        new_cols: usize,
-        cursor_offset: Option<usize>,
-        offsets: &[usize],
-    ) -> (Vec<Vec<Cell>>, Option<(usize, usize)>, Vec<(usize, usize)>) {
-        if logical.is_empty() {
-            let cursor_pos = cursor_offset.map(|offset| {
-                let r = offset / new_cols;
-                let c = offset % new_cols;
-                (r, c)
+/// Nothing is written in this cell, though it can have a background.
+pub(super) fn is_blank(cell: &Cell) -> bool {
+    cell.char == '\0'
+}
+
+/// One line wrapped at some width.
+pub(super) struct WrappedLine<'a> {
+    line: &'a [Cell],
+    cols: usize,
+    /// The cell of the line each row begins with.
+    starts: Vec<usize>,
+}
+
+impl<'a> WrappedLine<'a> {
+    pub(super) fn new(line: &'a [Cell], cols: usize) -> Self {
+        let mut starts = vec![0];
+        let mut start = 0;
+        loop {
+            let (end, splits) = Self::row_end(line, start, cols);
+            start = end + usize::from(splits && cols == 1);
+            if start >= line.len() {
+                return Self { line, cols, starts };
+            }
+            starts.push(start);
+        }
+    }
+
+    /// Where the row that begins with cell `start` ends, and whether that is
+    /// inside a wide character. The whole character goes to the next row then.
+    /// In a row of one cell it stays without the second one.
+    fn row_end(line: &[Cell], start: usize, cols: usize) -> (usize, bool) {
+        let end = line.len().min(start + cols);
+        let splits = line.get(end).is_some_and(|cell| cell.is_wide_spacer);
+        (end - usize::from(splits && cols > 1), splits)
+    }
+
+    /// The row and column of a cell of the line.
+    pub(super) fn position(&self, offset: usize) -> (usize, usize) {
+        let row = self.starts.partition_point(|&start| start <= offset) - 1;
+        (row, (offset - self.starts[row]).min(self.cols - 1))
+    }
+
+    pub(super) fn row(&self, row: usize) -> Vec<Cell> {
+        let start = self.starts[row];
+        let (end, splits) = Self::row_end(self.line, start, self.cols);
+        let mut cells = Vec::with_capacity(self.cols);
+        cells.extend_from_slice(&self.line[start..end]);
+        if splits && self.cols > 1 {
+            let wide = &self.line[end];
+            cells.push(Cell {
+                char: ' ',
+                is_wide_spacer_head: true,
+                bg: wide.bg,
+                hyperlink: wide.hyperlink,
+                protected: wide.protected,
+                ..Cell::default()
             });
-            let mapped_offsets = offsets
-                .iter()
-                .map(|&offset| (offset / new_cols, offset % new_cols))
-                .collect();
-            return (
-                vec![vec![Cell::default(); new_cols]],
-                cursor_pos,
-                mapped_offsets,
-            );
         }
-        let mut out: Vec<Vec<Cell>> = Vec::new();
-        let mut row: Vec<Cell> = Vec::with_capacity(new_cols);
-        let mut cursor_pos: Option<(usize, usize)> = None;
-        let mut mapped_offsets: Vec<Option<(usize, usize)>> = vec![None; offsets.len()];
-        let mut i = 0;
-        while i < logical.len() {
-            let paired = !logical[i].is_wide_spacer
-                && matches!(logical.get(i + 1), Some(next) if next.is_wide_spacer);
-            let width = if paired { 2 } else { 1 };
+        cells.resize(self.cols, Cell::default());
+        cells
+    }
+}
 
-            if width > new_cols {
-                if !row.is_empty() {
-                    row.resize(new_cols, Cell::default());
-                    out.push(std::mem::take(&mut row));
-                }
-                for (idx, &off) in offsets.iter().enumerate() {
-                    if mapped_offsets[idx].is_none() && (off <= i || (paired && off == i + 1)) {
-                        mapped_offsets[idx] = Some((out.len(), 0));
-                    }
-                }
-                if cursor_offset == Some(i) || (paired && cursor_offset == Some(i + 1)) {
-                    cursor_pos = Some((out.len(), 0));
-                }
-                let mut only = vec![logical[i]];
-                only.resize(new_cols, Cell::default());
-                out.push(only);
-                i += width;
-                continue;
-            }
-
-            if row.len() + width > new_cols {
-                row.resize(new_cols, Cell::default());
-                out.push(std::mem::take(&mut row));
-            }
-
-            for (idx, &off) in offsets.iter().enumerate() {
-                if mapped_offsets[idx].is_none() && (off <= i || (paired && off == i + 1)) {
-                    mapped_offsets[idx] = Some((out.len(), row.len() + usize::from(off == i + 1)));
-                }
-            }
-            if cursor_offset == Some(i) {
-                cursor_pos = Some((out.len(), row.len()));
-            } else if paired && cursor_offset == Some(i + 1) {
-                cursor_pos = Some((out.len(), row.len() + 1));
-            }
-
-            row.push(logical[i]);
-            if paired {
-                row.push(logical[i + 1]);
-            }
-            i += width;
-
-            if row.len() == new_cols {
-                out.push(std::mem::take(&mut row));
-            }
+impl Grid {
+    /// The part of a line in row `index` of the retained rows, and whether the
+    /// line goes on in the next one. The cell a wide character left empty at
+    /// the edge is no part of it, as long as that character begins the next
+    /// row: it leaves one again wherever it does not fit.
+    pub(crate) fn line_part(&self, index: usize) -> (&[Cell], bool) {
+        let (cells, _) = self.retained_row(index);
+        let next = (index + 1 < self.retained_rows()).then(|| self.retained_row(index + 1));
+        let Some((next, true)) = next else {
+            return (cells, false);
+        };
+        let wide = next.first().is_some_and(|cell| self.cell_is_wide(cell));
+        match cells.split_last() {
+            Some((last, rest)) if wide && last.is_wide_spacer_head => (rest, true),
+            _ => (cells, true),
         }
-
-        if let Some(target_offset) = cursor_offset
-            && cursor_pos.is_none()
-        {
-            let extra = target_offset.saturating_sub(logical.len());
-            let current_sub_row = out.len();
-            let current_sub_col = row.len();
-            let total_col = current_sub_col + extra;
-            let sub_row = current_sub_row + total_col / new_cols;
-            let sub_col = total_col % new_cols;
-            cursor_pos = Some((sub_row, sub_col));
-        }
-
-        for (idx, &off) in offsets.iter().enumerate() {
-            if mapped_offsets[idx].is_none() {
-                let extra = off.saturating_sub(logical.len());
-                let total_col = row.len() + extra;
-                let sub_row = out.len() + total_col / new_cols;
-                mapped_offsets[idx] = Some((sub_row, total_col % new_cols));
-            }
-        }
-
-        if !row.is_empty() {
-            row.resize(new_cols, Cell::default());
-            out.push(row);
-        }
-        let mapped = mapped_offsets
-            .into_iter()
-            .map(|m| m.unwrap_or((0, 0)))
-            .collect();
-        (out, cursor_pos, mapped)
     }
 }

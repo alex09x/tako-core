@@ -168,15 +168,9 @@ impl Grid {
         if row >= self.rows || col + 1 >= self.cols {
             return false;
         }
-        let spacer = Cell {
-            char: ' ',
-            is_wide_spacer: true,
-            grapheme: 0,
-            ..cell
-        };
         let physical = self.phys(row);
         self.cells[physical][col] = cell;
-        self.cells[physical][col + 1] = spacer;
+        self.cells[physical][col + 1] = cell.wide_spacer();
         self.row_may_have_wide[physical] = true;
         self.touch_owner(physical);
         true
