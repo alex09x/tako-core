@@ -16,7 +16,7 @@
 use super::{GraphemeWidthMethod, ScreenBuffer, Terminal};
 use crate::charset::Charset;
 use crate::cursor_style::CursorShape;
-use crate::grid::{Cell, CursorAt, Grid};
+use crate::grid::{Cell, Color, CursorAt, Grid};
 use crate::modes::MouseTracking;
 use saved::save_cursor;
 use std::ops::Range;
@@ -59,12 +59,14 @@ impl Terminal {
     /// the end (a soft-wrapped row needs its full width). A row that
     /// `continues` the one before it is never empty: the destination leaves
     /// that one only with the next character.
-    /// `grid` is the screen the cells belong to (it holds their graphemes).
+    /// `grid` is the screen the cells belong to (it holds their graphemes),
+    /// `col` the column of the destination's cursor.
     fn styled_cells(
         grid: &Grid,
         cells: &[Cell],
         continues: bool,
         keep_trailing: bool,
+        col: &mut usize,
         out: &mut Vec<u8>,
     ) {
         let end = if keep_trailing {
@@ -75,11 +77,27 @@ impl Terminal {
                 .rposition(|c| !is_blank(c) && !c.is_wide_spacer)
                 .map_or(usize::from(continues).min(cells.len()), |i| i + 1)
         };
+        // Without its second cell in a row of one.
+        let lone = matches!(cells, [wide] if grid.cell_is_wide(wide));
+        let (cols, mut at) = (grid.cols(), *col);
         let mut last = None;
-        for cell in &cells[..end] {
+        for (index, cell) in cells[..end].iter().enumerate() {
             if cell.is_wide_spacer {
+                at += 1;
                 continue;
             }
+            let mut leaves_color = false;
+            if at + 1 >= cols {
+                let second = cells.get(index + 1).is_some_and(|c| c.is_wide_spacer);
+                let width = 1 + usize::from(second || lone);
+                if at + width > cols {
+                    // If the screen has to scroll for the new row, all of it
+                    // gets the background of its first character.
+                    leaves_color = cell.bg != Color::Default && width < cols;
+                    at = 0;
+                }
+            }
+            at += 1;
             let style = style_of(cell);
             if last != Some(style) {
                 sgr_into(out, style);
@@ -94,22 +112,29 @@ impl Terminal {
             if cell.grapheme != 0 {
                 out.extend_from_slice(grid.grapheme(cell).as_bytes());
             }
+            if leaves_color {
+                out.extend_from_slice(b"\x1b[0m\x1b[K");
+                last = None;
+            }
         }
         if last.is_some() {
             out.extend_from_slice(b"\x1b[0m");
         }
+        *col = at + usize::from(lone);
     }
 
     /// Rows of the history and the screen, counted from the oldest one, with
     /// a line break between those that do not wrap.
     fn rows_text(grid: &Grid, rows: Range<usize>, out: &mut Vec<u8>) {
+        let mut col = 0;
         for index in rows.clone() {
             let continues = index > rows.start && grid.retained_row(index).1;
             if index > rows.start && !continues {
                 out.extend_from_slice(b"\r\n");
+                col = 0;
             }
             let (cells, goes_on) = grid.line_part(index);
-            Self::styled_cells(grid, cells, continues, goes_on, out);
+            Self::styled_cells(grid, cells, continues, goes_on, &mut col, out);
         }
     }
 
