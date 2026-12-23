@@ -183,6 +183,10 @@ impl Grid {
                     if marks.cursor.is_some_and(|at| row <= at.row) {
                         break;
                     }
+                    let line = (self.history_evicted + self.scrollback.len() + row) as u64;
+                    if marks.anchors.iter().any(|&(image, _)| image == line) {
+                        break;
+                    }
                     let has_text = self.row_slice(row).iter().any(|cell| cell.char != '\0');
                     let has_semantic_mark = self.row_semantic_prompt(row) != SemanticPrompt::Unset;
                     if has_text || has_semantic_mark {

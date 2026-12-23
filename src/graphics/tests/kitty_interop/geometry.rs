@@ -240,6 +240,16 @@ fn kitty_interop_reflow_preserves_images_on_blank_lines() {
     let placement = core.snapshot().graphics_placements[0];
     assert_eq!((placement.row, placement.col), (1, 2));
     assert_eq!(core.get_line(2), "below");
+    // Below the cursor it is the last row that a shorter window keeps, also
+    // when no line is wrapped again.
+    for (cols, mode) in [(10, "h"), (5, "h"), (10, "l"), (5, "l")] {
+        let core = crate::ffi::TakoCore::new(10, 8);
+        let image = "\x1b[4;2H\x1b_Ga=T,i=1,q=2,f=32,s=1,v=1,C=1;AQIDBA==\x1b\\\x1b[1;1Htext";
+        core.feed(format!("{image}\x1b[?7{mode}").into_bytes());
+        core.resize(cols, 3);
+        let placement = core.snapshot().graphics_placements[0];
+        assert_eq!((placement.row, placement.col), (2, 1), "{cols}, {mode}");
+    }
 }
 
 #[test]
