@@ -35,10 +35,14 @@ open class TakoTerminalNSView: NSView, NSUserInterfaceValidations {
     public var regexTriggers: [TerminalRegexTrigger] = [] {
         didSet {
             disabledTriggerIDs.removeAll()
+            triggerBudget = TerminalTriggerBudget(now: triggerBudget.now)
             updateRegexTriggerHighlights()
         }
     }
     public internal(set) var disabledTriggerIDs: Set<UUID> = []
+    var triggerBudget = TerminalTriggerBudget()
+    /// How many updates of the highlights there have been.
+    var triggerUpdates = 0
     public var onTriggerMatched: ((_ trigger: TerminalRegexTrigger, _ matchingText: String, _ row: Int) -> Void)?
     var notifiedTriggerMatches: [UUID: Set<UInt64>] = [:]
 

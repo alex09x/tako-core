@@ -12,13 +12,28 @@ import Foundation
 
 #if canImport(AppKit) && !targetEnvironment(macCatalyst)
 import AppKit
-import Darwin
 import QuartzCore
 
 extension TakoTerminalNSView {
     /// Updates visible regex trigger highlight CALayers and evaluates notification triggers (E7).
     public func updateRegexTriggerHighlights() {
-        guard bounds.width > 0, bounds.height > 0 else { return }
+        // The host is told at the end: its work is not that of a pattern. If
+        // it changes the patterns or scrolls, another update tells it the rest.
+        let news = highlightMatches()
+        let update = triggerUpdates
+        for match in news where update == triggerUpdates {
+            if notifiedTriggerMatches[match.trigger.id, default: []].insert(match.line).inserted {
+                onTriggerMatched?(match.trigger, match.text, match.row)
+            }
+        }
+    }
+
+    private typealias News = (trigger: TerminalRegexTrigger, text: String, row: Int, line: UInt64)
+
+    /// Returns the matches in lines that the host has not been told of.
+    private func highlightMatches() -> [News] {
+        triggerUpdates += 1
+        guard bounds.width > 0, bounds.height > 0 else { return [] }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -27,7 +42,7 @@ extension TakoTerminalNSView {
 
         guard !regexTriggers.isEmpty else {
             triggerHighlightsLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
-            return
+            return []
         }
 
         let layout = gridLayout
@@ -37,11 +52,12 @@ extension TakoTerminalNSView {
         let topVisible = totalScrollback - offset
 
         var highlightItems: [(rect: CGRect, color: CGColor, style: TerminalRegexTrigger.HighlightStyle)] = []
+        var news: [News] = []
 
-        let deadline = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) + 8_000_000
+        triggerBudget.begin()
 
         for screenRow in 0..<screenRows {
-            if clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) > deadline {
+            if triggerBudget.isSpent {
                 break
             }
             let retainedRow = UInt64(max(0, topVisible + screenRow))
@@ -56,7 +72,7 @@ extension TakoTerminalNSView {
             let scanRange = NSRange(location: 0, length: inspectedLength)
 
             for trigger in regexTriggers {
-                if clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) > deadline {
+                if triggerBudget.isSpent {
                     break
                 }
                 if disabledTriggerIDs.contains(trigger.id) {
@@ -65,7 +81,7 @@ extension TakoTerminalNSView {
                 guard let regex = trigger.regex else { continue }
                 
                 var matchCount = 0
-                let matchStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                let matchStart = triggerBudget.now()
 
                 regex.enumerateMatches(in: lineText, options: [], range: scanRange) { matchResult, _, stop in
                     guard let match = matchResult, match.range.length > 0 else { return }
@@ -90,28 +106,19 @@ extension TakoTerminalNSView {
                         highlightItems.append((rect: rect, color: color, style: trigger.style))
                     }
 
-                    if trigger.action.notifies {
-                        var notifiedSet = notifiedTriggerMatches[trigger.id] ?? Set<UInt64>()
-                        if !notifiedSet.contains(retainedRow) {
-                            notifiedSet.insert(retainedRow)
-                            notifiedTriggerMatches[trigger.id] = notifiedSet
-                            let matchedSubstring = nsText.substring(with: match.range)
-                            onTriggerMatched?(trigger, matchedSubstring, screenRow)
-                        }
+                    if trigger.action.notifies, notifiedTriggerMatches[trigger.id]?.contains(retainedRow) != true {
+                        news.append((trigger, nsText.substring(with: match.range), screenRow, retainedRow))
                     }
                 }
 
-                // Descheduling the UI thread is not expensive regex work.
-                let elapsedNs = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - matchStart
-                if elapsedNs > 2_000_000 { // 2ms per-match budget
-                    disabledTriggerIDs.insert(trigger.id)
-                }
+                triggerBudget.matched(trigger.id, since: matchStart)
             }
         }
+        disabledTriggerIDs.formUnion(triggerBudget.end())
 
         if highlightItems.isEmpty {
             triggerHighlightsLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
-            return
+            return news
         }
 
         var sublayers = triggerHighlightsLayer.sublayers ?? []
@@ -160,6 +167,7 @@ extension TakoTerminalNSView {
         while sublayers.count > layerIndex {
             sublayers.removeLast().removeFromSuperlayer()
         }
+        return news
     }
 }
 #endif

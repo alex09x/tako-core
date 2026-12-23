@@ -17,6 +17,13 @@ import AppKit
 
 @MainActor
 final class PassiveRegexTriggerTests: XCTestCase {
+    /// Its clock stands still: the result does not depend on the machine.
+    private func makeView() -> TakoTerminalNSView {
+        let view = TakoTerminalNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        view.triggerBudget = TerminalTriggerBudget(now: { 0 })
+        return view
+    }
+
     func testTriggerParsingFromConfigLine() {
         // 1. Full specification: pattern = action:color:style:title
         let line1 = #"error:.* = highlight:red:box:Error Notice"#
@@ -80,7 +87,7 @@ final class PassiveRegexTriggerTests: XCTestCase {
     }
 
     func testTriggerHighlightRenderingInTerminalView() {
-        let view = TakoTerminalNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let view = makeView()
         view.feed(data: Data("[ERROR] Database failure\n".utf8))
 
         let trigger = TerminalRegexTrigger(
@@ -103,7 +110,7 @@ final class PassiveRegexTriggerTests: XCTestCase {
     }
 
     func testHighlightStyles() {
-        let view = TakoTerminalNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let view = makeView()
         view.feed(data: Data("line 1: background style\r\nline 2: underline style\r\nline 3: box style\r\nline 4: bold style\r\n".utf8))
 
         let bgTrigger = TerminalRegexTrigger(pattern: "background style", action: .highlight, colorName: "yellow", style: .background)!
@@ -131,7 +138,7 @@ final class PassiveRegexTriggerTests: XCTestCase {
     }
 
     func testMultipleTriggersAndLayerCleanup() {
-        let view = TakoTerminalNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let view = makeView()
         view.feed(data: Data("warning 1\nwarning 2\nwarning 3\n".utf8))
 
         let trigger = TerminalRegexTrigger(pattern: "warning", action: .highlight, colorName: "yellow", style: .background)!
@@ -146,7 +153,7 @@ final class PassiveRegexTriggerTests: XCTestCase {
     }
 
     func testTriggerNotificationCallbackAndDeduplication() {
-        let view = TakoTerminalNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let view = makeView()
         view.feed(data: Data("Build failed with exit code 1\n".utf8))
 
         let trigger = TerminalRegexTrigger(
@@ -177,7 +184,7 @@ final class PassiveRegexTriggerTests: XCTestCase {
     }
 
     func testStrictPassiveSafety() {
-        let view = TakoTerminalNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let view = makeView()
         let mockDelegate = MockDelegate()
         view.delegate = mockDelegate
 
@@ -241,7 +248,7 @@ final class PassiveRegexTriggerTests: XCTestCase {
         XCTAssertNil(TerminalRegexTrigger(pattern: longPat))
 
         // 4. A match is highlighted even on an unusually long output line.
-        let view = TakoTerminalNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let view = makeView()
         let massiveLine = String(repeating: "xyz ", count: 500) + "\r\n"
         view.feed(data: Data(massiveLine.utf8))
 
