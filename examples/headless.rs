@@ -45,7 +45,8 @@ struct Options {
     /// several checksum conventions it assumes is a command-line flag on its
     /// side and an XTCHECKSUM sequence on ours -- which esctest never sends.
     /// Without a way to select one here, the suite measures the difference
-    /// between two conventions rather than anything about the terminal.
+    /// between two conventions rather than anything about the terminal. They
+    /// are fed again after a full reset, as xterm keeps its resources.
     init: Option<String>,
     argv: Vec<String>,
 }
@@ -118,6 +119,19 @@ fn parse_args() -> Options {
     opts
 }
 
+/// Feeds what the child has written, and `init` again after each `ESC c` in it.
+/// An escape character at the end stays in `output`: the `c` may come next.
+fn feed(term: &mut Terminal, output: &mut Vec<u8>, init: &str) {
+    while let Some(at) = output.windows(2).position(|pair| pair == b"\x1bc") {
+        term.feed(&output[..at + 2]);
+        term.feed(init.as_bytes());
+        output.drain(..at + 2);
+    }
+    let end = output.len() - usize::from(output.ends_with(b"\x1b"));
+    term.feed(&output[..end]);
+    output.drain(..end);
+}
+
 fn main() -> ExitCode {
     let opts = parse_args();
 
@@ -153,6 +167,7 @@ fn main() -> ExitCode {
 
     let mut master = &pty.master;
     let mut buf = [0u8; 8192];
+    let mut output = Vec::new();
 
     loop {
         let n = match master.read(&mut buf) {
@@ -167,7 +182,8 @@ fn main() -> ExitCode {
             }
         };
 
-        term.feed(&buf[..n]);
+        output.extend_from_slice(&buf[..n]);
+        feed(&mut term, &mut output, opts.init.as_deref().unwrap_or(""));
 
         // Device replies are the whole point: a suite that asks where the
         // cursor is, or for a checksum, is blocked until this lands.

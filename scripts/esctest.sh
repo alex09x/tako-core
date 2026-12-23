@@ -51,10 +51,14 @@ set +e
 # run measures the gap between two checksum conventions: DEC's negated,
 # trimmed sum answers 0000 for a blank rectangle, esctest computes
 # 0x10000 - 0 for it, and every test that checks an empty region fails.
+#
+# 412 is the version whose rules the engine follows for margins: from 413 on
+# a carriage return goes to the first column by default, past the left margin.
 mitts run -q --example headless --features pty -- \
     --quiet --rows 25 --cols 80 --init '\e[13#y' -- \
     python3 "$CHECKOUT/esctest/esctest.py" \
         --expected-terminal=xterm \
+        --xterm-version=412 \
         --xterm-checksum=334 \
         --no-print-logs \
         --logfile "$LOG" \
