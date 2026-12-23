@@ -178,6 +178,8 @@ impl PtyClient {
 
 impl Drop for PtyClient {
     fn drop(&mut self) {
+        // On macOS a program ends only when its terminal has taken everything.
+        self.hang_up();
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

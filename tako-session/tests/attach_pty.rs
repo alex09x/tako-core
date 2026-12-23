@@ -133,6 +133,40 @@ fn attach_inside_a_session_switches_the_client_without_leaking() {
     assert_eq!(status, Some(0));
 }
 
+/// Processor time of `pid` in seconds, `[[hh:]mm:]ss[.cc]` in `ps`.
+fn seconds_used(pid: u32) -> f64 {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "time=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let parts = text.trim().split(':').map(|p| p.parse::<f64>().unwrap());
+    parts.fold(0.0, |sum, part| sum * 60.0 + part)
+}
+
+/// Some programs start the client like that. macOS cannot poll it.
+#[test]
+fn the_terminal_can_be_opened_by_its_other_name() {
+    let dir = Dir::new("ptyname");
+    let line = "exec \"$0\" attach t1 /bin/sh <>/dev/tty >&0";
+    let mut cmd = dir.command(Path::new("/bin/sh"), &["-c", line]);
+    cmd.arg(&dir.bin);
+    let mut client = PtyClient::spawn(cmd, 24, 80);
+    client.wait_for("session \"t1\" created");
+    client.write(b"echo typed-$((6*7))\r");
+    client.wait_for("typed-42");
+    let before = seconds_used(client.child.id());
+    std::thread::sleep(Duration::from_millis(1500));
+    let used = seconds_used(client.child.id()) - before;
+    assert!(used < 0.5, "a client with nothing to do used {used} s");
+    // More than the terminal takes at once.
+    client.write(b"seq 1 5000; echo all-$((6*7))\r");
+    std::thread::sleep(Duration::from_millis(500));
+    client.wait_for("all-42");
+    client.write(b"\x1c");
+    assert_eq!(client.exit_within(Duration::from_secs(5)), Some(0));
+}
+
 #[test]
 fn the_app_going_away_leaves_the_session_running() {
     let dir = Dir::new("ptygone");

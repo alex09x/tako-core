@@ -11,6 +11,7 @@
 //! The attached client: stdin to the daemon as `Input`, `Output` to stdout,
 //! window size changes as `Resize`, until detach, hang-up or a switch.
 
+use super::wait::wait;
 use crate::ipc::{FrameBuffer, Tag, append_frame, append_size_frames};
 use crate::socket::hung_up as gone;
 use crate::{keys, log, signal, term};
@@ -145,13 +146,9 @@ pub fn run(sock: i32, env_str: &[u8], unread: &[u8], detach_disabled: bool) -> i
                 revents: 0,
             });
         }
-        // SAFETY: fds is a valid array of pollfd for its length.
-        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) } < 0 {
-            let err = io::Error::last_os_error();
-            if err.kind() != io::ErrorKind::Interrupted {
-                return Err(err);
-            }
-            continue;
+        match wait(&mut fds) {
+            Err(e) if retry(&e) => continue,
+            waited => waited?,
         }
         if fds[2].revents & libc::POLLIN != 0 {
             signal::drain_pipe();

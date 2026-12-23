@@ -15,6 +15,7 @@ pub mod conn;
 pub mod handshake;
 pub mod probe;
 pub mod session_loop;
+mod wait;
 
 pub use conn::{Conn, ProbeError, monotonic_millis};
 pub use handshake::{HandshakeError, Hooks, guarded_attach};

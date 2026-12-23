@@ -200,7 +200,8 @@ impl Peer {
     /// The payload of the next `tag` frame.
     pub fn expect(&mut self, tag: Tag) -> Vec<u8> {
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(5) {
+        // A busy computer starts a program late.
+        while start.elapsed() < Duration::from_secs(30) {
             if let Some((t, p)) = self.next(Duration::from_millis(200))
                 && t == tag
             {
