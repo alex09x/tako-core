@@ -29,7 +29,8 @@ impl Terminal {
             return;
         }
 
-        if self.pending_wrap && self.modes.autowrap {
+        let wrap_due = std::mem::take(&mut self.pending_wrap);
+        if wrap_due && self.modes.autowrap {
             let (hl, _hr) = self.h_margins();
             self.cursor.col = hl;
             self.line_feed();
@@ -38,7 +39,6 @@ impl Terminal {
                 self.active_grid_mut().set_line_wrapped(dest_row, true);
             }
         }
-        self.pending_wrap = false;
 
         let charset = if let Some(ss) = self.single_shift.take() {
             ss
@@ -81,14 +81,21 @@ impl Terminal {
             ..Cell::default()
         };
 
+        let (hl, hr) = self.h_margins();
+        let right_bound = if self.cursor.col <= hr { hr } else { cols - 1 };
+        let left_home = hl;
+        let has_room = !wide || self.cursor.col < right_bound;
+        if !has_room && !self.modes.autowrap && right_bound > left_home {
+            // It is left out, and changes nothing.
+            self.pending_wrap = wrap_due;
+            return;
+        }
+
         if self.modes.insert && self.cursor.col + if wide { 2 } else { 1 } < cols {
             self.insert_chars(if wide { 2 } else { 1 });
         }
 
-        let (hl, hr) = self.h_margins();
-        let right_bound = if self.cursor.col <= hr { hr } else { cols - 1 };
-        let left_home = hl;
-        if wide && self.cursor.col + 1 > right_bound {
+        if !has_room {
             if right_bound + 1 - left_home < 2 {
                 if cols == 1 {
                     // It stays without its second cell, as after a resize to
@@ -97,34 +104,28 @@ impl Terminal {
                     self.active_grid_mut().set(row, 0, cell);
                     self.last_printed_char = Some(c);
                 }
-                if self.modes.autowrap {
-                    self.pending_wrap = true;
-                }
+                self.pending_wrap = true;
                 return;
             }
-            if self.modes.autowrap {
-                let row = self.cursor.row;
-                let col = self.cursor.col;
-                if right_bound + 1 == cols {
-                    self.dissolve_wide_pair_at(row, col);
-                    let head = Cell {
-                        char: ' ',
-                        is_wide_spacer_head: true,
-                        bg: self.cursor.bg,
-                        hyperlink: self.current_hyperlink,
-                        protected: self.protected_mode != ProtectedMode::Off,
-                        ..Cell::default()
-                    };
-                    self.active_grid_mut().set(row, col, head);
-                }
-                self.cursor.col = left_home;
-                self.line_feed();
-                let dest_row = self.cursor.row;
-                if right_bound + 1 == cols {
-                    self.active_grid_mut().set_line_wrapped(dest_row, true);
-                }
-            } else {
-                return;
+            let row = self.cursor.row;
+            let col = self.cursor.col;
+            if right_bound + 1 == cols {
+                self.dissolve_wide_pair_at(row, col);
+                let head = Cell {
+                    char: ' ',
+                    is_wide_spacer_head: true,
+                    bg: self.cursor.bg,
+                    hyperlink: self.current_hyperlink,
+                    protected: self.protected_mode != ProtectedMode::Off,
+                    ..Cell::default()
+                };
+                self.active_grid_mut().set(row, col, head);
+            }
+            self.cursor.col = left_home;
+            self.line_feed();
+            let dest_row = self.cursor.row;
+            if right_bound + 1 == cols {
+                self.active_grid_mut().set_line_wrapped(dest_row, true);
             }
         }
 
@@ -142,9 +143,9 @@ impl Terminal {
 
         if self.cursor.col > right_bound {
             self.cursor.col = right_bound;
-            if self.modes.autowrap {
-                self.pending_wrap = true;
-            }
+            // Also if lines do not wrap: a mark that comes next belongs to
+            // this character and not to the one before it.
+            self.pending_wrap = true;
         }
 
         self.last_printed_char = Some(c);

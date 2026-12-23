@@ -119,7 +119,7 @@ impl Terminal {
         self.active_grid_mut().set_wide(row, col, cell);
         if col + 1 >= right_bound {
             self.cursor.col = right_bound;
-            self.pending_wrap = self.modes.autowrap;
+            self.pending_wrap = true;
         } else {
             self.cursor.col = col + 2;
             self.pending_wrap = false;
