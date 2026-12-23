@@ -134,6 +134,9 @@ impl Daemon {
         let mut fds: Vec<libc::pollfd> = Vec::with_capacity(8);
 
         'daemon: while self.running {
+            // Right before `poll`, which can wait for long: a viewer may have
+            // read everything by now, and is owed the current screen.
+            self.pace_viewers();
             // A program that asked for focus reports hears when the last
             // attached client leaves and when one comes back.
             let has_terminal = self.has_terminal_client();
@@ -281,7 +284,6 @@ impl Daemon {
                     self.close_client(i, false);
                 }
             }
-            self.pace_viewers();
             // Write what this round queued now instead of after another
             // poll: a keystroke's echo reaches its client one wakeup sooner.
             // Only for small output (an echo, a prompt, a reply): while the

@@ -265,6 +265,52 @@ fn a_viewer_that_fell_behind_ends_on_the_last_screen() {
     assert!(text.contains("last-words"), "{} bytes", text.len());
 }
 
+/// A daemon that does nothing as long as this exists.
+struct Stopped(i32);
+
+impl Stopped {
+    fn new(pid: i32) -> Self {
+        // SAFETY: a signal to the daemon that a test has started.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+        Self(pid)
+    }
+}
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        // SAFETY: the same daemon. It cannot have ended meanwhile.
+        unsafe { libc::kill(self.0, libc::SIGCONT) };
+    }
+}
+
+/// The session gets another size while there is output on its way to a viewer,
+/// and then nothing happens any more.
+#[test]
+fn a_viewer_gets_the_new_screen_without_waiting_for_anything_else() {
+    let dir = Dir::new("p4owed");
+    let file = |name| dir.path.join("logs").join(name);
+    let script = "stty -echo; cd logs; echo $PPID > pid; until [ -e go ]; do sleep 0.02; done; \
+                  echo printed; : > done; read x";
+    start(&dir, "o", &[], script);
+    let (mut writer, _, _) = join(&dir, "o", &request(24, 80, 0));
+    let (mut viewer, _, _) = join(&dir, "o", &request(24, 80, flag::VIEW));
+    let mut pid = 0;
+    wait_until(Duration::from_secs(10), || {
+        // The shell may not have come to it, or be in the middle of it.
+        let text = std::fs::read_to_string(file("pid")).unwrap_or_default();
+        pid = (text.strip_suffix('\n')).map_or(0, |pid| pid.parse().unwrap());
+        pid > 0
+    });
+    // It finds both at once: the output and the size.
+    let stopped = Stopped::new(pid);
+    std::fs::write(file("go"), "").unwrap();
+    wait_until(Duration::from_secs(10), || file("done").exists());
+    writer.send(Tag::RESIZE, &request(24, 60, 0).size.encode());
+    drop(stopped);
+    let again = Attached::decode(&viewer.expect(Tag::ATTACHED)).unwrap();
+    assert_eq!(again.cols, 60);
+}
+
 #[test]
 fn a_writer_that_does_not_read_holds_the_program_and_loses_nothing() {
     let dir = Dir::new("p4hold");
