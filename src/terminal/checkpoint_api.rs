@@ -126,7 +126,12 @@ impl Terminal {
         // length of zero, and that memory is live for the whole import.
         let reserved = checkpoint::retained_cost(self).saturating_add(data.len() as u64);
         let mut restored = checkpoint::import_reserving(data, reserved)?;
+        let clusters = restored.modes.grapheme_cluster;
         restored.set_grapheme_width_method(self.grapheme_width_method);
+        if checkpoint::api::declared_version(data) >= 8 {
+            // As programs have left the mode. Older versions do not say.
+            restored.modes.grapheme_cluster = clusters;
+        }
         // `bold-is-bright` is a host setting, not checkpoint state.
         restored.palette.keep_host_settings(&self.palette);
         restored

@@ -84,7 +84,7 @@ pub(crate) fn encode(
 
     encode_cursor(&mut w, term, version);
     encode_tabstops(&mut w, term, cols);
-    encode_modes(&mut w, term);
+    encode_modes(&mut w, term, version);
     encode_parser(&mut w, term);
 
     // Hyperlinks
@@ -216,7 +216,7 @@ fn encode_tabstops(w: &mut Writer, term: &Terminal, cols: usize) {
     w.push(&bitset);
 }
 
-fn encode_modes(w: &mut Writer, term: &Terminal) {
+fn encode_modes(w: &mut Writer, term: &Terminal, version: u32) {
     let m = &term.modes;
     let mut mode_flags = 0u32;
     if m.autowrap {
@@ -270,6 +270,9 @@ fn encode_modes(w: &mut Writer, term: &Terminal) {
     mode_flags |= u32::from(m.modify_other_keys.min(2)) << 16;
     if m.color_scheme_updates {
         mode_flags |= 1 << 18;
+    }
+    if version >= 8 && m.grapheme_cluster {
+        mode_flags |= 1 << 19;
     }
     w.write_u32(mode_flags);
     w.write_u8(match m.mouse_tracking {

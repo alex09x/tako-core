@@ -39,12 +39,17 @@ pub fn inspect(data: &[u8]) -> Result<CheckpointInfo, CheckpointError> {
     let cols = r.read_u32()?;
     let rows = r.read_u32()?;
     Ok(CheckpointInfo {
-        version: u32::from_le_bytes([data[4], data[5], data[6], data[7]]),
+        version: declared_version(data),
         flags: u32::from_le_bytes([data[8], data[9], data[10], data[11]]),
         cols,
         rows,
         payload_len: payload.len() as u32,
     })
+}
+
+/// The version that a container of at least a header declares.
+pub(crate) fn declared_version(data: &[u8]) -> u32 {
+    u32::from_le_bytes([data[4], data[5], data[6], data[7]])
 }
 
 pub(crate) fn validate_container(data: &[u8]) -> Result<(u32, &[u8]), CheckpointError> {
@@ -54,7 +59,7 @@ pub(crate) fn validate_container(data: &[u8]) -> Result<(u32, &[u8]), Checkpoint
     if data[0..4] != MAGIC {
         return Err(CheckpointError::InvalidMagic);
     }
-    let version = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
+    let version = declared_version(data);
     if !supports(version) {
         return Err(CheckpointError::UnsupportedVersion(version));
     }

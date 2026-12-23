@@ -67,7 +67,10 @@ pub(crate) fn read_tabstops(
     Ok(TabStops::from_raw(tab_cols, stops))
 }
 
-pub(crate) fn read_modes(r: &mut Reader<'_>) -> Result<TerminalModes, CheckpointError> {
+pub(crate) fn read_modes(
+    r: &mut Reader<'_>,
+    version: u32,
+) -> Result<TerminalModes, CheckpointError> {
     let mode_flags = r.read_u32()?;
     let mouse_tracking = match r.read_u8()? {
         1 => MouseTracking::Normal,
@@ -92,7 +95,8 @@ pub(crate) fn read_modes(r: &mut Reader<'_>) -> Result<TerminalModes, Checkpoint
         alternate_scroll: (mode_flags & (1 << 12)) != 0,
         synchronized_output: (mode_flags & (1 << 13)) != 0,
         shift_capture: ((mode_flags & (1 << 14)) != 0).then_some((mode_flags & (1 << 15)) != 0),
-        grapheme_cluster: true,
+        // Older versions do not say.
+        grapheme_cluster: version < 8 || (mode_flags & (1 << 19)) != 0,
         modify_other_keys: (((mode_flags >> 16) & 0b11) as u8).min(2),
         color_scheme_updates: (mode_flags & (1 << 18)) != 0,
     })

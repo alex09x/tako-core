@@ -167,6 +167,18 @@ fn the_keyboard_flags_of_both_screens_count_since_version_8() {
     assert_eq!(allocation_cost(&term, 7), allocation_cost(&plain, 7));
 }
 
+/// Nor does it have what came later.
+#[test]
+fn a_version_7_checkpoint_is_what_it_has_always_been() {
+    let mut plain = Terminal::new(80, 24);
+    plain.feed(b"\x1b[?1047h");
+    let mut term = Terminal::new(80, 24);
+    term.feed(b"\x1b[?2027l\x1b[>1u\x1b[?1047h");
+    let as_version = |t: &Terminal, version| t.export_checkpoint_version(version, 0).unwrap();
+    assert_eq!(as_version(&term, 7), as_version(&plain, 7));
+    assert_ne!(as_version(&term, 8), as_version(&plain, 8));
+}
+
 #[test]
 fn a_refusal_says_what_was_wrong() {
     let say = |e: CheckpointError| e.to_string();

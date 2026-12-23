@@ -82,7 +82,7 @@ pub fn import_traced_reserving(
 
     offsets.tab_cols = HEADER_SIZE + r.pos;
     let tabstops = read_tabstops(&mut r, cols, rows)?;
-    let modes = read_modes(&mut r)?;
+    let modes = read_modes(&mut r, version)?;
     let (parser, dcs, dcs_buf, g0, g1, g2, g3, shift_out, gr_slot, single_shift) =
         read_parser_and_charsets(&mut r)?;
 

@@ -131,6 +131,14 @@ fn a_checkpoint_keeps_the_clusters_and_the_importing_hosts_method() {
         restored.grapheme_width_method(),
         GraphemeWidthMethod::Legacy
     );
+    // Mode 2027 is as programs have left it. Version 7 does not say, so there
+    // it is the one of the importing host.
+    for (version, mode) in [(8, 1), (7, 2)] {
+        let mut restored = import(&t.export_checkpoint_version(version, 0).unwrap());
+        feed(&mut restored, "\x1b[?2027$p");
+        let reply = String::from_utf8(restored.take_output()).unwrap();
+        assert_eq!(reply, format!("\x1b[?2027;{mode}$y"));
+    }
     // Version 2 has nowhere to put them: each cell keeps its first character.
     let v2 = import(&t.export_checkpoint_version(2, 0).unwrap());
     assert_eq!(v2.plain_string(), "q\u{1F44D}");
