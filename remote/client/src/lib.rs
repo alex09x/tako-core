@@ -10,6 +10,7 @@ pub use tako_protocol as wire;
 mod client;
 mod fit;
 mod interactive;
+mod keys;
 mod metadata;
 mod relay;
 mod resume;

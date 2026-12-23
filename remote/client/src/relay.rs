@@ -8,8 +8,9 @@
 //! One stream between the user's own terminal and a session.
 use super::client::{Client, Event, REPLY_LIMIT};
 use super::interactive::Options;
+use super::keys::{BACKSLASH, is_ctrl};
 use super::resume::{Place, Start};
-use super::terminal::{DETACH, Raw, Shape, pollin, read_keyboard};
+use super::terminal::{Raw, Shape, pollin, read_keyboard};
 use super::wire::*;
 use serde_json::{Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -172,7 +173,7 @@ impl Client {
                     self.input(eof)?;
                     continue;
                 }
-                let key = input[..count] == [DETACH] && (!running || keyboard);
+                let key = is_ctrl(BACKSLASH, &input[..count]) && (!running || keyboard);
                 if count == 0 || key {
                     // The server may know already that this stream is to end.
                     let told = match leaving {

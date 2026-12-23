@@ -5,13 +5,11 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
+use super::keys::{BACKSLASH, C, ctrl};
 use super::wire::{Result, error, valid_size};
 use std::io::{self, IsTerminal};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-
-/// Ctrl+\
-pub(crate) const DETACH: u8 = 0x1c;
 
 /// How often the terminal has changed its size while a `Raw` was in place.
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
@@ -163,7 +161,9 @@ pub(crate) fn pause(time: Duration) -> Result<bool> {
         if unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32 + 1) } > 0 {
             let mut keys = [0; 8192];
             let count = read_keyboard(&mut keys).map_err(error)?;
-            if count == 0 || keys[..count].iter().any(|k| [DETACH, 3].contains(k)) {
+            let keys = &keys[..count];
+            let gives_up = |key| keys.contains(&(key & 0x1f)) || ctrl(key, keys);
+            if count == 0 || gives_up(BACKSLASH) || gives_up(C) {
                 return Ok(false);
             }
         }
