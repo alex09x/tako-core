@@ -178,7 +178,7 @@ fn test_takocore_modes_tracks_alternate_screen_and_alternate_scroll() {
 #[test]
 fn checkpoint_version_negotiation_is_explicit() {
     let core = TakoCore::new(40, 10);
-    assert_eq!(core.checkpoint_version(), 7);
+    assert_eq!(core.checkpoint_version(), 8);
     assert!(core.checkpoint_supports(1));
     assert!(core.checkpoint_supports(2));
     assert!(core.checkpoint_supports(3));
@@ -186,25 +186,26 @@ fn checkpoint_version_negotiation_is_explicit() {
     assert!(core.checkpoint_supports(5));
     assert!(core.checkpoint_supports(6));
     assert!(core.checkpoint_supports(7));
+    assert!(core.checkpoint_supports(8));
     assert!(!core.checkpoint_supports(0));
-    assert!(!core.checkpoint_supports(8));
+    assert!(!core.checkpoint_supports(9));
 
     core.feed(b"negotiate".to_vec());
     let blob = core.checkpoint_export(0, 1 << 20).unwrap();
 
     let mut newer = blob.clone();
-    newer[4..8].copy_from_slice(&8u32.to_le_bytes());
+    newer[4..8].copy_from_slice(&9u32.to_le_bytes());
     let crc = crate::terminal::checkpoint::crc32(&newer[20..]);
     newer[16..20].copy_from_slice(&crc.to_le_bytes());
 
     let dest = TakoCore::new(20, 6);
     assert_eq!(
         dest.checkpoint_import(newer.clone()),
-        Err(TakoCheckpointError::UnsupportedVersion { version: 8 })
+        Err(TakoCheckpointError::UnsupportedVersion { version: 9 })
     );
     assert_eq!(
         dest.checkpoint_inspect(newer),
-        Err(TakoCheckpointError::UnsupportedVersion { version: 8 })
+        Err(TakoCheckpointError::UnsupportedVersion { version: 9 })
     );
 
     let mut corrupt = blob.clone();
@@ -216,7 +217,7 @@ fn checkpoint_version_negotiation_is_explicit() {
     ));
 
     let info = dest.checkpoint_inspect(blob.clone()).unwrap();
-    assert_eq!((info.version, info.cols, info.rows), (7, 40, 10));
+    assert_eq!((info.version, info.cols, info.rows), (8, 40, 10));
     assert_eq!(info.payload_len as usize, blob.len() - 20);
     assert_eq!(dest.checkpoint_import(blob), Ok(()));
 }

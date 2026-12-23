@@ -8,8 +8,9 @@
  * SPDX-License-Identifier: MIT
  */
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Charset {
+    #[default]
     Ascii,
     DecSpecialGraphics,
     /// UK national set: '#' maps to the pound sign.

@@ -149,6 +149,7 @@ impl Terminal {
     pub(crate) fn switch_screen(&mut self, to: ScreenBuffer) {
         if to != self.active {
             self.input_start = None;
+            std::mem::swap(&mut self.cursor.saved, &mut self.saved_behind);
         }
         // The held lines go while the screen being left is still active, so
         // its images on them are pruned with them.

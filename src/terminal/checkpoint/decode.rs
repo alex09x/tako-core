@@ -17,6 +17,7 @@ use super::decode_state::{
 use super::grid::{read_clusters, read_grid};
 use super::host::read_host_config;
 use super::reader::Reader;
+use super::saved_cursor::read_saved_cursors;
 use super::types::{
     CheckpointError, FieldOffsets, HEADER_SIZE, MAX_DIM, MAX_IMPORT_ALLOC_BYTES,
     MIN_SUPPORTED_VERSION,
@@ -75,7 +76,9 @@ pub fn import_traced_reserving(
     let (mut primary, prim_sb_len) = read_grid(&mut r, cols, rows, version)?;
     let (mut alternate, _) = read_grid(&mut r, cols, rows, version)?;
 
-    let (cursor, cursor_visible, cursor_shape, cursor_blinking) = read_cursor(&mut r)?;
+    let (mut cursor, cursor_visible, cursor_shape, cursor_blinking) = read_cursor(&mut r)?;
+    let (saved, saved_behind) = read_saved_cursors(&mut r, active_screen, version)?;
+    cursor.saved = saved;
 
     offsets.tab_cols = HEADER_SIZE + r.pos;
     let tabstops = read_tabstops(&mut r, cols, rows)?;
@@ -169,6 +172,7 @@ pub fn import_traced_reserving(
         alternate,
         active: active_screen,
         cursor,
+        saved_behind,
         scroll_top,
         scroll_bottom,
         scroll_left,

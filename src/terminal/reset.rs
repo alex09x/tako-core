@@ -175,9 +175,7 @@ impl Terminal {
 
     /// DECSTR (`CSI ! p`): reset cursor attributes/charset/modes/scroll region.
     pub(crate) fn soft_reset(&mut self) {
-        self.cursor.fg = Color::Default;
-        self.cursor.bg = Color::Default;
-        self.cursor.attrs = CellAttrs::empty();
+        self.sgr_reset();
         self.cursor.saved = None;
         self.cursor_visible = true;
         self.modes.origin_mode = false;
@@ -205,6 +203,7 @@ impl Terminal {
         self.alternate = Grid::with_scrollback_capacity(cols, rows, 0);
         self.switch_screen(ScreenBuffer::Primary);
         self.cursor = Cursor::default();
+        self.saved_behind = None;
         self.scroll_top = 0;
         self.scroll_bottom = rows.saturating_sub(1);
         self.scroll_left = 0;

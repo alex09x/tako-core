@@ -14,9 +14,7 @@ use super::types::{CheckpointError, KITTY_FLAGS_SPINE, MAX_DIM};
 use crate::grid::CellAttrs;
 use crate::kitty_keyboard::{KittyFlags, KittyKeyboardState};
 use crate::terminal::modes::TerminalModes;
-use crate::terminal::{
-    Charset, Cursor, CursorShape, MouseTracking, ProtectedMode, SavedCursor, TabStops,
-};
+use crate::terminal::{Cursor, CursorShape, MouseTracking, TabStops};
 
 pub(crate) fn read_cursor(
     r: &mut Reader<'_>,
@@ -32,46 +30,6 @@ pub(crate) fn read_cursor(
     let cursor_shape = shape_from_code(r.read_u8()?);
     let cursor_blinking = r.read_bool()?;
 
-    let saved_cursor = if r.read_bool()? {
-        let s_row = r.read_u32()? as usize;
-        let s_col = r.read_u32()? as usize;
-        let s_fg = r.read_color()?;
-        let s_bg = r.read_color()?;
-        let s_attrs = CellAttrs::from_bits_truncate(r.read_u16()?);
-        let u8_to_cs = |b: u8| match b {
-            1 => Charset::DecSpecialGraphics,
-            2 => Charset::British,
-            _ => Charset::Ascii,
-        };
-        let s_g0 = u8_to_cs(r.read_u8()?);
-        let s_g1 = u8_to_cs(r.read_u8()?);
-        let s_shift_out = r.read_bool()?;
-        let s_origin_mode = r.read_bool()?;
-        let s_pending_wrap = r.read_bool()?;
-        let s_prot = match r.read_u8()? {
-            1 => ProtectedMode::Iso,
-            2 => ProtectedMode::Dec,
-            _ => ProtectedMode::Off,
-        };
-        let s_gr_slot = r.read_u8()?;
-        Some(SavedCursor {
-            row: s_row,
-            col: s_col,
-            fg: s_fg,
-            bg: s_bg,
-            attrs: s_attrs,
-            g0: s_g0,
-            g1: s_g1,
-            shift_out: s_shift_out,
-            origin_mode: s_origin_mode,
-            pending_wrap: s_pending_wrap,
-            protected_mode: s_prot,
-            gr_slot: s_gr_slot,
-        })
-    } else {
-        None
-    };
-
     let cursor = Cursor {
         row: cursor_row,
         col: cursor_col,
@@ -80,7 +38,7 @@ pub(crate) fn read_cursor(
         attrs: cursor_attrs,
         underline_style: cursor_ul_style,
         underline_color: cursor_ul_color,
-        saved: saved_cursor,
+        saved: None,
     };
     Ok((cursor, cursor_visible, cursor_shape, cursor_blinking))
 }

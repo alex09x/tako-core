@@ -33,6 +33,7 @@ pub(crate) mod query;
 pub(crate) mod replay;
 pub(crate) mod reset;
 pub(crate) mod sanitize;
+pub(crate) mod saved_cursor;
 pub(crate) mod screen;
 pub(crate) mod selection_api;
 pub(crate) mod sgr;

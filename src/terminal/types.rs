@@ -23,15 +23,18 @@ pub const MAX_INLINE_IMAGE_ROW_SPAN: usize = 1024;
 /// Maximum pixel dimension (width or height) allowed for image layout calculations.
 pub const MAX_INLINE_IMAGE_PIXEL_DIM: u32 = crate::graphics::MAX_IMAGE_SIDE;
 
-/// A cursor position + pending SGR state snapshot, as saved by DECSC (`ESC
-/// 7`) / `CSI s` and restored by DECRC (`ESC 8`) / `CSI u`.
-#[derive(Debug, Clone, Copy)]
+/// The cursor, the pen and the character sets as DECSC (`ESC 7`), `CSI s`
+/// and mode 1048 save them for DECRC (`ESC 8`), `CSI u` and leaving that
+/// mode. The default is what those restore when nothing was saved.
+#[derive(Debug, Clone, Copy, Default)]
 pub struct SavedCursor {
     pub row: usize,
     pub col: usize,
     pub fg: Color,
     pub bg: Color,
     pub attrs: CellAttrs,
+    pub underline_style: u8,
+    pub underline_color: Color,
     pub g0: Charset,
     pub g1: Charset,
     pub shift_out: bool,
@@ -52,6 +55,7 @@ pub struct Cursor {
     pub attrs: CellAttrs,
     pub underline_style: u8,
     pub underline_color: Color,
+    /// The one saved on the active screen. The other screen has its own.
     pub saved: Option<SavedCursor>,
 }
 
@@ -124,8 +128,9 @@ pub enum SemanticContent {
 /// (DECSCA sets DEC-style, SPA/EPA set ISO-style). The most recent setter
 /// wins; plain erases respect only ISO protection, selective erases
 /// (DECSED/DECSEL) respect both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProtectedMode {
+    #[default]
     Off,
     Iso,
     Dec,

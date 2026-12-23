@@ -12,7 +12,7 @@ use crate::grid::Cell;
 use crate::parser::Perform;
 use crate::terminal::response;
 use crate::terminal::state::Terminal;
-use crate::terminal::types::{ProtectedMode, SavedCursor};
+use crate::terminal::types::ProtectedMode;
 
 use super::csi_private::handle_csi_private;
 use super::cursor_left::cursor_left;
@@ -171,25 +171,8 @@ pub(crate) fn perform_csi_dispatch(
             }
             terminal.pending_wrap = false;
         }
-        's' => {
-            terminal.cursor.saved = Some(SavedCursor {
-                row: terminal.cursor.row,
-                col: terminal.cursor.col,
-                fg: terminal.cursor.fg,
-                bg: terminal.cursor.bg,
-                attrs: terminal.cursor.attrs,
-                g0: terminal.g0,
-                g1: terminal.g1,
-                shift_out: terminal.shift_out,
-                origin_mode: terminal.modes.origin_mode,
-                pending_wrap: terminal.pending_wrap,
-                protected_mode: terminal.protected_mode,
-                gr_slot: terminal.gr_slot,
-            });
-        }
-        'u' => {
-            terminal.restore_saved_cursor();
-        }
+        's' => terminal.save_cursor(),
+        'u' => terminal.restore_saved_cursor(),
         'L' => terminal.insert_lines(param_nonzero_or(params, 0, 1) as usize),
         'M' => terminal.delete_lines(param_nonzero_or(params, 0, 1) as usize),
         '@' => terminal.insert_chars(param_nonzero_or(params, 0, 1) as usize),

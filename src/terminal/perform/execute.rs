@@ -12,9 +12,7 @@ use crate::graphics::GraphicsResponse;
 
 use super::super::events::TerminalEvent;
 use super::super::state::Terminal;
-use super::super::types::{
-    DcsKind, GraphicsPlacement, MAX_INLINE_IMAGE_ROW_SPAN, ProtectedMode, SavedCursor,
-};
+use super::super::types::{DcsKind, GraphicsPlacement, MAX_INLINE_IMAGE_ROW_SPAN, ProtectedMode};
 
 impl Terminal {
     pub(crate) fn perform_execute(&mut self, byte: u8) {
@@ -126,25 +124,8 @@ impl Terminal {
         }
         match byte {
             b'H' => self.tabstops.set(self.cursor.col),
-            b'7' => {
-                self.cursor.saved = Some(SavedCursor {
-                    row: self.cursor.row,
-                    col: self.cursor.col,
-                    fg: self.cursor.fg,
-                    bg: self.cursor.bg,
-                    attrs: self.cursor.attrs,
-                    g0: self.g0,
-                    g1: self.g1,
-                    shift_out: self.shift_out,
-                    origin_mode: self.modes.origin_mode,
-                    pending_wrap: self.pending_wrap,
-                    protected_mode: self.protected_mode,
-                    gr_slot: self.gr_slot,
-                });
-            }
-            b'8' => {
-                self.restore_saved_cursor();
-            }
+            b'7' => self.save_cursor(),
+            b'8' => self.restore_saved_cursor(),
             b'D' => self.line_feed(),
             b'M' => self.reverse_index(),
             b'E' => {

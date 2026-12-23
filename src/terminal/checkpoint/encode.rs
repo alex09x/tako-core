@@ -13,6 +13,7 @@ use super::commands::write_commands;
 use super::encode_graphics::encode_graphics;
 use super::grid::{write_clusters, write_grid};
 use super::host::{shape_code, write_host_config};
+use super::saved_cursor::write_saved_cursors;
 use super::types::{CheckpointError, MAX_DIM, MAX_IMPORT_ALLOC_BYTES};
 use super::writer::Writer;
 use crate::parser::State;
@@ -81,7 +82,7 @@ pub(crate) fn encode(
     write_grid(&mut w, &term.primary, rows, version);
     write_grid(&mut w, &term.alternate, rows, version);
 
-    encode_cursor(&mut w, term);
+    encode_cursor(&mut w, term, version);
     encode_tabstops(&mut w, term, cols);
     encode_modes(&mut w, term);
     encode_parser(&mut w, term);
@@ -186,7 +187,7 @@ pub(crate) fn encode(
     Ok(w)
 }
 
-fn encode_cursor(w: &mut Writer, term: &Terminal) {
+fn encode_cursor(w: &mut Writer, term: &Terminal, version: u32) {
     w.write_u32(term.cursor.row as u32);
     w.write_u32(term.cursor.col as u32);
     w.write_color(term.cursor.fg);
@@ -197,36 +198,7 @@ fn encode_cursor(w: &mut Writer, term: &Terminal) {
     w.write_bool(term.cursor_visible);
     w.write_u8(shape_code(term.cursor_style.shape));
     w.write_bool(term.cursor_style.blinking);
-
-    if let Some(ref saved) = term.cursor.saved {
-        w.write_bool(true);
-        w.write_u32(saved.row as u32);
-        w.write_u32(saved.col as u32);
-        w.write_color(saved.fg);
-        w.write_color(saved.bg);
-        w.write_u16(saved.attrs.bits());
-        w.write_u8(match saved.g0 {
-            Charset::Ascii => 0,
-            Charset::DecSpecialGraphics => 1,
-            Charset::British => 2,
-        });
-        w.write_u8(match saved.g1 {
-            Charset::Ascii => 0,
-            Charset::DecSpecialGraphics => 1,
-            Charset::British => 2,
-        });
-        w.write_bool(saved.shift_out);
-        w.write_bool(saved.origin_mode);
-        w.write_bool(saved.pending_wrap);
-        w.write_u8(match saved.protected_mode {
-            ProtectedMode::Off => 0,
-            ProtectedMode::Iso => 1,
-            ProtectedMode::Dec => 2,
-        });
-        w.write_u8(saved.gr_slot);
-    } else {
-        w.write_bool(false);
-    }
+    write_saved_cursors(w, term, version);
 }
 
 fn encode_tabstops(w: &mut Writer, term: &Terminal, cols: usize) {

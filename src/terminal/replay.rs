@@ -18,7 +18,10 @@ use crate::charset::Charset;
 use crate::cursor_style::CursorShape;
 use crate::grid::{Cell, CellAttrs, Color, Grid};
 use crate::modes::MouseTracking;
+use saved::save_cursor;
 use std::ops::Range;
+
+mod saved;
 
 type Style = (Color, Color, CellAttrs, u8, Color);
 
@@ -241,59 +244,6 @@ impl Terminal {
         Self::screen_text(grid, cursor_row, out);
     }
 
-    /// While a full-screen program runs, the shell's screen behind it: its
-    /// history and rows, then the cursor and pen saved on entering the
-    /// alternate screen, so leaving it later (1049l) lands where it would
-    /// have. Entering with 1049h saves exactly that cursor again.
-    fn write_primary_behind_alternate(&self, out: &mut Vec<u8>) {
-        let Some(saved) = self.cursor.saved else {
-            // Entered without saving a cursor (47 or 1047): the shell
-            // screen comes back, but nothing is saved for leaving.
-            Self::screen_with_history(&self.primary, self.primary.rows().saturating_sub(1), out);
-            out.extend_from_slice(b"\x1b[?1047h\x1b[H\x1b[0m");
-            return;
-        };
-        let rows = self.primary.rows();
-        let cols = self.primary.cols();
-        let (row, col) = (
-            saved.row.min(rows.saturating_sub(1)),
-            saved.col.min(cols.saturating_sub(1)),
-        );
-        Self::screen_with_history(&self.primary, row, out);
-        // A pending wrap is part of what 1049l restores: reprinting the
-        // saved glyph sets it again before the cursor is saved.
-        let reprint = saved
-            .pending_wrap
-            .then(|| pending_wrap_cell(&self.primary, row, col))
-            .flatten();
-        let at = reprint.map_or(col, |(lead, _)| lead);
-        out.extend_from_slice(format!("\x1b[{};{}H", row + 1, at + 1).as_bytes());
-        if let Some((_, cell)) = reprint {
-            reprint_cell(&self.primary, cell, out);
-        }
-        sgr_into(out, (saved.fg, saved.bg, saved.attrs, 0, Color::Default));
-        // The saved character sets too; the alternate screen's own are set
-        // after it is drawn (write_charsets).
-        for (slot, charset) in [(b'(', saved.g0), (b')', saved.g1)] {
-            if let Some(fin) = designator(charset) {
-                out.extend_from_slice(&[0x1b, slot, fin]);
-            }
-        }
-        if saved.shift_out {
-            out.push(0x0e);
-        }
-        out.extend_from_slice(b"\x1b[?1049h\x1b[H\x1b[0m");
-        // Back to the defaults for drawing: the cells hold translated glyphs.
-        if saved.shift_out {
-            out.push(0x0f);
-        }
-        for (slot, charset) in [(b'(', saved.g0), (b')', saved.g1)] {
-            if designator(charset).is_some() {
-                out.extend_from_slice(&[0x1b, slot, b'B']);
-            }
-        }
-    }
-
     fn write_modes(&self, out: &mut Vec<u8>) {
         let m = &self.modes;
         let mut set = |on: bool, default: bool, code: &str| {
@@ -492,6 +442,9 @@ impl Terminal {
             Self::screen_text(&self.alternate, self.cursor.row, &mut out);
         } else {
             Self::screen_with_history(&self.primary, self.cursor.row, &mut out);
+        }
+        if let Some(saved) = &self.cursor.saved {
+            save_cursor(self.active_grid(), saved, b"\x1b7", &mut out);
         }
         self.write_modes(&mut out);
         self.write_cursor(&mut out);

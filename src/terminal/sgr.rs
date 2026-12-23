@@ -11,7 +11,7 @@
 use crate::grid::{CellAttrs, Color};
 
 use super::state::Terminal;
-use super::types::{SavedCursor, ScreenBuffer};
+use super::types::ScreenBuffer;
 
 impl Terminal {
     pub(crate) fn sgr_reset(&mut self) {
@@ -147,26 +147,6 @@ impl Terminal {
         self.pending_wrap = false;
     }
 
-    pub(crate) fn restore_saved_cursor(&mut self) {
-        let Some(saved) = self.cursor.saved else {
-            return;
-        };
-        let rows = self.active_grid().rows();
-        let cols = self.active_grid().cols();
-        self.cursor.row = saved.row.min(rows.saturating_sub(1));
-        self.cursor.col = saved.col.min(cols.saturating_sub(1));
-        self.cursor.fg = saved.fg;
-        self.cursor.bg = saved.bg;
-        self.cursor.attrs = saved.attrs;
-        self.g0 = saved.g0;
-        self.g1 = saved.g1;
-        self.shift_out = saved.shift_out;
-        self.modes.origin_mode = saved.origin_mode;
-        self.pending_wrap = saved.pending_wrap;
-        self.protected_mode = saved.protected_mode;
-        self.gr_slot = saved.gr_slot;
-    }
-
     pub(crate) fn csi_private_mode(&mut self, params: &[u16], action: char) {
         let set = action == 'h';
         for &p in params {
@@ -196,25 +176,15 @@ impl Terminal {
                         self.switch_screen(ScreenBuffer::Primary);
                     }
                 }
+                1048 if set => self.save_cursor(),
+                1048 => self.restore_saved_cursor(),
                 1049 => {
                     if set {
                         if self.active == ScreenBuffer::Primary {
-                            self.cursor.saved = Some(SavedCursor {
-                                row: self.cursor.row,
-                                col: self.cursor.col,
-                                fg: self.cursor.fg,
-                                bg: self.cursor.bg,
-                                attrs: self.cursor.attrs,
-                                g0: self.g0,
-                                g1: self.g1,
-                                shift_out: self.shift_out,
-                                origin_mode: self.modes.origin_mode,
-                                pending_wrap: self.pending_wrap,
-                                protected_mode: self.protected_mode,
-                                gr_slot: self.gr_slot,
-                            });
+                            self.save_cursor();
                             self.switch_screen(ScreenBuffer::Alternate);
                             self.alternate.clear_all();
+                            self.pending_wrap = false;
                             self.clear_graphics_screen(ScreenBuffer::Alternate);
                         }
                     } else if self.active == ScreenBuffer::Alternate {

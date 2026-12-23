@@ -28,7 +28,7 @@ use super::events::{ContextFrame, TerminalEvent};
 use super::program_status::ProgramStatusTable;
 use super::types::{
     ClipboardPolicy, Cursor, DcsKind, GraphemeWidthMethod, GraphicsPlacement, InFlightOsc99,
-    ProtectedMode, ScreenBuffer, SemanticContent,
+    ProtectedMode, SavedCursor, ScreenBuffer, SemanticContent,
 };
 
 /// Terminal state machine: owns a primary and alternate [`Grid`], a
@@ -41,6 +41,8 @@ pub struct Terminal {
     pub(crate) alternate: Grid,
     pub(crate) active: ScreenBuffer,
     pub(crate) cursor: Cursor,
+    /// The cursor saved on the screen that is not active.
+    pub(crate) saved_behind: Option<SavedCursor>,
     pub(crate) scroll_top: usize,
     pub(crate) scroll_bottom: usize,
     /// Left/right scroll margins (DECSLRM), 0-based inclusive. Full width
@@ -212,6 +214,7 @@ impl Terminal {
             alternate: Grid::with_scrollback_capacity(cols, rows, 0),
             active: ScreenBuffer::Primary,
             cursor: Cursor::default(),
+            saved_behind: None,
             scroll_top: 0,
             scroll_bottom: rows.saturating_sub(1),
             scroll_left: 0,

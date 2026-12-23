@@ -46,6 +46,7 @@ pub(crate) fn handle_csi_private(
                 45 => set(terminal.modes.reverse_wrap),
                 69 => set(terminal.modes.left_right_margin_mode),
                 47 | 1047 | 1049 => set(terminal.active == ScreenBuffer::Alternate),
+                1048 => set(terminal.cursor.saved.is_some()),
                 1000 => set(terminal.modes.mouse_tracking == crate::modes::MouseTracking::Normal),
                 1002 => {
                     set(terminal.modes.mouse_tracking == crate::modes::MouseTracking::ButtonEvent)
