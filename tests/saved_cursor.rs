@@ -165,6 +165,15 @@ fn a_restore_brings_it_back() {
         ),
         ("a due wrap on a blank", "0123456789\x1b7\x1b[2J\x1b[H"),
         (
+            "a due wrap before a wide one",
+            "0123456789\x1b7\x1b[H012345678\u{4e16}",
+        ),
+        ("the blank before a wide one", "012345678\u{4e16}\x1b[1;10H"),
+        (
+            "the live cursor before a wide one",
+            "0123456789\x1b7\x1b[H012345678\u{4e16}\x1b8",
+        ),
+        (
             "pen and charsets",
             "\x1b[1;4:3;31;44m\x1b(0\x1b)A\x0e\x1b7\x1b[m\x1b(B\x0f",
         ),

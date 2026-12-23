@@ -45,16 +45,10 @@ pub(crate) struct Marks<'a> {
 }
 
 impl Marks<'_> {
-    /// Cursors from outside can be anywhere.
     pub(super) fn on_screen(self, grid: &Grid) -> Self {
-        let clamp = |at: CursorAt| CursorAt {
-            row: at.row.min(grid.rows - 1),
-            col: at.col.min(grid.cols - 1),
-            ..at
-        };
         Self {
-            cursor: self.cursor.map(clamp),
-            saved: self.saved.map(clamp),
+            cursor: self.cursor.map(|at| grid.cursor_on_screen(at)),
+            saved: self.saved.map(|at| grid.cursor_on_screen(at)),
             ..self
         }
     }
@@ -82,6 +76,23 @@ impl From<Marks<'_>> for Moved {
 }
 
 impl Grid {
+    /// Cursors from outside can be anywhere.
+    pub(crate) fn cursor_on_screen(&self, at: CursorAt) -> CursorAt {
+        let row = at.row.min(self.rows - 1);
+        let col = at.col.min(self.cols - 1);
+        let (part, _) = self.line_part(self.scrollback.len() + row);
+        if at.wrap_due && col >= part.len() {
+            // No text ends in this cell: a wide character had no room there.
+            // The next character goes where that one is.
+            return CursorAt {
+                row: row + 1,
+                col: 0,
+                wrap_due: false,
+            };
+        }
+        CursorAt { row, col, ..at }
+    }
+
     /// Both cursors on the screen after a resize that took them to rows
     /// counted from `above` rows higher: these went to the history.
     pub(super) fn settle(&self, moved: Moved, above: usize) -> Moved {

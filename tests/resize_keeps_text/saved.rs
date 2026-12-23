@@ -206,6 +206,14 @@ fn a_saved_cursor_away_from_the_text() {
             (4, 1),
             "01234\n56789\n\n\n X",
         ),
+        // A wide character that had no room is where the next one goes.
+        (
+            (5, 3),
+            "01234\x1b7\x1b[H0123\u{4e16}",
+            (8, 3),
+            (0, 4),
+            "0123X",
+        ),
         // Its row went to the history.
         ((10, 3), "ab\x1b7\r\nc\r\nd", (10, 1), (0, 2), "d X"),
         ((10, 3), "ab\x1b7\r\nc\r\nd", (12, 1), (0, 2), "d X"),

@@ -16,6 +16,14 @@ use crate::grid::{CursorAt, Marks};
 use crate::tabstops::TabStops;
 
 impl Terminal {
+    pub(super) fn cursor_at(&self) -> CursorAt {
+        CursorAt {
+            row: self.cursor.row,
+            col: self.cursor.col,
+            wrap_due: self.pending_wrap,
+        }
+    }
+
     pub fn resize(&mut self, cols: usize, rows: usize) {
         if cols == 0 || rows == 0 {
             return;
@@ -81,11 +89,7 @@ impl Terminal {
         let active = screen == self.active;
         let marks = if active {
             Marks {
-                cursor: Some(CursorAt {
-                    row: self.cursor.row,
-                    col: self.cursor.col,
-                    wrap_due: self.pending_wrap,
-                }),
+                cursor: Some(self.cursor_at()),
                 saved: self.cursor.saved.as_ref().map(SavedCursor::at),
                 anchors: &anchors,
             }

@@ -16,7 +16,7 @@
 use super::{GraphemeWidthMethod, ScreenBuffer, Terminal};
 use crate::charset::Charset;
 use crate::cursor_style::CursorShape;
-use crate::grid::{Cell, CellAttrs, Color, Grid};
+use crate::grid::{Cell, CellAttrs, Color, CursorAt, Grid};
 use crate::modes::MouseTracking;
 use saved::save_cursor;
 use std::ops::Range;
@@ -294,13 +294,9 @@ impl Terminal {
                 format!("\x1b[{};{}s", self.scroll_left + 1, self.scroll_right + 1).as_bytes(),
             );
         }
-        let (row, col) = (
-            self.cursor.row.min(rows.saturating_sub(1)),
-            self.cursor.col.min(cols.saturating_sub(1)),
-        );
         let grid = self.active_grid();
-        let reprint = self
-            .pending_wrap
+        let CursorAt { row, col, wrap_due } = grid.cursor_on_screen(self.cursor_at());
+        let reprint = wrap_due
             .then(|| pending_wrap_cell(grid, row, col))
             .flatten();
         let at = reprint.map_or(col, |(lead, _)| lead);
