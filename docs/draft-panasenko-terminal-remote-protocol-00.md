@@ -393,9 +393,9 @@ terminal has 24 rows and 80 columns until a client attaches.
 ({{restore}}).
 
 A record has `name`, `pid`, `created` (seconds since the Unix epoch),
-`cwd`, and the number of attached `clients`. It also has `sessionId`,
-`writer` (a boolean), `viewers` (a count) and `exit` ({{retain}}) if the
-session supports them.
+`cwd`, and the number of attached `clients`, without the viewers. It also has
+`sessionId`, `writer` (a boolean), `viewers` (a count) and `exit`
+({{retain}}) if the session supports them.
 
 # Attaching {#attach}
 

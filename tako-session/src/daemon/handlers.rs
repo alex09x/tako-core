@@ -11,7 +11,7 @@
 //! What the daemon does with each request a client sends.
 
 use super::input_queue::Source;
-use super::{Daemon, Role, inject, labels, unix_seconds};
+use super::{Client, Daemon, Role, inject, labels, unix_seconds};
 use crate::ipc::{
     End, GuardReply, Info, MAX_CMD_LEN, Resize, Tag, labels_to_payload, validate_label_pairs,
 };
@@ -305,12 +305,13 @@ impl Daemon {
 
     fn handle_info(&mut self, i: usize) {
         self.set_pwd();
-        // Everybody but the one asking and those who only watch.
+        // Neither the one asking, nor others who only ask or watch.
+        let attached = |c: &Client| matches!(c.role, Role::Terminal | Role::Writer);
         let others = self
             .clients
             .iter()
             .enumerate()
-            .filter(|(n, c)| *n != i && c.role != Role::Viewer && !c.closing);
+            .filter(|(n, c)| *n != i && attached(c));
         let mut info = Info {
             clients_len: others.count() as u64,
             pid: self.pid,

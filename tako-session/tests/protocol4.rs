@@ -56,6 +56,34 @@ fn a_wrong_id_or_a_busy_session_refuses_before_any_effect() {
     writer.wait_output("still-mine");
 }
 
+/// How many others are attached, as every listing of the sessions asks.
+fn clients(dir: &Dir, name: &str) -> u64 {
+    let mut p = Peer::connect(&dir.socket(name));
+    p.send(Tag::INFO, b"");
+    Info::decode(&p.expect(Tag::INFO)).unwrap().clients_len
+}
+
+#[test]
+fn whoever_only_asks_does_not_count_as_a_client() {
+    let dir = Dir::new("p4count");
+    dir.create("n");
+    // Another program that asks at the same time, and one that has not said
+    // yet what it wants.
+    let mut asking = Peer::connect(&dir.socket("n"));
+    asking.send(Tag::STATUS, b"");
+    asking.expect(Tag::STATUS);
+    let _silent = Peer::connect(&dir.socket("n"));
+    assert_eq!(clients(&dir, "n"), 0);
+    let mut terminal = Peer::connect(&dir.socket("n"));
+    terminal.init(24, 80);
+    terminal.expect(Tag::RESIZE);
+    assert_eq!(clients(&dir, "n"), 1);
+    // One that is attached itself hears of the others.
+    terminal.send(Tag::INFO, b"");
+    let others = Info::decode(&terminal.expect(Tag::INFO)).unwrap();
+    assert_eq!(others.clients_len, 0);
+}
+
 #[test]
 fn a_viewer_never_leads_resizes_or_types() {
     let dir = Dir::new("p4view");
@@ -75,12 +103,7 @@ fn a_viewer_never_leads_resizes_or_types() {
     viewer.send(Tag::KILL, b"");
     let s = status(&dir, "v");
     assert_eq!((s.viewers, s.writer), (1, false));
-    // Not an attached terminal. The connection of `status` may still count.
-    wait_until(Duration::from_secs(5), || {
-        let mut p = Peer::connect(&dir.socket("v"));
-        p.send(Tag::INFO, b"");
-        Info::decode(&p.expect(Tag::INFO)).unwrap().clients_len == 0
-    });
+    assert_eq!(clients(&dir, "v"), 0);
 
     for round in 0..2 {
         let (mut writer, _, _) = join(&dir, "v", &request(30 + round, 100, 0));
@@ -90,6 +113,7 @@ fn a_viewer_never_leads_resizes_or_types() {
             (30 + round, 100, false)
         );
         ready(&mut viewer);
+        assert_eq!(clients(&dir, "v"), 1);
         let line = format!("round-{round}\r");
         writer.send(Tag::INPUT, line.as_bytes());
         writer.wait_output(&format!("<round-{round}>"));

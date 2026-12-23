@@ -188,9 +188,12 @@ is on. A client that attaches later gets the mode with the screen, and behind
 every full reset (`ESC c`) in the output.
 
 A session record has string `name`, integer `pid`, integer `created` (Unix
-seconds), integer `clients`, string `cwd` and an object `signal`. Treat cwd as
-display text. It can be a file URI. Use the session PID and creation time as
-a pair for reconnect. A run may report the wrapper PID.
+seconds), integer `clients`, string `cwd` and an object `signal`. `clients` is
+the number of attached clients, without the viewers. The session runtimes of
+tako-core 0.3 and older also count connections that only ask for something at
+that moment, so one answer above zero does not prove that a session is in use.
+Treat cwd as display text. It can be a file URI. Use the session PID and
+creation time as a pair for reconnect. A run may report the wrapper PID.
 
 ### Ending sessions on one server
 

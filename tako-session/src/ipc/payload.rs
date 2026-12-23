@@ -75,6 +75,7 @@ pub fn append_size_frames(out: &mut Vec<u8>, tag: Tag, size: Resize) {
 /// zero padding to 552.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Info {
+    /// The other clients that are attached. Viewers are counted in `Status`.
     pub clients_len: u64,
     pub pid: i32,
     pub cmd: Vec<u8>,
