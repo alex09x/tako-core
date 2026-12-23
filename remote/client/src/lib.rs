@@ -15,7 +15,7 @@ mod relay;
 mod resume;
 mod ssh;
 mod terminal;
-pub use client::{Client, Event, FEATURES};
+pub use client::{Callbacks, Client, Event, FEATURES};
 pub use interactive::Options;
 pub use ssh::{host_ok, ssh};
 pub mod agent;

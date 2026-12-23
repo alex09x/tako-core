@@ -40,7 +40,7 @@ fn main() -> ExitCode {
             if let Some(event) = commands::from_session(&words) {
                 event.map(|_| 0)
             } else {
-                return commands::dispatch(&args, |_| {}).unwrap_or(ExitCode::from(2));
+                return commands::dispatch(&args, Default::default()).unwrap_or(ExitCode::from(2));
             }
         }
     };

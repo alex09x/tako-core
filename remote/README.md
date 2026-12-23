@@ -107,7 +107,10 @@ connections.
 
 `Client::open_with(host, true, &tako_client::FEATURES)` asks for the
 extensions, and `enabled` tells what the server turned on. `Client::join`
-runs the interactive attach with `Options`. To drive a stream yourself, send
+runs the interactive attach with `Options`. With `view` the terminal needs the
+session's grid, and `join` asks it for that with `CSI 8 ; rows ; cols t`. Any
+program can print the same, so if yours draws the terminal itself, give the
+client `Callbacks` whose `grid` takes the size. To drive a stream yourself, send
 `session.attach` or `session.view` with `call` and read `event`. Name the
 modes your terminal has in `modes`. The `tako` command cannot know what the
 terminal it runs in has, and sends none. After a

@@ -5,6 +5,7 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
+use super::fit::Grid;
 use super::ssh::ssh;
 use super::{local, wire::*};
 use serde_json::{Value, json};
@@ -38,6 +39,27 @@ pub(crate) fn like_here(mut params: Value) -> Value {
 
 pub(super) const REPLY_LIMIT: Option<Duration> = Some(Duration::from_secs(60));
 
+/// What the program around a client is told besides the output.
+#[derive(Clone, Copy)]
+pub struct Callbacks {
+    /// The status, the progress or a message of an agent in the session.
+    pub signal: fn(&Value),
+    /// The rows and columns of the session that a viewer shows, and `None`
+    /// when it stops. The client asks its terminal for them as well, but in
+    /// the output, where any program can print the same. A program that draws
+    /// the terminal itself can tell from here who wants another size.
+    pub grid: fn(Option<Grid>),
+}
+
+impl Default for Callbacks {
+    fn default() -> Self {
+        Self {
+            signal: |_| {},
+            grid: |_| {},
+        }
+    }
+}
+
 pub struct Client {
     pub(crate) stream: UnixStream,
     child: Option<Child>,
@@ -51,7 +73,7 @@ pub struct Client {
     pub refusal: Value,
     /// Notifications that arrived while a reply was awaited.
     notices: VecDeque<Value>,
-    pub(crate) on_signal: fn(&Value),
+    pub(crate) callbacks: Callbacks,
 }
 
 /// What an open stream delivers.
@@ -92,12 +114,17 @@ impl Client {
             lost: false,
             refusal: Value::Null,
             notices: VecDeque::new(),
-            on_signal: |_| {},
+            callbacks: Callbacks::default(),
         }
     }
 
     pub fn with_signals(mut self, callback: fn(&Value)) -> Self {
-        self.on_signal = callback;
+        self.callbacks.signal = callback;
+        self
+    }
+
+    pub fn with_callbacks(mut self, callbacks: Callbacks) -> Self {
+        self.callbacks = callbacks;
         self
     }
 
@@ -267,7 +294,7 @@ impl Client {
             JSON => {
                 let message: Value = serde_json::from_slice(&frame.data).map_err(error)?;
                 if message["method"] == "session.signal" && message["jsonrpc"] == "2.0" {
-                    (self.on_signal)(&message["params"]);
+                    (self.callbacks.signal)(&message["params"]);
                 }
                 Ok(Event::Notice(message))
             }

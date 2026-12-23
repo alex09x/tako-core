@@ -6,7 +6,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::{
-    Client, FEATURES, Options, agent, bench,
+    Callbacks, Client, FEATURES, Options, agent, bench,
     client::like_here,
     metadata,
     wire::{self, Result, error},
@@ -61,7 +61,7 @@ Prefix with --json for structured answers. Ctrl+\ detaches an interactive client
 Use SSH aliases from ~/.ssh/config. Create returns immediately. Run attaches.
 "#;
 
-pub fn dispatch(argv: &[String], callback: fn(&Value)) -> Option<ExitCode> {
+pub fn dispatch(argv: &[String], callbacks: Callbacks) -> Option<ExitCode> {
     let raw: Vec<_> = argv.iter().map(String::as_str).collect();
     let (json, args) = match raw.as_slice() {
         ["--json", rest @ ..] => (true, rest),
@@ -81,7 +81,7 @@ pub fn dispatch(argv: &[String], callback: fn(&Value)) -> Option<ExitCode> {
         print!("{HELP}");
         return Some(ExitCode::SUCCESS);
     }
-    match dispatch_inner(args, callback) {
+    match dispatch_inner(args, callbacks) {
         Ok(Some(value)) => {
             if let Some(code) = value["run_exit"].as_u64() {
                 return Some(ExitCode::from(code as u8));
@@ -145,7 +145,7 @@ fn retain(value: &str) -> Result<Value> {
     Ok(json!({"seconds":seconds,"screen":screen}))
 }
 
-fn dispatch_inner(args: &[&str], callback: fn(&Value)) -> Result<Option<Value>> {
+fn dispatch_inner(args: &[&str], callbacks: Callbacks) -> Result<Option<Value>> {
     let (host, action, params) = match args {
         ["agent", "hooks", provider] => return agent::hooks(provider).map(Some),
         ["agent", "event", _] => return Err("agent events require a managed session".into()),
@@ -175,7 +175,7 @@ fn dispatch_inner(args: &[&str], callback: fn(&Value)) -> Result<Option<Value>> 
         };
         return bench::run(host, count).map(Some);
     }
-    let mut cli = Client::open_with(host, true, &FEATURES)?.with_signals(callback);
+    let mut cli = Client::open_with(host, true, &FEATURES)?.with_callbacks(callbacks);
     match (action, params) {
         ("close-all", ["--confirmed"]) => {
             use std::io::Read;

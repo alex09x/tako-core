@@ -64,7 +64,7 @@ impl Client {
             let name = attached["attached"].as_str().unwrap_or("");
             eprintln!("Session {name} (Ctrl+\\ to detach)");
         }
-        (self.on_signal)(&attached["signal"]);
+        (self.callbacks.signal)(&attached["signal"]);
         wait_forever(&self.stream);
         let _guard = if running { Some(Raw::enter()?) } else { None };
         let mut stdout = io::stdout().lock();
@@ -78,7 +78,7 @@ impl Client {
         let mut held = None;
         let watching = options.view && stdout.is_terminal();
         if watching {
-            place.fit.aim(&attached, Instant::now());
+            self.aim(place, &attached);
             held = Some(first);
         } else {
             show(&mut stdout, first)?;
@@ -153,7 +153,7 @@ impl Client {
                         }
                         Some("session.accepted") => place.accept(&notice["params"]),
                         Some("session.restore") if watching => {
-                            place.fit.aim(&notice["params"], Instant::now());
+                            self.aim(place, &notice["params"]);
                             held = Some(RESET);
                         }
                         Some("session.restore") => show(&mut stdout, RESET)?,
@@ -200,6 +200,14 @@ impl Client {
                 pinged = Instant::now();
                 self.ping()?;
             }
+        }
+    }
+
+    /// The session is `shown` with the grid that the terminal has to have.
+    pub(crate) fn aim(&self, place: &mut Place, shown: &Value) {
+        let grid = place.fit.aim(shown, Instant::now());
+        if grid.is_some() {
+            (self.callbacks.grid)(grid);
         }
     }
 

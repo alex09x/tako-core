@@ -22,7 +22,7 @@ const PATIENCE: Duration = Duration::from_secs(1);
 const TRIES: usize = 10;
 
 /// Rows and columns.
-type Grid = (u16, u16);
+pub type Grid = (u16, u16);
 
 #[derive(Default)]
 pub(crate) struct Fit {
@@ -47,8 +47,8 @@ fn grid(shown: &Value) -> Option<Grid> {
 }
 
 impl Fit {
-    /// The session is `shown` with this grid from here on.
-    pub fn aim(&mut self, shown: &Value, now: Instant) {
+    /// The session is `shown` with the grid that this returns.
+    pub fn aim(&mut self, shown: &Value, now: Instant) -> Option<Grid> {
         let grid = grid(shown);
         let kept = |fitted| now - fitted >= PATIENCE;
         if self.fitted.take().is_some_and(kept) || grid != self.grid {
@@ -56,6 +56,7 @@ impl Fit {
         }
         self.grid = grid;
         self.asked = None;
+        grid
     }
 
     /// Looks at the terminal and returns whether it has the grid. Until then

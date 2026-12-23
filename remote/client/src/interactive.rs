@@ -66,19 +66,44 @@ impl Client {
                 self.attach(name)
             };
         }
-        let callback = self.on_signal;
+        let callbacks = self.callbacks;
         let guard = Raw::enter()?;
         let mut place = Place::new(&info["sessionId"], &self.hello["limits"]);
+        let result = self.stay(host, name, &mut place, options);
+        if options.view {
+            (callbacks.grid)(None);
+        }
+        result?;
+        drop(guard);
+        if place.dropped > 0 {
+            eprintln!(
+                "tako: {} typed bytes were lost with the connection; --resend types them again",
+                place.dropped
+            );
+        }
+        Ok(())
+    }
+
+    /// Joins again after each lost connection, until the user leaves or the
+    /// session ends.
+    fn stay(
+        self,
+        host: Option<&str>,
+        name: &str,
+        place: &mut Place,
+        options: Options,
+    ) -> Result<()> {
+        let callbacks = self.callbacks;
         let mut client = Some(self);
         let mut failed = 0;
         loop {
             let failure = match client.take() {
-                Some(mut c) => match c.join_once(name, &mut place, options) {
+                Some(mut c) => match c.join_once(name, place, options) {
                     Ok(_) if std::mem::take(&mut place.misfit) => {
                         client = Some(c);
                         continue;
                     }
-                    Ok(_) => break,
+                    Ok(_) => return Ok(()),
                     Err(e) if !options.reconnect => return Err(e),
                     Err(e) if c.lost || (failed > 0 && c.refusal["retriable"] == true) => e,
                     Err(e) => return Err(e),
@@ -97,16 +122,8 @@ impl Client {
             }
             client = Client::open_with(host, true, &FEATURES)
                 .ok()
-                .map(|c| c.with_signals(callback));
+                .map(|c| c.with_callbacks(callbacks));
         }
-        drop(guard);
-        if place.dropped > 0 {
-            eprintln!(
-                "tako: {} typed bytes were lost with the connection; --resend types them again",
-                place.dropped
-            );
-        }
-        Ok(())
     }
 
     fn join_once(&mut self, name: &str, place: &mut Place, options: Options) -> Result<u8> {
@@ -136,13 +153,13 @@ impl Client {
             Err(e) if !self.lost => return Err(e),
             Err(e) => e,
         };
-        let callback = self.on_signal;
+        let callbacks = self.callbacks;
         drop(self);
         for seconds in [1, 2, 4, 8] {
             eprintln!("Connection interrupted. Reattaching to {name} in {seconds}s…");
             std::thread::sleep(Duration::from_secs(seconds));
             let mut next = match Self::open(host, true) {
-                Ok(c) => c.with_signals(callback),
+                Ok(c) => c.with_callbacks(callbacks),
                 Err(e) => {
                     failure = e;
                     continue;

@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[test]
@@ -75,6 +76,43 @@ fn a_notification_before_a_reply_is_kept_not_taken_for_it() {
     assert_eq!(c.stream.read_timeout().unwrap(), REPLY_LIMIT);
     drop(peer);
     assert!(c.notice().is_err() && c.lost);
+}
+
+/// Any program can print a request for another size. This one is the client's.
+#[test]
+fn the_grid_of_a_viewer_is_told_until_it_stops() {
+    use super::super::{Options, resume::Place};
+    static TOLD: Mutex<Vec<Option<Grid>>> = Mutex::new(Vec::new());
+    let _own = crate::tests::TERMINAL.lock();
+    let callbacks = Callbacks {
+        grid: |grid| TOLD.lock().unwrap().push(grid),
+        ..Callbacks::default()
+    };
+    let enabled: &[_] = &[
+        "attach.ready",
+        "attach.resume",
+        "session.id",
+        "session.view",
+    ];
+    let client = || {
+        let (stream, peer) = UnixStream::pair().unwrap();
+        std::thread::spawn(move || server(peer, enabled));
+        let mut c = Client::over(stream, None).with_callbacks(callbacks);
+        c.hello = json!({"enabled":enabled});
+        c
+    };
+    let mut place = Place::default();
+    for shown in [json!({"rows":24,"columns":80}), json!({"columns":80})] {
+        client().aim(&mut place, &shown);
+    }
+    // This server refuses each view, and has no other way in.
+    let view = Options {
+        view: true,
+        ..Options::default()
+    };
+    assert_eq!(client().join(None, "one", view).unwrap_err(), "no");
+    assert!(client().join(None, "one", Options::default()).is_err());
+    assert_eq!(*TOLD.lock().unwrap(), [Some((24, 80)), None]);
 }
 
 /// A peer that answers hello and session.info, enabling `features`, and
