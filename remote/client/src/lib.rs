@@ -10,6 +10,7 @@ pub use tako_protocol as wire;
 mod client;
 mod interactive;
 mod metadata;
+mod relay;
 mod resume;
 mod ssh;
 mod terminal;

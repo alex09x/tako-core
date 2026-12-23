@@ -6,25 +6,17 @@
 // SPDX-License-Identifier: MIT
 
 //! The user's own terminal joined to a session: attach, view and run.
-use super::client::{Client, Event, FEATURES, REPLY_LIMIT};
-use super::resume::{Place, Start};
-use super::terminal::{DETACH, Raw, Shape, fit, pause, pollin, read_keyboard};
+use super::client::{Client, FEATURES};
+use super::relay::LEASE;
+use super::resume::Place;
+use super::terminal::{Raw, pause};
 use super::wire::*;
 use serde_json::{Value, json};
-use std::io::{self, IsTerminal, Write};
-use std::os::fd::AsRawFd;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// Seconds the server keeps the writer's place after hearing nothing.
-const LEASE: u64 = 30;
-const PING: Duration = Duration::from_secs(10);
 /// Together longer than the lease, so a place held by a connection that is
 /// already dead comes free while the client still tries.
 const RETRY: [u64; 5] = [1, 2, 4, 8, 16];
-/// Makes the terminal forget what was drawn before.
-const RESET: &[u8] = b"\x1bc";
-/// The same for the user's own screen: its history stays.
-const CLEAR: &[u8] = b"\x1b[!p\x1b[2J\x1b[H";
 
 #[derive(Clone, Copy, Default)]
 pub struct Options {
@@ -182,184 +174,4 @@ impl Client {
         }
         self.interact("session.run", params, &mut place, Options::default())
     }
-
-    /// One stream from its request to its end. The connection stays usable.
-    fn interact(
-        &mut self,
-        method: &str,
-        params: Value,
-        place: &mut Place,
-        options: Options,
-    ) -> Result<u8> {
-        let result = self.relay(method, params, place, options);
-        let _ = self.stream.set_read_timeout(REPLY_LIMIT);
-        result
-    }
-
-    fn relay(
-        &mut self,
-        method: &str,
-        mut params: Value,
-        place: &mut Place,
-        options: Options,
-    ) -> Result<u8> {
-        let running = method == "session.run";
-        let keyboard = io::stdin().is_terminal();
-        let now = Shape::now();
-        // The session heard of no change since the last connection.
-        place.look(now, false);
-        if place.known() {
-            params["resume"] = place.resume();
-        }
-        if !options.view {
-            params["size"] = size_json(&now.size, self.enabled("attach.ready"));
-        }
-        if running {
-            params["pipe_input"] = json!(!keyboard);
-        }
-        let attached = self.call(method, params)?;
-        if running && keyboard {
-            let name = attached["attached"].as_str().unwrap_or("");
-            eprintln!("Session {name} (Ctrl+\\ to detach)");
-        }
-        (self.on_signal)(&attached["signal"]);
-        wait_forever(&self.stream);
-        let _guard = if running { Some(Raw::enter()?) } else { None };
-        let mut stdout = io::stdout().lock();
-        if options.view {
-            fit(&mut stdout, &attached)?;
-        }
-        match place.begin(&attached, options.resend) {
-            // A new program has nothing to restore.
-            Start::Clear if !running => show(&mut stdout, CLEAR)?,
-            Start::Reset => show(&mut stdout, RESET)?,
-            _ => {}
-        }
-        let mut input = [0; 8192];
-        let mut partial_line = false;
-        let mut finished = false;
-        let mut end = Value::Null;
-        let mut pinged = Instant::now();
-        let mut heard = Instant::now();
-        let pings = options.reconnect && self.enabled("attach.lease");
-        loop {
-            // Nothing is read that could not be sent now: before the live
-            // output starts, or past the input the session agreed to hold.
-            let room = match (options.view, place.ready) {
-                (true, _) => input.len(),
-                (false, true) => place.room().min(input.len()),
-                (false, false) => 0,
-            };
-            // The end of the input takes up to two bytes.
-            let open = room > 1;
-            let listen = if open && !finished { 0 } else { -1 };
-            let mut poll = [pollin(listen), pollin(self.stream.as_raw_fd())];
-            // SAFETY: two initialized descriptors.
-            if unsafe { libc::poll(poll.as_mut_ptr(), 2, 250) } < 0 {
-                let e = io::Error::last_os_error();
-                if e.kind() != io::ErrorKind::Interrupted {
-                    return Err(error(e));
-                }
-                // Nothing to read, but the terminal may have a new size.
-                poll.fill(pollin(-1));
-            }
-            let mut resize = false;
-            if poll[1].revents != 0 {
-                heard = Instant::now();
-                match self.event()? {
-                    Event::Output(data) => {
-                        show(&mut stdout, &data)?;
-                        place.shown(data.len());
-                    }
-                    Event::Resize => resize = true,
-                    Event::Notice(notice) => match notice["method"].as_str() {
-                        Some("session.ready") => {
-                            place.start(&notice["params"]);
-                            for part in place.again().chunks(input.len()) {
-                                self.input(part)?;
-                            }
-                        }
-                        Some("session.accepted") => place.accept(&notice["params"]),
-                        Some("session.restore") => {
-                            fit(&mut stdout, &notice["params"])?;
-                            show(&mut stdout, RESET)?;
-                        }
-                        Some("session.end") => end = notice["params"].clone(),
-                        _ => {}
-                    },
-                    Event::End(code) if running => return self.exit_code(&code, &end),
-                    Event::End(_) => return self.ended(&end),
-                }
-            }
-            if poll[0].revents != 0 {
-                let count = read_keyboard(&mut input[..room]).map_err(error)?;
-                if count == 0 && running {
-                    finished = true;
-                    // In canonical mode VEOF first flushes pending bytes.
-                    // A second VEOF on an empty line ends the reader.
-                    let eof: &[u8] = if partial_line { &[4, 4] } else { &[4] };
-                    place.typed(eof);
-                    self.input(eof)?;
-                    continue;
-                }
-                if count == 0 || (input[..count] == [DETACH] && (!running || keyboard)) {
-                    self.send(Frame::packet(self.channel, END, &[]))?;
-                    return Ok(0);
-                }
-                if !options.view {
-                    partial_line = !matches!(input[count - 1], b'\n' | b'\r' | 4);
-                    place.typed(&input[..count]);
-                    self.input(&input[..count])?;
-                }
-            }
-            if place.ready && !options.view {
-                let now = Shape::now();
-                if place.look(now, true) || resize {
-                    self.send(Frame::packet(self.channel, RESIZE, &now.size))?;
-                }
-            }
-            if pings && pinged.elapsed() >= PING {
-                if heard.elapsed() > Duration::from_secs(LEASE) {
-                    self.lost = true;
-                    return Err("the server stopped answering".into());
-                }
-                pinged = Instant::now();
-                self.ping()?;
-            }
-        }
-    }
-
-    /// The program's exit code, or why there is none.
-    fn exit_code(&mut self, code: &[u8], end: &Value) -> Result<u8> {
-        let reported = end["code"].as_u64().map(|code| code as u8);
-        if let Some(code) = code.first().copied().or(reported) {
-            return Ok(code);
-        }
-        self.ended(end)?;
-        Err("missing remote exit code".into())
-    }
-
-    /// The end of a stream as the result of the command. A server that gives
-    /// no reason is one that never does.
-    fn ended(&mut self, end: &Value) -> Result<u8> {
-        let message = match end["reason"].as_str() {
-            None | Some("exited" | "signaled" | "closed" | "detached") => return Ok(0),
-            Some("superseded") => "another client took over the session",
-            Some("input_overflow") => "the session could not take more input",
-            Some("lease_expired") => {
-                self.lost = true;
-                "the server gave up on this connection"
-            }
-            Some("service_interruption") => {
-                self.lost = true;
-                "the session's service stopped"
-            }
-            Some(other) => return Err(format!("the stream ended: {other}")),
-        };
-        Err(message.into())
-    }
-}
-
-fn show(out: &mut impl Write, data: &[u8]) -> Result<()> {
-    out.write_all(data).and_then(|_| out.flush()).map_err(error)
 }
