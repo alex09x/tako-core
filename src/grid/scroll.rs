@@ -179,6 +179,13 @@ impl Grid {
         });
     }
 
+    /// Drops the whole history. The lines on the screen keep their numbers,
+    /// as they do when the oldest ones have to go.
+    pub(crate) fn clear_scrollback(&mut self) {
+        self.history_evicted += self.scrollback.len();
+        self.scrollback.clear();
+    }
+
     /// Total number of scrollback lines that have been evicted (dropped)
     /// over the lifetime of this grid.
     #[inline]

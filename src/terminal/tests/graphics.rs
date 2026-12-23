@@ -53,6 +53,23 @@ fn a_reset_deletes_the_images() {
     assert!(term.graphics_image(7).is_none());
 }
 
+/// `CSI 3 J` takes those above the screen, and none that still shows on it.
+#[test]
+fn images_go_with_the_history_they_are_in() {
+    let mut term = Terminal::new(10, 4);
+    let image = |id: u32| format!("\x1b_Ga=T,t=d,f=32,s=1,v=1,r=2,C=1,i={id};/4AA/w==\x1b\\");
+    let ids = |term: &Terminal| -> Vec<u32> {
+        let placements = term.graphics_placements();
+        placements.iter().map(|p| p.image_id).collect()
+    };
+    // Two rows each. One of the second is above the screen, too.
+    term.feed(format!("{}\x1b[4;1H\n\x1b[H{}", image(1), image(2)).as_bytes());
+    term.feed(format!("\x1b[4;1H\n\x1b[H\x1b[3;1H{}", image(3)).as_bytes());
+    assert_eq!(ids(&term), [1, 2, 3]);
+    term.feed(b"\x1b[3J");
+    assert_eq!(ids(&term), [2, 3]);
+}
+
 #[test]
 fn test_kitty_graphics_metadata_changes_on_replace_and_deletes_with_none() {
     let core = TakoCore::new(10, 6);

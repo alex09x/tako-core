@@ -86,6 +86,10 @@ pub(super) const PROGRAMS: &[(&str, &str)] = &[
         "margins",
         "\x1b[?69h\x1b[2;4r\x1b[3;9s\x1b[?6h\x1b[2;2Hab\x1b7",
     ),
+    (
+        "a history that was erased",
+        "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\x1b[3J\r\n8",
+    ),
     // The cursor, and the character that REP repeats.
     ("inserted text up to the edge", "\x1b[29Gab\x1b[4h"),
     ("a wide character to repeat", "\x1b[1ma\u{754c}"),

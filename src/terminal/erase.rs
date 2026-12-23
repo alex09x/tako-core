@@ -61,7 +61,7 @@ impl Terminal {
                     respect,
                 );
             }
-            2 | 3 => {
+            2 => {
                 self.clear_visible_graphics();
                 self.input_start = None;
                 for r in 0..rows {
@@ -70,8 +70,22 @@ impl Terminal {
                     self.active_grid_mut().set_line_wrapped(r, false);
                 }
             }
+            3 => self.erase_history(),
             _ => {}
         }
+    }
+
+    /// `CSI 3 J`: the lines above the screen, and nothing on it. A program on
+    /// the alternate screen has none, and does not erase those of the shell.
+    fn erase_history(&mut self) {
+        self.active_grid_mut().clear_scrollback();
+        // The rest of a line that began there is one of its own.
+        self.active_grid_mut().set_line_wrapped(0, false);
+        // Whoever reads back there is at the screen again.
+        self.scroll_viewport_bottom();
+        self.refresh_graphics_rows();
+        // The rows are the same, but the host shows how long the history is.
+        self.active_grid_mut().mark_all_dirty();
     }
 
     pub(crate) fn erase_in_line(&mut self, mode: u16) {
