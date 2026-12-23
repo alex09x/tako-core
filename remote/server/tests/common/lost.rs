@@ -15,11 +15,13 @@ use super::leave::restored;
 use super::*;
 use std::time::Instant;
 
-/// It does what the files beside it say, and talks as the real one does.
+/// It does what the files beside it say, and talks as the real one does. The
+/// shell itself says nothing: it may tell that its child was killed.
 const SSH: &str = r#"#!/bin/sh
+exec 4>&2 2> /dev/null
 cd "$(dirname "$0")" || exit 1
 echo "$*" >> calls
-says() { printf '%s\r\n' "$*" >&2; }
+says() { printf '%s\r\n' "$*" >&4; }
 fails() { says "$*"; echo "$*" >> failures; exit 255; }
 [ -e waits ] && says 'ssh: a warning'
 while [ -e waits ]; do sleep 0.1; done
@@ -27,9 +29,9 @@ while [ -e waits ]; do sleep 0.1; done
 [ -e asks ] && fails 'me@box: Permission denied (publickey,password).'
 says 'Authorized use only'
 exec 3<&0
-./tako server connect <&3 3<&- &
+./tako server connect <&3 3<&- 2>&4 4>&- &
 echo $! > bridge
-{ wait $!; } 2> /dev/null
+wait $!
 fails 'Connection to box closed by remote host.'
 "#;
 const LOST: &str = "tako: the connection is lost, trying again (Ctrl+\\ to detach)";
