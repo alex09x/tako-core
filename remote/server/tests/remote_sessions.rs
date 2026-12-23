@@ -10,7 +10,10 @@
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::{fs::PermissionsExt, net::UnixStream};
+use std::os::unix::{
+    fs::{PermissionsExt, symlink},
+    net::UnixStream,
+};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -57,11 +60,14 @@ impl Fixture {
         ));
         fs::create_dir(&path).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-        // A copy would be a new program to macOS, which checks each of them
-        // before its first start, one at a time.
         let place = |program: &Path, name| {
             let here = path.join(name);
-            if fs::hard_link(program, &here).is_err() {
+            // macOS checks every program path before its first start, one at a
+            // time. With hard links it can mix up their paths. It kills the
+            // process then, as there is no such file.
+            if cfg!(target_os = "macos") {
+                symlink(program, here).unwrap();
+            } else if fs::hard_link(program, &here).is_err() {
                 fs::copy(program, here).unwrap();
             }
         };
@@ -83,11 +89,7 @@ impl Fixture {
 
     fn ok(&self, args: &[&str]) -> String {
         let result = self.command(args);
-        assert!(
-            result.status.success(),
-            "{args:?} {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        assert!(result.status.success(), "{args:?} {result:?}");
         String::from_utf8(result.stdout).unwrap()
     }
 }

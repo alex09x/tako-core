@@ -216,6 +216,8 @@ fn rubbish_ends_its_own_connection_and_no_other() {
     ];
     for round in 0..rounds(150) {
         let mut s = UnixStream::connect(f.0.join("run/broker.sock")).unwrap();
+        // macOS refuses this once the server has hung up.
+        s.set_read_timeout(Some(Duration::from_millis(30))).unwrap();
         let mut bytes = Vec::new();
         if dice.roll(6) > 0 {
             bytes.extend(&hello);
@@ -269,7 +271,6 @@ fn rubbish_ends_its_own_connection_and_no_other() {
         // It gives up on a client that has gone, so most of them wait until
         // it has hung up or has nothing more to say.
         if dice.roll(4) > 0 {
-            s.set_read_timeout(Some(Duration::from_millis(30))).unwrap();
             let mut answers = [0; 8192];
             while s.read(&mut answers).is_ok_and(|n| n > 0) {}
         }
