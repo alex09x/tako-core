@@ -25,9 +25,18 @@ extension TakoTerminalNSView {
             // Without anybody to tell, the line waits.
             guard let tell = onTriggerMatched else { return }
             if notifiedTriggerMatches[match.trigger.id, default: []].insert(match.line).inserted {
+                forgetLinesThatAreGone(for: match.trigger)
                 tell(match.trigger, match.text, match.row)
             }
         }
+    }
+
+    /// Whenever the lines of a trigger have doubled, and not for every one.
+    private func forgetLinesThatAreGone(for trigger: TerminalRegexTrigger) {
+        guard let lines = notifiedTriggerMatches[trigger.id],
+              lines.count >= 1024, lines.count.nonzeroBitCount == 1 else { return }
+        let first = core.firstRetainedLine()
+        notifiedTriggerMatches[trigger.id] = lines.filter { $0 >= first }
     }
 
     private typealias News = (trigger: TerminalRegexTrigger, text: String, row: Int, line: UInt64)
@@ -51,7 +60,10 @@ extension TakoTerminalNSView {
         let screenRows = Int(core.rows())
         let totalScrollback = Int(core.scrollbackLen())
         let offset = Int(core.viewportOffset())
-        let topVisible = totalScrollback - offset
+        // A line keeps its number when the history is full and the oldest go.
+        // The alternate screen has rows only, and none of them is one of those.
+        let first = isAlternateScreen ? 1 << 63 : core.firstRetainedLine()
+        let topVisible = first + UInt64(max(0, totalScrollback - offset))
 
         var highlightItems: [(rect: CGRect, color: CGColor, style: TerminalRegexTrigger.HighlightStyle)] = []
         var news: [News] = []
@@ -62,7 +74,7 @@ extension TakoTerminalNSView {
             if triggerBudget.isSpent {
                 break
             }
-            let retainedRow = UInt64(max(0, topVisible + screenRow))
+            let line = topVisible + UInt64(screenRow)
             let (lineText, columns) = Self.rowText(core.viewportRow(row: UInt32(screenRow)))
             guard !lineText.isEmpty, !columns.isEmpty else { continue }
             
@@ -108,8 +120,8 @@ extension TakoTerminalNSView {
                         highlightItems.append((rect: rect, color: color, style: trigger.style))
                     }
 
-                    if trigger.action.notifies, notifiedTriggerMatches[trigger.id]?.contains(retainedRow) != true {
-                        news.append((trigger, nsText.substring(with: match.range), screenRow, retainedRow))
+                    if trigger.action.notifies, notifiedTriggerMatches[trigger.id]?.contains(line) != true {
+                        news.append((trigger, nsText.substring(with: match.range), screenRow, line))
                     }
                 }
 

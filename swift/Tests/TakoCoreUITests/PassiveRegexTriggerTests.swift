@@ -18,8 +18,8 @@ import AppKit
 @MainActor
 final class PassiveRegexTriggerTests: XCTestCase {
     /// Its clock stands still: the result does not depend on the machine.
-    private func makeView() -> TakoTerminalNSView {
-        let view = TakoTerminalNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+    private func makeView(cols: Int = 80) -> TakoTerminalNSView {
+        let view = TakoTerminalNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), initialCols: cols)
         view.triggerBudget = TerminalTriggerBudget(now: { 0 })
         return view
     }
@@ -181,6 +181,59 @@ final class PassiveRegexTriggerTests: XCTestCase {
         // Redrawing or calling updateRegexTriggerHighlights again on unchanged buffer does not duplicate notification
         view.updateRegexTriggerHighlights()
         XCTAssertEqual(matchedCount, 1)
+    }
+
+    func testALineIsTheSameInWhateverRowItIsShown() {
+        let view = makeView()
+        let rows = Int(view.core.rows())
+        view.feed(data: Data(String(repeating: "failed\r\n", count: 3 * rows).utf8))
+        var told = 0
+        view.onTriggerMatched = { _, _, _ in told += 1 }
+        view.regexTriggers = [TerminalRegexTrigger(pattern: "failed", action: .notify)!]
+        view.updateRegexTriggerHighlights()
+        XCTAssertEqual(told, rows - 1, "all but the empty row of the cursor")
+
+        view.core.scrollViewportUp(lines: UInt32(rows))
+        view.updateRegexTriggerHighlights()
+        XCTAssertEqual(told, 2 * rows - 1, "one page up are other lines")
+
+        view.core.scrollViewportDown(lines: UInt32(rows / 2))
+        view.updateRegexTriggerHighlights()
+        XCTAssertEqual(told, 2 * rows - 1, "half a page down is nothing new")
+    }
+
+    /// The lines at the bottom take the places of those before them when the
+    /// history is full. They are still other lines.
+    func testEveryLineIsToldWhenTheHistoryIsFull() {
+        let view = makeView(cols: 8)
+        view.core.setScrollbackLimit(lines: 5)
+        let trigger = TerminalRegexTrigger(pattern: "failed", action: .notify)!
+        view.regexTriggers = [trigger]
+        var told = 0
+        view.onTriggerMatched = { _, _, _ in told += 1 }
+
+        let lines = 20
+        for update in 1...60 {
+            view.feed(data: Data(String(repeating: "failed\r\n", count: lines).utf8))
+            view.updateRegexTriggerHighlights()
+            XCTAssertEqual(told, update * lines)
+        }
+        // Those that the terminal has dropped are not kept here either.
+        XCTAssertLessThan(view.notifiedTriggerMatches[trigger.id]?.count ?? 0, 1024)
+    }
+
+    /// A program has shown a match there. A line of the shell that comes to the
+    /// same row later is another one.
+    func testARowOfTheAlternateScreenIsNoLineOfTheShell() {
+        let view = makeView()
+        view.regexTriggers = [TerminalRegexTrigger(pattern: "failed", action: .notify)!]
+        var told = 0
+        view.onTriggerMatched = { _, _, _ in told += 1 }
+        for (text, expected) in [("\u{1B}[?1049h\u{1B}[Hfailed", 1), ("\r\u{1B}[Kfailed", 1), ("\u{1B}[?1049l\u{1B}[Hfailed", 2)] {
+            view.feed(data: Data(text.utf8))
+            view.updateRegexTriggerHighlights()
+            XCTAssertEqual(told, expected, text.debugDescription)
+        }
     }
 
     func testStrictPassiveSafety() {
