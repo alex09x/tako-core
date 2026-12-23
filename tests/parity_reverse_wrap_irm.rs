@@ -27,6 +27,24 @@ fn cursor_left_reverse_wrap_with_pending_wrap_state() {
     assert_eq!(term.plain_string(), "ABCDX");
 }
 
+/// Upstream test: "Terminal: cursorLeft reverse wrap with pending wrap above top margin"
+#[test]
+fn cursor_left_reverse_wrap_with_pending_wrap_above_top_margin() {
+    let mut term = Terminal::new(5, 5);
+    term.feed(b"\x1b[?45h\x1b[?69h\x1b[1;2s");
+    term.feed(b"AB\x1b7");
+
+    // Restore pending wrap at the left margin, above the top margin.
+    term.feed(b"\x1b[2;5s\x1b[3;5r\x1b8");
+    assert!(term.pending_wrap());
+
+    term.feed(b"\x1b[D");
+    assert!(!term.pending_wrap());
+    assert_eq!(term.cursor(), (0, 1));
+    term.feed(b"X");
+    assert_eq!(term.plain_string(), "AX");
+}
+
 /// Upstream test: "Terminal: cursorLeft reverse wrap extended with pending wrap state"
 #[test]
 fn cursor_left_reverse_wrap_extended_with_pending_wrap_state() {

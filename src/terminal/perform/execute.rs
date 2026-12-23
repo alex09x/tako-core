@@ -17,37 +17,16 @@ use super::super::types::{DcsKind, GraphicsPlacement, MAX_INLINE_IMAGE_ROW_SPAN,
 impl Terminal {
     pub(crate) fn perform_execute(&mut self, byte: u8) {
         match byte {
-            0x0A => {
-                if self.modes.linefeed_mode {
-                    self.cursor.col = 0;
-                }
+            // A vertical tab and a form feed are line feeds, too.
+            0x0A..=0x0C => {
                 self.line_feed();
+                if self.modes.linefeed_mode {
+                    self.carriage_return();
+                }
             }
-            0x0D => {
-                let (hl, _) = self.h_margins();
-                self.cursor.col = if self.modes.origin_mode || self.cursor.col >= hl {
-                    hl
-                } else {
-                    0
-                };
-                self.pending_wrap = false;
-            }
-            0x08 => {
-                self.cursor.col = self.cursor.col.saturating_sub(1);
-                self.pending_wrap = false;
-            }
-            0x09 => {
-                let cols = self.active_grid().cols();
-                let (_, hr) = self.h_margins();
-                let limit = if self.cursor.col <= hr {
-                    hr
-                } else {
-                    cols.saturating_sub(1)
-                };
-                let next = self.tabstops.next_stop(self.cursor.col);
-                self.cursor.col = next.min(limit);
-                self.pending_wrap = false;
-            }
+            0x0D => self.carriage_return(),
+            0x08 => self.cursor_left(1),
+            0x09 => self.tab_right(1),
             0x0E => self.shift_out = true,
             0x0F => self.shift_out = false,
             0x05 => {
@@ -129,8 +108,8 @@ impl Terminal {
             b'D' => self.line_feed(),
             b'M' => self.reverse_index(),
             b'E' => {
-                self.cursor.col = 0;
                 self.line_feed();
+                self.carriage_return();
             }
             b'N' => self.single_shift = Some(self.g2),
             b'O' => self.single_shift = Some(self.g3),

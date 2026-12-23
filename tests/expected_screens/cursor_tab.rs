@@ -174,7 +174,7 @@ fn cr_left_of_left_margin() {
 
 #[test]
 fn cr_left_margin_with_origin_mode() {
-    // CR Left Margin with Origin Mode
+    // CR Left Margin with Origin Mode. The column is counted from the margin.
     check(
         10,
         1,
@@ -190,7 +190,7 @@ fn cr_left_margin_with_origin_mode() {
             "\x0d",
             "X",
         ],
-        &[" X A      "],
+        &[" X  A     "],
         (0, 2),
     );
 }

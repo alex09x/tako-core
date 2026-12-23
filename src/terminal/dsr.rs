@@ -125,9 +125,8 @@ impl Terminal {
     /// The cursor position as a report should carry it: 1-based, and
     /// region-relative under origin mode.
     ///
-    /// The cursor can sit outside the region — enabling DECOM does not move
-    /// it, and margins can be set under it — so both axes saturate and clamp
-    /// to 1 rather than underflow.
+    /// A restored cursor can sit outside the region, so both axes saturate and
+    /// clamp to 1 rather than underflow.
     pub(super) fn reported_cursor(&self) -> (usize, usize) {
         if self.modes.origin_mode {
             (

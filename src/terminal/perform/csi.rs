@@ -16,7 +16,6 @@ use crate::terminal::state::Terminal;
 use crate::terminal::types::{MAX_SCREEN_CELLS, ProtectedMode};
 
 use super::csi_private::handle_csi_private;
-use super::cursor_left::cursor_left;
 use super::params::{param_nonzero_or, param_or_default};
 
 pub(crate) fn perform_csi_dispatch(
@@ -32,88 +31,39 @@ pub(crate) fn perform_csi_dispatch(
         return;
     }
 
-    // HPA, HPR and VPR are ECMA-48's names for moves CHA, CUF and CUD
-    // already make, and xterm treats them as exactly those.
-    let action = match action {
-        '`' => 'G',
-        'a' => 'C',
-        'e' => 'B',
-        other => other,
-    };
-
-    // Anything that moves the cursor or erases cancels a deferred wrap.
-    // 'D' is absent: the CUB arm manages the deferred wrap itself, since
-    // reverse wrap treats a pending wrap as one column of movement.
-    if matches!(
-        action,
-        'A' | 'B'
-            | 'C'
-            | 'E'
-            | 'F'
-            | 'G'
-            | 'H'
-            | 'd'
-            | 'f'
-            | 'J'
-            | 'K'
-            | 'X'
-            | 'r'
-            | '@'
-            | 'P'
-            | 'L'
-            | 'M'
-    ) {
+    // Anything that erases or moves text cancels a deferred wrap. The moves of
+    // the cursor do that by themselves.
+    if matches!(action, 'J' | 'K' | 'X' | '@' | 'P' | 'L' | 'M') {
         terminal.pending_wrap = false;
     }
 
+    let n = param_nonzero_or(params, 0, 1) as usize;
     match action {
-        'A' => {
-            let n = param_nonzero_or(params, 0, 1) as usize;
-            let floor = if terminal.cursor.row >= terminal.scroll_top
-                && terminal.cursor.row <= terminal.scroll_bottom
-            {
-                terminal.scroll_top
-            } else {
-                0
-            };
-            terminal.cursor.row = terminal.cursor.row.saturating_sub(n).max(floor);
+        'A' => terminal.cursor_up(n),
+        'B' => terminal.cursor_down(n),
+        'C' => terminal.cursor_right(n),
+        'D' => terminal.cursor_left(n),
+        // CNL and CPL.
+        'E' => {
+            terminal.cursor_down(n);
+            terminal.carriage_return();
         }
-        'B' => {
-            let n = param_nonzero_or(params, 0, 1) as usize;
-            let ceiling = if terminal.cursor.row >= terminal.scroll_top
-                && terminal.cursor.row <= terminal.scroll_bottom
-            {
-                terminal.scroll_bottom
-            } else {
-                terminal.active_grid().rows().saturating_sub(1)
-            };
-            terminal.cursor.row = (terminal.cursor.row + n).min(ceiling);
+        'F' => {
+            terminal.cursor_up(n);
+            terminal.carriage_return();
         }
-        'C' => {
-            let n = param_nonzero_or(params, 0, 1) as usize;
-            let (_, hr) = terminal.h_margins();
-            let max = if terminal.cursor.col <= hr {
-                hr
-            } else {
-                terminal.active_grid().cols().saturating_sub(1)
-            };
-            terminal.cursor.col = (terminal.cursor.col + n).min(max);
+        'H' | 'f' => terminal.cursor_to(n, param_nonzero_or(params, 1, 1) as usize),
+        // CHA and HPA, VPA, HPR, VPR: one coordinate of a position. The last
+        // two do not stop at margins as CUF and CUD do.
+        'G' | '`' => terminal.cursor_to(terminal.reported_cursor().0, n),
+        'd' => terminal.cursor_to(n, terminal.reported_cursor().1),
+        'a' => {
+            let (row, col) = terminal.reported_cursor();
+            terminal.cursor_to(row, col + n);
         }
-        'D' => cursor_left(terminal, params),
-        'H' | 'f' => {
-            let row = param_nonzero_or(params, 0, 1) as usize;
-            let col = param_nonzero_or(params, 1, 1) as usize;
-            let max_col = terminal.active_grid().cols().saturating_sub(1);
-            if terminal.modes.origin_mode {
-                let target = terminal.scroll_top + row.saturating_sub(1);
-                terminal.cursor.row = target.min(terminal.scroll_bottom);
-                let (hl, hr) = terminal.h_margins();
-                terminal.cursor.col = (hl + col.saturating_sub(1)).min(hr);
-            } else {
-                let max_row = terminal.active_grid().rows().saturating_sub(1);
-                terminal.cursor.row = row.saturating_sub(1).min(max_row);
-                terminal.cursor.col = col.saturating_sub(1).min(max_col);
-            }
+        'e' => {
+            let (row, col) = terminal.reported_cursor();
+            terminal.cursor_to(row + n, col);
         }
         'h' | 'l' => {
             // ANSI SM/RM (no '?'): IRM (4) and LNM (20).
@@ -141,13 +91,7 @@ pub(crate) fn perform_csi_dispatch(
             }
             terminal.scroll_top = top0;
             terminal.scroll_bottom = bottom0;
-            if terminal.modes.origin_mode {
-                terminal.cursor.row = terminal.scroll_top;
-                terminal.cursor.col = terminal.h_margins().0;
-            } else {
-                terminal.cursor.row = 0;
-                terminal.cursor.col = 0;
-            }
+            terminal.cursor_to(1, 1);
         }
         's' if terminal.modes.left_right_margin_mode => {
             // DECSLRM: set left/right margins, then home the cursor.
@@ -163,21 +107,14 @@ pub(crate) fn perform_csi_dispatch(
             }
             terminal.scroll_left = left0;
             terminal.scroll_right = right0;
-            if terminal.modes.origin_mode {
-                terminal.cursor.row = terminal.scroll_top;
-                terminal.cursor.col = terminal.scroll_left;
-            } else {
-                terminal.cursor.row = 0;
-                terminal.cursor.col = 0;
-            }
-            terminal.pending_wrap = false;
+            terminal.cursor_to(1, 1);
         }
         's' => terminal.save_cursor(),
         'u' => terminal.restore_saved_cursor(),
-        'L' => terminal.insert_lines(param_nonzero_or(params, 0, 1) as usize),
-        'M' => terminal.delete_lines(param_nonzero_or(params, 0, 1) as usize),
-        '@' => terminal.insert_chars(param_nonzero_or(params, 0, 1) as usize),
-        'P' => terminal.delete_chars(param_nonzero_or(params, 0, 1) as usize),
+        'L' => terminal.insert_lines(n),
+        'M' => terminal.delete_lines(n),
+        '@' => terminal.insert_chars(n),
+        'P' => terminal.delete_chars(n),
         'c' => terminal.response.push_str(&response::da1_response()),
         'n' => match param_or_default(params, 0, 0) {
             5 => terminal.response.push_str(&response::device_status_ok()),
@@ -192,30 +129,11 @@ pub(crate) fn perform_csi_dispatch(
             3 => terminal.tabstops.clear_all(),
             _ => terminal.tabstops.clear(terminal.cursor.col),
         },
-        'I' => {
-            let n = param_nonzero_or(params, 0, 1) as usize;
-            let (_, hr) = terminal.h_margins();
-            let max = if terminal.cursor.col <= hr {
-                hr
-            } else {
-                terminal.active_grid().cols().saturating_sub(1)
-            };
-            for _ in 0..n {
-                terminal.cursor.col = terminal.tabstops.next_stop(terminal.cursor.col).min(max);
-            }
-        }
-        'Z' => {
-            let n = param_nonzero_or(params, 0, 1) as usize;
-            let (hl, _) = terminal.h_margins();
-            let floor = if terminal.cursor.col >= hl { hl } else { 0 };
-            for _ in 0..n {
-                terminal.cursor.col = terminal.tabstops.prev_stop(terminal.cursor.col).max(floor);
-            }
-        }
+        'I' => terminal.tab_right(n),
+        'Z' => terminal.tab_left(n),
         'b' => {
             // REP: repeat the last printed character n times.
             if let Some(ch) = terminal.last_printed_char {
-                let n = param_nonzero_or(params, 0, 1) as usize;
                 for _ in 0..n {
                     terminal.print(ch);
                 }
@@ -274,55 +192,11 @@ pub(crate) fn perform_csi_dispatch(
                 _ => {}
             }
         }
-        'G' => {
-            // CHA: absolute column.
-            let n = param_nonzero_or(params, 0, 1) as usize;
-            let max = terminal.active_grid().cols().saturating_sub(1);
-            terminal.cursor.col = n.saturating_sub(1).min(max);
-        }
-        'd' => {
-            // VPA: absolute row (region-relative in origin mode, like CUP).
-            let n = param_nonzero_or(params, 0, 1) as usize;
-            if terminal.modes.origin_mode {
-                let target = terminal.scroll_top + n.saturating_sub(1);
-                terminal.cursor.row = target.min(terminal.scroll_bottom);
-            } else {
-                let max = terminal.active_grid().rows().saturating_sub(1);
-                terminal.cursor.row = n.saturating_sub(1).min(max);
-            }
-        }
-        'E' => {
-            // CNL: down n rows (clamped like CUD), column 0.
-            let n = param_nonzero_or(params, 0, 1) as usize;
-            let ceiling = if terminal.cursor.row >= terminal.scroll_top
-                && terminal.cursor.row <= terminal.scroll_bottom
-            {
-                terminal.scroll_bottom
-            } else {
-                terminal.active_grid().rows().saturating_sub(1)
-            };
-            terminal.cursor.row = (terminal.cursor.row + n).min(ceiling);
-            terminal.cursor.col = 0;
-        }
-        'F' => {
-            // CPL: up n rows (clamped like CUU), column 0.
-            let n = param_nonzero_or(params, 0, 1) as usize;
-            let floor = if terminal.cursor.row >= terminal.scroll_top
-                && terminal.cursor.row <= terminal.scroll_bottom
-            {
-                terminal.scroll_top
-            } else {
-                0
-            };
-            terminal.cursor.row = terminal.cursor.row.saturating_sub(n).max(floor);
-            terminal.cursor.col = 0;
-        }
-        'S' => terminal.scroll_region_up(param_nonzero_or(params, 0, 1) as usize),
-        'T' => terminal.scroll_region_down(param_nonzero_or(params, 0, 1) as usize),
+        'S' => terminal.scroll_region_up(n),
+        'T' => terminal.scroll_region_down(n),
         'X' => {
             // ECH: blank n cells at the cursor without shifting, keeping
             // the current background (BCE), never splitting a wide pair.
-            let n = param_nonzero_or(params, 0, 1) as usize;
             let row = terminal.cursor.row;
             let start = terminal.cursor.col;
             let end = start.saturating_add(n).min(terminal.active_grid().cols());

@@ -58,6 +58,52 @@ fn cursor_pos_relative_to_origin() {
     assert_eq!(term.plain_string(), "\n\nX");
 }
 
+/// Rows 3 to 8 and columns 4 to 9, and the cursor in the second of each.
+fn in_origin_mode() -> Terminal {
+    let mut term = Terminal::new(10, 10);
+    term.feed(b"\x1b[?69h\x1b[4;9s\x1b[3;8r");
+    term.feed(b"\x1b[?6h");
+    term.feed(b"\x1b[2;2H");
+    term
+}
+
+/// Upstream test: "Terminal: setCursorRow and setCursorCol in origin mode"
+#[test]
+fn set_cursor_row_and_set_cursor_col_in_origin_mode() {
+    let mut term = in_origin_mode();
+
+    // Only the requested coordinate changes, relative to the margins.
+    term.feed(b"\x1b[1G");
+    assert_eq!(term.cursor(), (3, 3));
+    term.feed(b"\x1b[1d");
+    assert_eq!(term.cursor(), (2, 3));
+}
+
+/// Upstream test: "Terminal: cursorRowRelative and cursorColRelative in origin mode"
+#[test]
+fn cursor_row_relative_and_cursor_col_relative_in_origin_mode() {
+    let mut term = in_origin_mode();
+    term.feed(b"\x1b[2a");
+    assert_eq!(term.cursor(), (3, 6));
+    term.feed(b"\x1b[2e");
+    assert_eq!(term.cursor(), (5, 6));
+
+    // Large moves stop at the edges of the scrolling region.
+    term.feed(b"\x1b[100a\x1b[100e");
+    assert_eq!(term.cursor(), (7, 8));
+}
+
+/// Upstream test: "Terminal: cursorRowRelative and cursorColRelative stop at screen edge"
+#[test]
+fn cursor_row_relative_and_cursor_col_relative_stop_at_screen_edge() {
+    let mut term = Terminal::new(10, 10);
+    term.feed(b"\x1b[3;4H");
+    term.feed(b"\x1b[2a\x1b[1e");
+    assert_eq!(term.cursor(), (3, 5));
+    term.feed(b"\x1b[65535a\x1b[65535e");
+    assert_eq!(term.cursor(), (9, 9));
+}
+
 /// Upstream test: "Terminal: setCursorPos (original test)"
 #[test]
 fn set_cursor_pos_original_test() {
@@ -154,6 +200,39 @@ fn cursor_left_no_wrap() {
     term.feed(b"A\r\nB");
     term.feed(b"\x1b[10D");
     assert_eq!(term.plain_string(), "A\nB");
+}
+
+/// Upstream test: "Terminal: cursorLeft stops at left margin"
+#[test]
+fn cursor_left_stops_at_left_margin() {
+    let mut term = Terminal::new(5, 5);
+    term.feed(b"\x1b[?69h\x1b[3;5s");
+    term.feed(b"\x1b[1;4H");
+    term.feed(b"\x1b[100D");
+    term.feed(b"X");
+    assert_eq!(term.plain_string(), "  X");
+}
+
+/// Upstream test: "Terminal: cursorLeft left of left margin"
+#[test]
+fn cursor_left_left_of_left_margin() {
+    let mut term = Terminal::new(5, 5);
+    term.feed(b"\x1b[?69h\x1b[4;5s");
+    term.feed(b"\x1b[1;3H");
+    term.feed(b"\x1b[100D");
+    term.feed(b"X");
+    assert_eq!(term.plain_string(), "X");
+}
+
+/// Upstream test: "Terminal: backspace at left margin"
+#[test]
+fn backspace_at_left_margin() {
+    let mut term = Terminal::new(5, 5);
+    term.feed(b"\x1b[?69h\x1b[3;5s");
+    term.feed(b"\x1b[1;3H");
+    term.feed(b"\x08");
+    term.feed(b"X");
+    assert_eq!(term.plain_string(), "  X");
 }
 
 /// Upstream test: "Terminal: cursorLeft unsets pending wrap state"

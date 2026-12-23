@@ -137,17 +137,6 @@ impl Terminal {
         }
     }
 
-    pub(crate) fn cursor_to_home(&mut self) {
-        if self.modes.origin_mode {
-            self.cursor.row = self.scroll_top.min(self.scroll_bottom);
-            self.cursor.col = self.h_margins().0;
-        } else {
-            self.cursor.row = 0;
-            self.cursor.col = 0;
-        }
-        self.pending_wrap = false;
-    }
-
     pub(crate) fn csi_private_mode(&mut self, params: &[u16], action: char) {
         let set = action == 'h';
         for &p in params {
@@ -158,7 +147,7 @@ impl Terminal {
             }
             match p {
                 25 => self.cursor_visible = set,
-                6 => self.cursor_to_home(),
+                6 => self.cursor_to(1, 1),
                 47 => {
                     if set {
                         self.switch_screen(ScreenBuffer::Alternate);
