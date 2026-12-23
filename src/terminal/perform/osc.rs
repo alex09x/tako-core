@@ -13,15 +13,29 @@ use super::super::events::TerminalEvent;
 use super::super::state::Terminal;
 use super::super::types::ClipboardPolicy;
 
+/// The text that begins with this parameter and goes on to the end of the
+/// command. A semicolon in it is part of it. At most this many bytes count.
+fn text_from(params: &[&[u8]], first: usize, most: usize) -> Option<String> {
+    let (first, more) = params.get(first..)?.split_first()?;
+    let mut text = first[..first.len().min(most)].to_vec();
+    for part in more {
+        for piece in [&b";"[..], part] {
+            let room = most - text.len();
+            text.extend_from_slice(&piece[..piece.len().min(room)]);
+        }
+    }
+    Some(String::from_utf8_lossy(&text).into_owned())
+}
+
 impl Terminal {
     pub(crate) fn perform_osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
         if params.is_empty() {
             return;
         }
 
-        if params.len() >= 2 && (params[0] == b"0" || params[0] == b"2") {
-            let slice = &params[1][..params[1].len().min(4096)];
-            let raw = String::from_utf8_lossy(slice);
+        if (params[0] == b"0" || params[0] == b"2")
+            && let Some(raw) = text_from(params, 1, 4096)
+        {
             self.title = Self::sanitize_title(&raw);
             self.events
                 .push(TerminalEvent::TitleChanged(self.title.clone()));
@@ -29,7 +43,9 @@ impl Terminal {
         }
 
         if params[0] == b"8" {
-            self.osc8_hyperlink(params);
+            let pairs = params.get(1).copied().unwrap_or_default();
+            let uri = text_from(params, 2, usize::MAX).unwrap_or_default();
+            self.osc8_hyperlink(pairs, uri);
             return;
         }
 
@@ -66,10 +82,11 @@ impl Terminal {
         }
 
         if params[0] == b"7" {
-            if let Some(url) = params.get(1)
-                && url.len() <= commands::MAX_CWD_BYTES
+            // One that is longer is ignored: a part of it is another directory.
+            const MOST: usize = commands::MAX_CWD_BYTES;
+            if let Some(url_str) = text_from(params, 1, MOST + 1)
+                && url_str.len() <= MOST
             {
-                let url_str = String::from_utf8_lossy(url).into_owned();
                 self.last_cwd = Some(url_str.clone());
                 self.events.push(TerminalEvent::PwdChanged(url_str));
             }
@@ -124,11 +141,9 @@ impl Terminal {
         }
 
         if params[0] == b"9" {
-            if let Some(body) = params.get(1)
+            if let Some(raw_body) = text_from(params, 1, 8192)
                 && self.allow_notification()
             {
-                let slice = &body[..body.len().min(8192)];
-                let raw_body = String::from_utf8_lossy(slice);
                 let clean_body = Self::sanitize_notification_text(&raw_body, 1024);
                 self.events.push(TerminalEvent::Notification {
                     title: String::new(),
@@ -149,13 +164,7 @@ impl Terminal {
                         String::from_utf8_lossy(slice)
                     })
                     .unwrap_or_default();
-                let raw_body = params
-                    .get(3)
-                    .map(|p| {
-                        let slice = &p[..p.len().min(8192)];
-                        String::from_utf8_lossy(slice)
-                    })
-                    .unwrap_or_default();
+                let raw_body = text_from(params, 3, 8192).unwrap_or_default();
                 let title = Self::sanitize_notification_text(&raw_title, 128);
                 let body = Self::sanitize_notification_text(&raw_body, 1024);
                 self.events

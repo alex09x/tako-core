@@ -110,7 +110,7 @@ fn the_links_of_a_restore_have_an_end() {
         let long_name = (format!("id={}", long(length, "id=b")), "b".to_owned());
         for (pairs, target) in [long_target, long_name] {
             let mut term = Terminal::new(20, 2);
-            term.osc8_hyperlink(&[b"8", pairs.as_bytes(), target.as_bytes()]);
+            term.osc8_hyperlink(pairs.as_bytes(), target.clone());
             term.feed(b"x\x1b[Cx\x1b[Cx\x1b[Cx\x1b[Cx\x1b[Cx");
             if !open {
                 term.feed(b"\x1b]8;;\x07");
@@ -138,7 +138,7 @@ fn a_restore_shortens_no_target() {
     for (length, named) in [(longest, false), (with_name + 1, false), (with_name, true)] {
         let mut term = Terminal::new(10, 2);
         let target = format!("{}b", "a".repeat(length - 1));
-        term.osc8_hyperlink(&[b"8", b"", target.as_bytes()]);
+        term.osc8_hyperlink(b"", target.clone());
         term.feed(b"A");
         let restore = term.replay_state();
         let mut commands = link_commands(&restore);
@@ -153,7 +153,7 @@ fn a_restore_shortens_no_target() {
 
     // Each of these bytes becomes a character of three.
     let mut term = Terminal::new(10, 2);
-    term.osc8_hyperlink(&[b"8", b"", &vec![0xff; longest / 3 + 1]]);
+    term.feed(&[b"\x1b]8;;", &vec![0xff; longest / 3 + 1][..], b"\x07"].concat());
     term.feed(b"A");
     assert!(link_commands(&term.replay_state()).is_empty());
 }
