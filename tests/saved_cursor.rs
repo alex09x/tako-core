@@ -168,14 +168,82 @@ fn a_restore_brings_it_back() {
             "a due wrap before a wide one",
             "0123456789\x1b7\x1b[H012345678\u{4e16}",
         ),
+        (
+            "a due wrap at a margin",
+            "-\x1b[?69h\x1b[2;5s\x1b[2Gabcd\x1b7\x1b[H",
+        ),
+        (
+            "a due wrap after a wide one at a margin",
+            "\x1b[?69h\x1b[1;5sabc\u{4e16}\x1b7\x1b[Hde",
+        ),
+        (
+            "a due wrap at a margin that is gone",
+            "\x1b[?69h\x1b[1;5sabcde\x1b7\x1b[?69l\x1b[H",
+        ),
+        (
+            "a due wrap that a back tab took along",
+            "0123456789\x1b[Z\x1b7\x1b[H",
+        ),
+        (
+            "a due wrap that a back tab took to the first column",
+            "0123456789\x1b[9Z\x1b7\x1b[H",
+        ),
         ("the blank before a wide one", "012345678\u{4e16}\x1b[1;10H"),
         (
             "the live cursor before a wide one",
-            "0123456789\x1b7\x1b[H012345678\u{4e16}\x1b8",
+            "\x1b)0\x0e0123456789\x1b7\x0f\x1b[H012345678\u{4e16}\x1b8\x0f\x1b[32m",
+        ),
+        (
+            "the live cursor on a blank",
+            "\x1b(00123456789\x1b7\x1b[2J\x1b8\x1b(B",
+        ),
+        (
+            "the live cursor at a margin",
+            "-\x1b[?69h\x1b[2;5s\x1b[2Gabcd",
+        ),
+        (
+            "the live cursor at the edge beside the margins",
+            "-----\x1b[?69h\x1b[1;5s\x1b[1;6Habcde",
+        ),
+        (
+            "the live cursor on the first cell of a wide one",
+            "\x1b[?69h\x1b[1;9s012345678\x1b7\x1b[?69l\x1b[1;9H\u{4e16}\x1b8",
+        ),
+        (
+            "the live cursor at a margin that is gone",
+            "\x1b[2;4r\x1b[?6h\x1b[?69h\x1b[1;5sabc\u{4e16}\x1b[?69l",
+        ),
+        (
+            "the live cursor in another origin mode",
+            "\x1b[?69h\x1b[1;5sabcde\x1b7\x1b[?6h\x1b[Habcde\x1b[?69l",
+        ),
+        (
+            "the live cursor at a margin that is gone, inserting",
+            "0123456789\x1b[?69h\x1b[1;5sabcde\x1b[?69l\x1b[4h",
+        ),
+        (
+            "the live cursor at a margin that has moved",
+            "\x1b[?69h\x1b[1;5s\x1b[?6habcde\x1b7\x1b[2;8s\x1b8",
+        ),
+        (
+            "the live cursor below the region in origin mode",
+            "\x1b[?6h\x1b[5;3H\x1b7\x1b[2;3r\x1b8",
+        ),
+        (
+            "the live cursor beside the margins in origin mode",
+            "\x1b[?6h\x1b[3;9H\x1b7\x1b[?69h\x1b[1;5s\x1b8",
+        ),
+        (
+            "the live cursor behind a character below the region",
+            "\x1b[?6h\x1b[5H0123456789\x1b7\x1b[2;3r\x1b8",
         ),
         (
             "pen and charsets",
             "\x1b[1;4:3;31;44m\x1b(0\x1b)A\x0e\x1b7\x1b[m\x1b(B\x0f",
+        ),
+        (
+            "a pen with a background and a due wrap",
+            "\x1b[44m0123456789\x1b7\x1b[m\x1b[2J\x1b[H",
         ),
         (
             "a pen of three colours",
@@ -191,22 +259,64 @@ fn a_restore_brings_it_back() {
         ),
         ("history", "1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b7\x1b[H"),
         ("both", "$ vim\x1b[?1049h\x1b[3Habc\x1b[31m\x1b7\x1b[H"),
+        (
+            "the origin mode behind a program",
+            "\x1b[2;4r\x1b[?6h\x1b[2;3H\x1b[?1049h\x1b[?6l",
+        ),
+        (
+            "character sets behind a program",
+            "\x1b(0\x1b[?1049h\x1b(Bqx",
+        ),
+        (
+            "a due wrap before a wide one behind a program",
+            "0123456789\x1b7\x1b[H012345678\u{4e16}\x1b8\x1b[1;32m\x1b[?1049h",
+        ),
+        (
+            "a due wrap at a margin behind a program",
+            "\x1b[?69h\x1b[1;5sabcde\x1b[?69l\x1b[?1049h",
+        ),
     ] {
         let t = terminal(10, 5, input);
-        for mut next in [restored(&t), imported(&t, 8)] {
-            let mut t = imported(&t, 8);
-            assert_eq!(next.dump_text(), t.dump_text(), "{name}");
-            for back in ["q#", "\x1b8q#", "\x1b8\x1b[Hq#", "\x1b[?1049lq#"] {
-                for t in [&mut t, &mut next] {
-                    t.feed(back.as_bytes());
+        let went_on = ["", "q#", "\x1b8q#", "\x1b8\x1b[Hq#", "\x1b[?1049lq#"];
+        // A carriage return leaves the row it is in, a due wrap the next one.
+        let went_back = ["\rq", "\x1b8", "\rq", "\x1b[?1049l", "\rq"];
+        for backs in [went_on, went_back] {
+            for mut next in [restored(&t), imported(&t, 8)] {
+                let mut t = imported(&t, 8);
+                for back in backs {
+                    for t in [&mut t, &mut next] {
+                        t.feed(back.as_bytes());
+                        t.feed(b"\x1b[?6$p\x1b[?69$p");
+                    }
+                    assert_eq!(next.take_output(), t.take_output(), "{name} {back:?}");
+                    assert_eq!(next.dump_text(), t.dump_text(), "{name} {back:?}");
+                    assert_eq!(next.cursor(), t.cursor(), "{name} {back:?}");
+                    let wraps = (next.pending_wrap(), t.pending_wrap());
+                    assert_eq!(wraps.0, wraps.1, "{name} {back:?}");
+                    let grids = (t.active_grid(), next.active_grid());
+                    for row in 0..5 {
+                        let cells = (grids.0.row_cells(row), grids.1.row_cells(row));
+                        assert_eq!(cells.0, cells.1, "{name} {back:?} {row}");
+                    }
                 }
-                assert_eq!(next.dump_text(), t.dump_text(), "{name} {back:?}");
-                assert_eq!(next.cursor(), t.cursor(), "{name} {back:?}");
-                let grids = (t.active_grid(), next.active_grid());
-                for row in 0..5 {
-                    let cells = (grids.0.row_cells(row), grids.1.row_cells(row));
-                    assert_eq!(cells.0, cells.1, "{name} {back:?} {row}");
-                }
+            }
+        }
+    }
+}
+
+/// Text can move under the cursor. Where a wrap was due there is a wide
+/// character now, and behind it the next one still begins a new row.
+#[test]
+fn a_wrap_due_in_a_wide_character_stays_due() {
+    for row in ["abcd\u{4e16}\u{4e16}", "abc\u{4e16}de", "abcdefg", "ab"] {
+        let margin = "\x1b[?69h\x1b[1;5s\x1b[H.....\x1b[?69l";
+        for scroll in ["\x1b[S", "\x1b[S\x1b[?6h\x1b7\x1b[?6l\x1b8"] {
+            let mut t = terminal(10, 5, &format!("\x1b[2H{row}{margin}{scroll}"));
+            let mut next = restored(&t);
+            for more in ["", "X", "\x1b8X"] {
+                t.feed(more.as_bytes());
+                next.feed(more.as_bytes());
+                assert_eq!(next.dump_text(), t.dump_text(), "{row:?} {more:?}");
             }
         }
     }

@@ -15,35 +15,14 @@
 
 use super::{GraphemeWidthMethod, ScreenBuffer, Terminal};
 use crate::charset::Charset;
-use crate::cursor_style::CursorShape;
-use crate::grid::{Cell, Color, CursorAt, Grid};
+use crate::grid::{Cell, Color, Grid};
 use crate::modes::MouseTracking;
-use saved::save_cursor;
+use cursor::{default_pen, save_cursor};
 use std::ops::Range;
 use style::{is_blank, sgr_into, style_of};
 
-mod saved;
+mod cursor;
 mod style;
-
-/// The glyph to print again so a wrap is pending at (`row`, `col`), with its
-/// column: a wide glyph's lead when the cursor sits on its spacer.
-fn pending_wrap_cell(grid: &Grid, row: usize, col: usize) -> Option<(usize, &Cell)> {
-    let lead = match grid.get(row, col) {
-        Some(c) if c.is_wide_spacer && col > 0 => col - 1,
-        _ => col,
-    };
-    grid.get(row, lead)
-        .filter(|c| !c.is_wide_spacer)
-        .map(|c| (lead, c))
-}
-
-/// One cell again, in its own style, with its whole grapheme.
-fn reprint_cell(grid: &Grid, cell: &Cell, out: &mut Vec<u8>) {
-    sgr_into(out, style_of(cell));
-    let ch = if cell.char == '\0' { ' ' } else { cell.char };
-    out.extend_from_slice(ch.encode_utf8(&mut [0u8; 4]).as_bytes());
-    out.extend_from_slice(grid.grapheme(cell).as_bytes());
-}
 
 /// The final byte that designates `charset`; None for ASCII, the default.
 fn designator(charset: Charset) -> Option<u8> {
@@ -140,9 +119,12 @@ impl Terminal {
 
     /// The live screen (wherever the viewport is scrolled).
     /// `cursor_row` is where that screen's cursor is: the rows down to it are
-    /// written even when blank, so the cursor can be placed there.
+    /// written even when blank, so the cursor can be placed there. So is a
+    /// blank row that continues a line.
     fn screen_text(grid: &Grid, cursor_row: usize, out: &mut Vec<u8>) {
-        let used = |&row: &usize| grid.row_cells(row).iter().any(|c| !is_blank(c));
+        let used = |&row: &usize| {
+            grid.is_line_wrapped(row) || grid.row_cells(row).iter().any(|c| !is_blank(c))
+        };
         let last = (0..grid.rows()).rev().find(used).unwrap_or(0);
         let last = last.max(cursor_row.min(grid.rows().saturating_sub(1)));
         let first = grid.scrollback_len();
@@ -177,6 +159,28 @@ impl Terminal {
         Self::screen_text(grid, cursor_row, out);
     }
 
+    /// While a full-screen program runs, the shell's screen behind it: its
+    /// history and rows, then the cursor and pen saved on entering the
+    /// alternate screen, so leaving it later (1049l) lands where it would
+    /// have. Entering with 1049h saves exactly that cursor again.
+    fn write_primary_behind_alternate(&self, out: &mut Vec<u8>) {
+        if let Some(saved) = &self.saved_behind {
+            save_cursor(&self.primary, saved, out);
+            Self::screen_with_history(&self.primary, saved.row, out);
+            out.extend_from_slice(b"\x1b8\x1b[?1049h");
+            default_pen(saved, out);
+            if saved.origin_mode {
+                out.extend_from_slice(b"\x1b[?6l");
+            }
+        } else {
+            // Entered without saving a cursor (47 or 1047): the shell
+            // screen comes back, but nothing is saved for leaving.
+            Self::screen_with_history(&self.primary, self.primary.rows().saturating_sub(1), out);
+            out.extend_from_slice(b"\x1b[?1047h");
+        }
+        out.extend_from_slice(b"\x1b[H\x1b[0m");
+    }
+
     fn write_modes(&self, out: &mut Vec<u8>) {
         let m = &self.modes;
         let mut set = |on: bool, default: bool, code: &str| {
@@ -209,78 +213,6 @@ impl Terminal {
         }
         if m.modify_other_keys != 0 {
             out.extend_from_slice(format!("\x1b[>4;{}m", m.modify_other_keys).as_bytes());
-        }
-    }
-
-    fn write_cursor(&self, out: &mut Vec<u8>) {
-        let rows = self.active_grid().rows();
-        let cols = self.active_grid().cols();
-        if self.scroll_top != 0 || self.scroll_bottom + 1 != rows {
-            out.extend_from_slice(
-                format!("\x1b[{};{}r", self.scroll_top + 1, self.scroll_bottom + 1).as_bytes(),
-            );
-        }
-        if self.modes.left_right_margin_mode
-            && (self.scroll_left != 0 || self.scroll_right + 1 != cols)
-        {
-            out.extend_from_slice(
-                format!("\x1b[{};{}s", self.scroll_left + 1, self.scroll_right + 1).as_bytes(),
-            );
-        }
-        let grid = self.active_grid();
-        let CursorAt { row, col, wrap_due } =
-            grid.cursor_in_text(grid.cursor_on_screen(self.cursor_at()));
-        let reprint = wrap_due
-            .then(|| pending_wrap_cell(grid, row, col))
-            .flatten();
-        let at = reprint.map_or(col, |(lead, _)| lead);
-        if self.modes.origin_mode {
-            // CUP counts from the margins now. A cursor outside them (DECRC
-            // can put it there) lands where the destination clamps it.
-            let left = if self.modes.left_right_margin_mode {
-                self.scroll_left
-            } else {
-                0
-            };
-            out.extend_from_slice(b"\x1b[?6h");
-            out.extend_from_slice(
-                format!(
-                    "\x1b[{};{}H",
-                    row.saturating_sub(self.scroll_top) + 1,
-                    at.saturating_sub(left) + 1
-                )
-                .as_bytes(),
-            );
-        } else {
-            out.extend_from_slice(format!("\x1b[{};{}H", row + 1, at + 1).as_bytes());
-        }
-        if let Some((_, cell)) = reprint {
-            // Reprinting the last glyph sets the pending wrap again; nothing
-            // that moves the cursor may follow it.
-            reprint_cell(grid, cell, out);
-        }
-        if !self.modes.autowrap {
-            out.extend_from_slice(b"\x1b[?7l");
-        }
-        let c = &self.cursor;
-        let (underline, its_color) = (c.underline_style, c.underline_color);
-        sgr_into(out, (c.fg, c.bg, c.attrs, underline, its_color));
-        if self.cursor_style_overridden {
-            let base = match self.cursor_style.shape {
-                CursorShape::Block => 1,
-                CursorShape::Underline => 3,
-                CursorShape::Bar => 5,
-            };
-            out.extend_from_slice(
-                format!("\x1b[{} q", base + u8::from(!self.cursor_style.blinking)).as_bytes(),
-            );
-        }
-        let flags = self.kitty_keyboard_flags();
-        if flags != 0 {
-            out.extend_from_slice(format!("\x1b[>{flags}u").as_bytes());
-        }
-        if !self.cursor_visible {
-            out.extend_from_slice(b"\x1b[?25l");
         }
     }
 
@@ -362,14 +294,17 @@ impl Terminal {
                 b"\x1b[?2027l"
             });
         }
-        if self.active_screen() == ScreenBuffer::Alternate {
+        let on_alternate = self.active_screen() == ScreenBuffer::Alternate;
+        if on_alternate {
             self.write_primary_behind_alternate(&mut out);
-            Self::screen_text(&self.alternate, self.cursor.row, &mut out);
-        } else {
-            Self::screen_with_history(&self.primary, self.cursor.row, &mut out);
         }
         if let Some(saved) = &self.cursor.saved {
-            save_cursor(self.active_grid(), saved, b"\x1b7", &mut out);
+            save_cursor(grid, saved, &mut out);
+        }
+        if on_alternate {
+            Self::screen_text(grid, self.cursor.row, &mut out);
+        } else {
+            Self::screen_with_history(grid, self.cursor.row, &mut out);
         }
         self.write_modes(&mut out);
         self.write_cursor(&mut out);

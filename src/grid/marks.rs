@@ -110,7 +110,7 @@ impl Grid {
 
     /// A wrap that was due stays so at the edge. Anywhere else text goes on
     /// after its last character, as upstream has it.
-    pub(crate) fn settle_cursor(&self, at: CursorAt, above: usize) -> CursorAt {
+    fn settle_cursor(&self, at: CursorAt, above: usize) -> CursorAt {
         let edge = self.cols - 1;
         let row = at.row.saturating_sub(above).min(self.rows - 1);
         let col = at.col.min(edge);

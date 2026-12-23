@@ -92,6 +92,9 @@ fn a_blank_row_that_continues_another_keeps_its_place() {
         let src = source(10, 5, bytes);
         assert_same(&src, &replayed(&src));
     }
+    // Below the cursor and the text as well.
+    let src = source(10, 5, b"0123456789ab\x1b[2K\x1b[H");
+    assert!(src.viewport_line_wrapped(1) && replayed(&src).viewport_line_wrapped(1));
     let text = |t: &Terminal| String::from_utf8(t.history(HistoryFormat::Plain)).unwrap();
     let src = source(10, 2, b"0123456789 \r\nnext\r\nlast\r\n");
     assert_eq!(text(&src), "0123456789\n\nnext\nlast");
@@ -226,6 +229,32 @@ fn an_origin_mode_cursor_above_the_region_replays_without_panicking() {
     );
     let dst = replayed(&src);
     assert!(dst.modes().origin_mode);
+}
+
+/// No sequence takes the cursor to these places, and they are not saved. It
+/// comes back as near as it gets, and nothing else changes for its sake.
+#[test]
+fn a_cursor_out_of_reach_changes_nothing_else() {
+    for (input, cursor, nearest) in [
+        // Behind a character below the region, in origin mode.
+        (
+            "one\r\ntwo\x1b[?6h\x1b[5;9H\x1b7\x1b[2;3r\x1b8xy",
+            (4, 9),
+            (2, 9),
+        ),
+        // A back tab has taken the wrap away from the margin, or to the first
+        // column. Another character would push the last one out there.
+        ("\x1b[?69h0123456789\x1b[Z", (0, 8), (0, 9)),
+        ("0123456789\x1b[9Z\x1b[4h", (0, 0), (0, 1)),
+    ] {
+        let src = source(10, 5, input.as_bytes());
+        assert_eq!((src.cursor(), src.pending_wrap()), (cursor, true));
+        let dst = replayed(&src);
+        assert_eq!((dst.cursor(), dst.pending_wrap()), (nearest, false));
+        assert_eq!(dst.dump_text(), src.dump_text());
+        let modes = |t: &Terminal| (t.modes().origin_mode, t.modes().left_right_margin_mode);
+        assert_eq!(modes(&dst), modes(&src));
+    }
 }
 
 #[test]
