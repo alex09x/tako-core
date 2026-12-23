@@ -75,6 +75,43 @@ fn bad_clients_are_dropped_and_the_session_carries_on() {
 }
 
 #[test]
+fn a_session_goes_on_when_it_has_no_file_for_another_client() {
+    use std::os::unix::process::CommandExt;
+    let dir = Dir::new("files");
+    let mut create = dir.command(&dir.bin, &["attach", "--create-only", "f1"]);
+    let limit = libc::rlimit {
+        rlim_cur: 32,
+        rlim_max: 32,
+    };
+    // SAFETY: setrlimit may be called between fork and exec.
+    unsafe {
+        create.pre_exec(move || {
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &limit), 0);
+            Ok(())
+        });
+    }
+    assert!(create.output().unwrap().status.success());
+    let mut first = Peer::connect(&dir.socket("f1"));
+    first.send(Tag::INFO, b"");
+    first.expect(Tag::INFO);
+    let others: Vec<_> = (0..40).map(|_| Peer::connect(&dir.socket("f1"))).collect();
+    let log = dir.path.join("logs/f1.log");
+    wait_until(Duration::from_secs(5), || {
+        let log = std::fs::read_to_string(&log).unwrap();
+        log.contains("cannot accept a client")
+    });
+    first.send(Tag::INPUT, b"echo alive-$((3+4))\r");
+    first.wait_output("alive-7");
+    drop(others);
+    // Before they have gone, macOS closes the connection of a new client.
+    wait_until(Duration::from_secs(5), || {
+        let mut next = Peer::connect(&dir.socket("f1"));
+        let sent = next.try_send(Tag::INFO, b"");
+        sent.is_ok() && next.next(Duration::from_secs(1)).is_some()
+    });
+}
+
+#[test]
 fn a_request_sent_just_before_hanging_up_is_not_lost() {
     use std::io::Write;
     use tako_session::ipc::encode_frame;

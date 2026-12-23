@@ -12,6 +12,7 @@ use tako_protocol as wire;
 mod attach;
 mod batch;
 mod fail;
+mod files;
 mod launch;
 mod layout;
 mod metadata;

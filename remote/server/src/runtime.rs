@@ -243,6 +243,7 @@ pub fn create_inner(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    super::files::give_back(&mut cmd);
     let status = cmd.status().map_err(error)?;
     if !status.success() {
         return Err("creation failed (duplicate name or runtime unavailable)".into());

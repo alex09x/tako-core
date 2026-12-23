@@ -331,6 +331,7 @@ pub fn run() -> Result<()> {
     if path.exists() {
         fs::remove_file(&path).map_err(error)?;
     }
+    super::files::take_more();
     let listener = UnixListener::bind(&path).map_err(error)?;
     thread::spawn(|| {
         loop {
@@ -340,8 +341,14 @@ pub fn run() -> Result<()> {
         }
     });
     for s in listener.incoming() {
-        let s = s.map_err(error)?;
-        thread::spawn(move || {
+        let Ok(s) = s else {
+            // No more files can be opened. The client waits for the end of
+            // another connection. macOS has closed this one instead.
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        // Without a thread for it, only this connection closes.
+        let _ = thread::Builder::new().spawn(move || {
             let _ = serve(s);
         });
     }

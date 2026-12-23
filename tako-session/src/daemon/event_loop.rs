@@ -20,6 +20,7 @@ use crate::{log, signal};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixListener;
+use std::time::Duration;
 
 const ERR_EVENTS: i16 = libc::POLLHUP | libc::POLLERR | libc::POLLNVAL;
 
@@ -130,6 +131,7 @@ impl Daemon {
         // read cost a 64 KiB memset per keystroke.
         let mut scratch = vec![0u8; 65536];
         let mut had_terminal = self.has_terminal_client();
+        let mut has_room = true;
         let mut fds: Vec<libc::pollfd> = Vec::with_capacity(8);
 
         'daemon: while self.running {
@@ -185,9 +187,10 @@ impl Daemon {
                 log::error(&format!("server socket error revents={}", fds[0].revents));
                 break;
             } else if fds[0].revents & libc::POLLIN != 0 {
-                match listener.accept() {
-                    Ok((stream, _)) => {
-                        stream.set_nonblocking(true)?;
+                let accepted = listener.accept();
+                match accepted.and_then(|(s, _)| s.set_nonblocking(true).map(|()| s)) {
+                    Ok(stream) => {
+                        has_room = true;
                         let client = Client::new(stream);
                         let fd = client.fd();
                         self.clients.push(client);
@@ -197,7 +200,15 @@ impl Daemon {
                         ));
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                    Err(e) => return Err(e),
+                    // No more files can be opened, by this process or on this
+                    // computer. The client waits, or macOS has closed its
+                    // connection, and the program goes on.
+                    Err(e) => {
+                        if std::mem::take(&mut has_room) {
+                            log::warn(&format!("cannot accept a client: {e}"));
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
                 }
             }
 
