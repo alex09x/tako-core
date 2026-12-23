@@ -12,6 +12,7 @@ mod cursor_modes;
 mod events;
 mod graphics;
 mod history_hold;
+mod keyboard;
 mod osc_iterm;
 mod osc_protocols;
 mod selection;

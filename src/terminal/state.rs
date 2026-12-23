@@ -84,6 +84,8 @@ pub struct Terminal {
     pub(crate) single_shift: Option<Charset>,
     pub(crate) tabstops: TabStops,
     pub(crate) kitty_keyboard: KittyKeyboardState,
+    /// That of the screen that is not active: each has its own.
+    pub(crate) kitty_keyboard_behind: KittyKeyboardState,
     /// Bytes queued by DA/DSR/XTVERSION/Kitty-keyboard-query replies, drained
     /// by the FFI layer and written back to the PTY.
     pub(crate) response: ResponseQueue,
@@ -236,6 +238,7 @@ impl Terminal {
             single_shift: None,
             tabstops: TabStops::new(cols),
             kitty_keyboard: KittyKeyboardState::new(),
+            kitty_keyboard_behind: KittyKeyboardState::new(),
             response: ResponseQueue::new(),
             checksum_ext: 0,
             modes: TerminalModes::new(),

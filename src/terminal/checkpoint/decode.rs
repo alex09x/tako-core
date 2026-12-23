@@ -90,6 +90,11 @@ pub fn import_traced_reserving(
     let (title, title_stack) = read_title_and_stack(&mut r)?;
     let (mut palette, default_fg, default_bg, cursor_color) = read_palette(&mut r)?;
     let kitty_keyboard = read_kitty_keyboard(&mut r)?;
+    let kitty_keyboard_behind = if version >= 8 {
+        read_kitty_keyboard(&mut r)?
+    } else {
+        Default::default()
+    };
     let grid = if active_screen == ScreenBuffer::Primary {
         &primary
     } else {
@@ -195,6 +200,7 @@ pub fn import_traced_reserving(
         single_shift,
         tabstops,
         kitty_keyboard,
+        kitty_keyboard_behind,
         response: ResponseQueue::new(),
         checksum_ext,
         modes,

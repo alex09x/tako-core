@@ -53,6 +53,17 @@ impl KittyKeyboardState {
         }
     }
 
+    /// `CSI = flags ; mode u`: exactly these (1), these as well (2), or all
+    /// but these (3).
+    pub fn set_with_mode(&mut self, flags: KittyFlags, mode: u16) {
+        self.set(match mode {
+            2 => self.current() | flags,
+            3 => self.current() - flags,
+            _ => flags,
+        });
+    }
+
+    /// Exactly these flags in place of the current ones.
     pub fn set(&mut self, flags: KittyFlags) {
         if let Some(last) = self.stack.last_mut() {
             *last = flags;
@@ -162,6 +173,23 @@ mod tests {
         let flags = KittyFlags::REPORT_ALL_KEYS_AS_ESCAPES;
         state.set(flags);
         assert_eq!(state.current(), flags);
+        assert_eq!(state.stack.len(), 1);
+    }
+
+    #[test]
+    fn test_set_with_mode_adds_and_takes_away() {
+        let mut state = KittyKeyboardState::new();
+        let (f1, f2) = (
+            KittyFlags::DISAMBIGUATE_ESCAPE_CODES,
+            KittyFlags::REPORT_EVENT_TYPES,
+        );
+        state.set_with_mode(f1, 2);
+        state.set_with_mode(f2, 2);
+        assert_eq!(state.current(), f1 | f2);
+        state.set_with_mode(f1, 3);
+        assert_eq!(state.current(), f2);
+        state.set_with_mode(f1, 1);
+        assert_eq!(state.current(), f1);
         assert_eq!(state.stack.len(), 1);
     }
 

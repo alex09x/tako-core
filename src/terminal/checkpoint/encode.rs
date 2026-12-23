@@ -129,11 +129,13 @@ pub(crate) fn encode(
         }
     }
 
-    // Kitty Keyboard
-    let k_stack = term.kitty_keyboard.stack();
-    w.write_u8(k_stack.len() as u8);
-    for &f in k_stack {
-        w.write_u8(f.bits());
+    // Kitty Keyboard: of the active screen, and of the other one (v8).
+    let behind = (version >= 8).then_some(&term.kitty_keyboard_behind);
+    for keyboard in std::iter::once(&term.kitty_keyboard).chain(behind) {
+        w.write_u8(keyboard.stack().len() as u8);
+        for &f in keyboard.stack() {
+            w.write_u8(f.bits());
+        }
     }
 
     encode_graphics(&mut w, term, version);

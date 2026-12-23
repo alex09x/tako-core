@@ -166,7 +166,8 @@ pub(crate) fn handle_csi_private(
         match action {
             'u' => {
                 let flags = KittyFlags::from_bits_truncate(param_or_default(params, 0, 0) as u8);
-                terminal.kitty_keyboard.set(flags);
+                let mode = param_or_default(params, 1, 1);
+                terminal.kitty_keyboard.set_with_mode(flags, mode);
             }
             // DA3: tertiary device attributes (site/unit id).
             'c' => terminal.response.push_str("\x1bP!|00000000\x1b\\"),

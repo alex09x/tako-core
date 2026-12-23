@@ -70,9 +70,11 @@ pub(crate) fn allocation_cost(term: &Terminal, version: u32) -> u64 {
     for item in term.title_stack.items() {
         bytes = bytes.saturating_add(item.len() as u64);
     }
-    bytes = bytes.saturating_add(
-        (term.kitty_keyboard.stack().len() as u64).saturating_mul(KITTY_FLAGS_SPINE),
-    );
+    let mut keyboard = term.kitty_keyboard.stack().len();
+    if version >= 8 {
+        keyboard += term.kitty_keyboard_behind.stack().len();
+    }
+    bytes = bytes.saturating_add((keyboard as u64).saturating_mul(KITTY_FLAGS_SPINE));
     bytes = bytes.saturating_add(term.answerback.len() as u64);
     bytes = bytes.saturating_add(term.xtversion.len() as u64);
     bytes = bytes
@@ -118,7 +120,9 @@ pub fn retained_cost(term: &Terminal) -> u64 {
     total = total.saturating_add(term.alternate.retained_capacity_bytes());
     total = total.saturating_add(term.parser.retained_capacity_bytes());
     total = total.saturating_add(term.tabstops.retained_capacity_bytes());
-    total = total.saturating_add(term.kitty_keyboard.retained_capacity_bytes());
+    for keyboard in [&term.kitty_keyboard, &term.kitty_keyboard_behind] {
+        total = total.saturating_add(keyboard.retained_capacity_bytes());
+    }
     total = total.saturating_add(term.response.retained_capacity_bytes());
     total = total.saturating_add(term.graphics.retained_capacity_bytes());
     total = total.saturating_add(term.title_stack.retained_capacity_bytes());

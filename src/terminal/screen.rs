@@ -18,6 +18,7 @@ impl Terminal {
         if to != self.active {
             self.input_start = None;
             std::mem::swap(&mut self.cursor.saved, &mut self.saved_behind);
+            std::mem::swap(&mut self.kitty_keyboard, &mut self.kitty_keyboard_behind);
         }
         // The held lines go while the screen being left is still active, so
         // its images on them are pruned with them.

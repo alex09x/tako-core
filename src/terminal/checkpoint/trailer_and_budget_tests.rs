@@ -15,7 +15,7 @@
 
 use super::program_status_tests::{craft_v7_with_ps75, valid_record};
 use super::types::CheckpointError;
-use super::{export, import, retained_cost};
+use super::{budget::allocation_cost, export, import, retained_cost};
 use crate::terminal::{ProgramStatusBlockedKind as Kind, ProgramStatusState as State, Terminal};
 
 #[test]
@@ -154,6 +154,17 @@ fn pending_events_and_links_count_in_the_retained_cost() {
         "pending events hold their text: {with_link} -> {with_events}"
     );
     let _ = term.take_events();
+}
+
+/// A host reads version 7 with a budget for what that version has.
+#[test]
+fn the_keyboard_flags_of_both_screens_count_since_version_8() {
+    let plain = Terminal::new(80, 24);
+    let mut term = Terminal::new(80, 24);
+    term.feed(b"\x1b[>1u\x1b[?1047h");
+    assert!(retained_cost(&term) > retained_cost(&plain));
+    assert!(allocation_cost(&term, 8) > allocation_cost(&plain, 8));
+    assert_eq!(allocation_cost(&term, 7), allocation_cost(&plain, 7));
 }
 
 #[test]

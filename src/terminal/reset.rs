@@ -217,6 +217,7 @@ impl Terminal {
         self.shift_out = false;
         self.tabstops = TabStops::new(cols);
         self.kitty_keyboard = KittyKeyboardState::new();
+        self.kitty_keyboard_behind = KittyKeyboardState::new();
         self.modes = TerminalModes::new();
         self.modes.grapheme_cluster = self.grapheme_width_method == GraphemeWidthMethod::Unicode;
         self.cursor_style = self.default_cursor_style;
