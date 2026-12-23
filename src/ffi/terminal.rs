@@ -235,7 +235,7 @@ impl TakoCore {
         term.terminal.set_scrollback_capacity(lines as usize);
     }
 
-    /// Resets the terminal state completely, except the base colors.
+    /// Resets the terminal state completely, except what the host has set.
     pub fn reset(&self) {
         let mut term = lock_recover(&self.inner);
         term.terminal = term.terminal.fresh_keeping_host_config();

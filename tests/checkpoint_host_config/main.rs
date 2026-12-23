@@ -14,4 +14,5 @@
 mod clusters;
 mod common;
 mod export_limits;
+mod host_rules;
 mod version_theme;

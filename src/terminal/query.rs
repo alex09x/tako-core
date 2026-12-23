@@ -250,22 +250,6 @@ impl Terminal {
         self.palette.replace_base(palette);
     }
 
-    /// A power-on terminal that keeps what the host configured.
-    pub fn fresh_keeping_host_config(&self) -> Terminal {
-        let grid = self.active_grid();
-        let mut fresh = Terminal::new(grid.cols(), grid.rows());
-        let (fg, bg, cursor) = self.base_colors();
-        let palette: Vec<(u8, (u8, u8, u8))> = (0..=255u8)
-            .map(|index| (index, self.palette.base(index)))
-            .collect();
-        fresh.set_base_colors(fg, bg, cursor, &palette);
-        fresh.palette.keep_host_settings(&self.palette);
-        fresh.set_default_cursor_style(self.default_cursor_style);
-        fresh.set_scrollback_capacity(self.primary.scrollback_capacity());
-        fresh.set_grapheme_width_method(self.grapheme_width_method);
-        fresh
-    }
-
     /// Sets the host's grapheme-width-method.
     pub fn set_grapheme_width_method(&mut self, method: GraphemeWidthMethod) {
         self.grapheme_width_method = method;
@@ -321,8 +305,10 @@ impl Terminal {
     }
 
     /// Sets the maximum image memory (in bytes) allowed for this terminal.
+    /// Images over it go, the oldest first, and their places with them.
     pub fn set_max_image_memory_bytes(&mut self, max: u64) {
         self.graphics.set_max_memory_bytes(max);
+        self.refresh_graphics_rows();
     }
 
     /// The active 256-color indexed palette.

@@ -104,6 +104,9 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           scripts/build-xcframework.sh
+          # The build has written the Swift binding again. The committed file must be the
+          # same: it holds a checksum of every exported function and its documentation.
+          git diff --exit-code -- swift/Sources/TakoCoreUI/Generated
       - name: TakoCoreUI tests on macOS
         if: runner.os == 'macOS'
         run: scripts/swift-test.sh

@@ -1352,7 +1352,7 @@ public protocol TakoCoreProtocol: AnyObject, Sendable {
     func maxImageMemoryBytes()  -> UInt64
 
     /**
-     * Resets the terminal state completely, except the base colors.
+     * Resets the terminal state completely, except what the host has set.
      */
     func reset()
 
@@ -2619,7 +2619,7 @@ open func maxImageMemoryBytes() -> UInt64  {
 }
 
     /**
-     * Resets the terminal state completely, except the base colors.
+     * Resets the terminal state completely, except what the host has set.
      */
 open func reset()  {try! rustCall() {
         uniffiCallStatus in
@@ -8782,7 +8782,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_tako_core_checksum_method_takocore_max_image_memory_bytes() != 63543) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tako_core_checksum_method_takocore_reset() != 32373) {
+    if (uniffi_tako_core_checksum_method_takocore_reset() != 35459) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tako_core_checksum_method_takocore_resize() != 778) {

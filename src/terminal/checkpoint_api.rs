@@ -135,10 +135,7 @@ impl Terminal {
             // As programs have left the mode. Older versions do not say.
             restored.modes.grapheme_cluster = clusters;
         }
-        // `bold-is-bright` is a host setting, not checkpoint state.
-        restored.palette.keep_host_settings(&self.palette);
-        restored
-            .set_program_status_probe_reply_enabled(self.is_program_status_probe_reply_enabled());
+        restored.keep_host_rules(self);
         *self = restored;
         Ok(())
     }

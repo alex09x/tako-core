@@ -257,6 +257,35 @@ impl Terminal {
         self.on_program_status_hard_reset();
     }
 
+    /// A power-on terminal that keeps what the host configured.
+    pub fn fresh_keeping_host_config(&self) -> Terminal {
+        let grid = self.active_grid();
+        let mut fresh = Terminal::new(grid.cols(), grid.rows());
+        let (fg, bg, cursor) = self.base_colors();
+        let palette: Vec<(u8, (u8, u8, u8))> = (0..=255u8)
+            .map(|index| (index, self.palette.base(index)))
+            .collect();
+        fresh.set_base_colors(fg, bg, cursor, &palette);
+        fresh.set_default_cursor_style(self.default_cursor_style);
+        fresh.set_scrollback_capacity(self.primary.scrollback_capacity());
+        fresh.set_grapheme_width_method(self.grapheme_width_method);
+        fresh.answerback.clone_from(&self.answerback);
+        fresh.xtversion.clone_from(&self.xtversion);
+        fresh.dark_scheme = self.dark_scheme;
+        (fresh.width_px, fresh.height_px) = (self.width_px, self.height_px);
+        fresh.keep_host_rules(self);
+        fresh
+    }
+
+    /// Takes over from `old`, which this terminal replaces, what the host
+    /// has set and no checkpoint has.
+    pub(crate) fn keep_host_rules(&mut self, old: &Terminal) {
+        self.palette.keep_host_settings(&old.palette);
+        self.clipboard_policy = old.clipboard_policy;
+        self.set_max_image_memory_bytes(old.max_image_memory_bytes());
+        self.set_program_status_probe_reply_enabled(old.is_program_status_probe_reply_enabled());
+    }
+
     /// DECALN (`ESC # 8`): fill the screen with 'E', reset scroll region, home cursor.
     pub(crate) fn decaln(&mut self) {
         let rows = self.active_grid().rows();
