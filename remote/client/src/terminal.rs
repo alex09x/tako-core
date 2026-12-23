@@ -6,8 +6,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::wire::{Result, error, valid_size};
-use serde_json::Value;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -41,6 +40,12 @@ impl Shape {
                 return Self { size, changes };
             }
         }
+    }
+
+    /// Rows and columns.
+    pub(crate) fn grid(&self) -> (u16, u16) {
+        let side = |at: usize| u16::from_le_bytes([self.size[at], self.size[at + 1]]);
+        (side(0), side(2))
     }
 }
 
@@ -163,38 +168,4 @@ pub(crate) fn pause(time: Duration) -> Result<bool> {
             }
         }
     }
-}
-
-/// Output wraps and scrolls where the session's screen ends, so a viewer's
-/// terminal has to have exactly that size. Most terminals take it when
-/// asked; otherwise the person has to do it.
-pub(crate) fn fit(out: &mut impl Write, shown: &Value) -> Result<()> {
-    // SAFETY: a plain question about an open descriptor.
-    if unsafe { libc::isatty(1) } != 1 {
-        return Ok(());
-    }
-    let side = |key: &str| shown[key].as_u64().unwrap_or(0) as u16;
-    let (rows, columns) = (side("rows"), side("columns"));
-    let now = || {
-        let size = terminal_size();
-        let at = |i: usize| u16::from_le_bytes([size[i], size[i + 1]]);
-        (at(0), at(2))
-    };
-    if rows == 0 || columns == 0 || now() == (rows, columns) {
-        return Ok(());
-    }
-    write!(out, "\x1b[8;{rows};{columns}t")
-        .and_then(|_| out.flush())
-        .map_err(error)?;
-    for _ in 0..50 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        if now() == (rows, columns) {
-            return Ok(());
-        }
-    }
-    let (own_rows, own_columns) = now();
-    Err(format!(
-        "the session is {columns}x{rows} and this terminal {own_columns}x{own_rows}; \
-         give it the same size to watch"
-    ))
 }

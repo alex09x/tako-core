@@ -74,6 +74,10 @@ impl Client {
         loop {
             let failure = match client.take() {
                 Some(mut c) => match c.join_once(name, &mut place, options) {
+                    Ok(_) if std::mem::take(&mut place.misfit) => {
+                        client = Some(c);
+                        continue;
+                    }
                     Ok(_) => break,
                     Err(e) if !options.reconnect => return Err(e),
                     Err(e) if c.lost || (failed > 0 && c.refusal["retriable"] == true) => e,

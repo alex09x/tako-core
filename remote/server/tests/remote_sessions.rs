@@ -59,6 +59,9 @@ mod width;
 #[path = "common/files.rs"]
 mod files;
 
+#[path = "common/viewer.rs"]
+mod viewer;
+
 impl Fixture {
     fn new() -> Self {
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

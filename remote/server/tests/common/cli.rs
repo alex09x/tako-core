@@ -11,7 +11,7 @@ use super::peer::Peer;
 use super::*;
 use std::time::Instant;
 
-fn wait(what: &str, mut ok: impl FnMut() -> bool) {
+pub fn wait(what: &str, mut ok: impl FnMut() -> bool) {
     let until = Instant::now() + Duration::from_secs(15);
     while !ok() {
         assert!(Instant::now() < until, "timed out: {what}");
@@ -25,7 +25,7 @@ fn inside(f: &Fixture, args: &str) {
     f.ok(&["session", "create", "two", "--", "/bin/sh", "-c", &script]);
 }
 
-fn screen(f: &Fixture, name: &str) -> String {
+pub fn screen(f: &Fixture, name: &str) -> String {
     f.ok(&["session", "snapshot", name])
 }
 
@@ -54,10 +54,14 @@ fn terminal(f: &Fixture, columns: u16) -> Peer {
     p
 }
 
+pub fn width(p: &mut Peer, columns: u8) {
+    frame(&mut p.s, 1, 3, &[24, 0, columns, 0, 0, 0, 0, 0]);
+}
+
 /// Changes the width and types something. A size is applied before what
 /// follows it on the stream is accepted.
-fn resize(p: &mut Peer, columns: u8, typed: &[u8]) {
-    frame(&mut p.s, 1, 3, &[24, 0, columns, 0, 0, 0, 0, 0]);
+pub fn resize(p: &mut Peer, columns: u8, typed: &[u8]) {
+    width(p, columns);
     p.input(1, typed);
     p.event(1, "session.accepted");
 }
@@ -65,11 +69,21 @@ fn resize(p: &mut Peer, columns: u8, typed: &[u8]) {
 /// Attaches to "one" on a terminal of 80 columns and waits for `text`.
 /// Returns the terminal, and what sends a signal to the client.
 fn attach_one(f: &Fixture, text: &str) -> (Peer, impl Fn(i32) + use<>) {
+    client(f, f, "session attach one --reconnect", text)
+}
+
+/// The same for `tako ARGS`, in a terminal that can be on another server than
+/// the session. The exit code is on its screen in the end.
+pub fn client(desk: &Fixture, f: &Fixture, args: &str, text: &str) -> (Peer, impl Fn(i32) + use<>) {
     let (dir, pid) = (f.0.display(), f.0.join("pid"));
-    let attach = format!("exec {dir}/tako session attach one --reconnect");
-    let script = format!("read go; echo $$ > {}; {attach}", pid.display());
-    f.ok(&["session", "create", "two", "--", "/bin/sh", "-c", &script]);
-    let mut p = terminal(f, 80);
+    let own = format!(
+        "echo $$ > {}; export TAKO_SERVER_DIR={dir}/run",
+        pid.display()
+    );
+    let start = format!("/bin/sh -c '{own}; exec {dir}/tako {args}'");
+    let script = format!("read go; {start}; echo \"code=$?\"; sleep 60");
+    desk.ok(&["session", "create", "two", "--", "/bin/sh", "-c", &script]);
+    let mut p = terminal(desk, 80);
     p.input(1, b"\n");
     // Read here, or `resize` takes it for the answer to its own input.
     p.event(1, "session.accepted");

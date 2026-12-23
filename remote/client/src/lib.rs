@@ -8,6 +8,7 @@
 //! Blocking TRP client. No embedded broker or dependency on the macOS app.
 pub use tako_protocol as wire;
 mod client;
+mod fit;
 mod interactive;
 mod metadata;
 mod relay;

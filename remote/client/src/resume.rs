@@ -7,6 +7,7 @@
 
 //! Where a client stands in a session's output and input: enough to come
 //! back after a lost connection without a gap and without typing twice.
+use super::fit::Fit;
 use super::terminal::Shape;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -29,6 +30,11 @@ pub(crate) struct Place {
     pub ready: bool,
     /// This connection got as far as live output.
     pub joined: bool,
+    /// The terminal of a viewer.
+    pub fit: Fit,
+    /// It has had another size, and the stream is over because of that: it
+    /// needs a new screen.
+    pub misfit: bool,
     /// Typed bytes that never reached the program.
     pub dropped: usize,
     /// Empty until the first attach, and without the extensions.

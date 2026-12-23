@@ -709,9 +709,13 @@ server MUST NOT change the size of the terminal for a viewer, choose it as
 the writer, wait for it, or count it where the presence of a writer matters.
 
 The size in the response can differ from the viewer's window. The viewer
-sets its emulator to that size and scales or scrolls it. When the size
-changes, or when a viewer has fallen too far behind, the server starts it
-over with
+sets its emulator to that size and scales or scrolls it. An emulator that
+has had another size in between no longer shows the screen of the session
+({{resume}}). A viewer then sends END and opens another stream, which starts
+with a full restore.
+
+When the size changes, or when a viewer has fallen too far behind, the
+server starts it over with
 
 ~~~ json
 {"jsonrpc":"2.0","method":"session.restore",

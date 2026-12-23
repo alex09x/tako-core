@@ -9,7 +9,7 @@
 use super::client::{Client, Event, REPLY_LIMIT};
 use super::interactive::Options;
 use super::resume::{Place, Start};
-use super::terminal::{DETACH, Raw, Shape, fit, pollin, read_keyboard};
+use super::terminal::{DETACH, Raw, Shape, pollin, read_keyboard};
 use super::wire::*;
 use serde_json::{Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -68,15 +68,23 @@ impl Client {
         wait_forever(&self.stream);
         let _guard = if running { Some(Raw::enter()?) } else { None };
         let mut stdout = io::stdout().lock();
-        if options.view {
-            fit(&mut stdout, &attached)?;
-        }
-        match place.begin(&attached, options.resend) {
+        let first = match place.begin(&attached, options.resend) {
             // A new program has nothing to restore.
-            Start::Clear if !running => show(&mut stdout, CLEAR)?,
-            Start::Reset => show(&mut stdout, RESET)?,
-            _ => {}
+            Start::Clear if !running => CLEAR,
+            Start::Reset => RESET,
+            _ => b"",
+        };
+        // What a viewer's terminal gets as soon as it has the session's grid.
+        let mut held = None;
+        let watching = options.view && stdout.is_terminal();
+        if watching {
+            place.fit.aim(&attached, Instant::now());
+            held = Some(first);
+        } else {
+            show(&mut stdout, first)?;
         }
+        // The end is asked for: the terminal has had another size.
+        let mut leaving = false;
         let mut input = [0; 8192];
         let mut partial_line = false;
         let mut finished = false;
@@ -85,6 +93,14 @@ impl Client {
         let mut heard = Instant::now();
         let pings = options.reconnect && self.enabled("attach.lease");
         loop {
+            if let Some(first) = held {
+                // Until then nobody listens to the server, which can wait.
+                heard = Instant::now();
+                if place.fit.step(&mut stdout, Shape::now(), heard)? {
+                    show(&mut stdout, first)?;
+                    held = None;
+                }
+            }
             // Nothing is read that could not be sent now: before the live
             // output starts, or past the input the session agreed to hold.
             let room = match (options.view, place.ready) {
@@ -95,9 +111,13 @@ impl Client {
             // The end of the input takes up to two bytes.
             let open = room > 1;
             let listen = if open && !finished { 0 } else { -1 };
-            let mut poll = [pollin(listen), pollin(self.stream.as_raw_fd())];
+            let (server, wait) = match held {
+                Some(_) => (-1, 20),
+                None => (self.stream.as_raw_fd(), 250),
+            };
+            let mut poll = [pollin(listen), pollin(server)];
             // SAFETY: two initialized descriptors.
-            if unsafe { libc::poll(poll.as_mut_ptr(), 2, 250) } < 0 {
+            if unsafe { libc::poll(poll.as_mut_ptr(), 2, wait) } < 0 {
                 let e = io::Error::last_os_error();
                 if e.kind() != io::ErrorKind::Interrupted {
                     return Err(error(e));
@@ -109,6 +129,16 @@ impl Client {
             if poll[1].revents != 0 {
                 heard = Instant::now();
                 match self.event()? {
+                    Event::Notice(notice) if notice["method"] == "session.end" => {
+                        end = notice["params"].clone();
+                    }
+                    Event::End(_) if leaving && end["reason"] == "detached" => {
+                        place.misfit = true;
+                        return Ok(0);
+                    }
+                    Event::End(code) if running => return self.exit_code(&code, &end),
+                    Event::End(_) => return self.ended(&end),
+                    _ if leaving => {}
                     Event::Output(data) => {
                         show(&mut stdout, &data)?;
                         place.shown(data.len());
@@ -122,15 +152,13 @@ impl Client {
                             }
                         }
                         Some("session.accepted") => place.accept(&notice["params"]),
-                        Some("session.restore") => {
-                            fit(&mut stdout, &notice["params"])?;
-                            show(&mut stdout, RESET)?;
+                        Some("session.restore") if watching => {
+                            place.fit.aim(&notice["params"], Instant::now());
+                            held = Some(RESET);
                         }
-                        Some("session.end") => end = notice["params"].clone(),
+                        Some("session.restore") => show(&mut stdout, RESET)?,
                         _ => {}
                     },
-                    Event::End(code) if running => return self.exit_code(&code, &end),
-                    Event::End(_) => return self.ended(&end),
                 }
             }
             if poll[0].revents != 0 {
@@ -153,6 +181,10 @@ impl Client {
                     place.typed(&input[..count]);
                     self.input(&input[..count])?;
                 }
+            }
+            if watching && held.is_none() && !leaving && place.fit.lost(Shape::now()) {
+                self.send(Frame::packet(self.channel, END, &[]))?;
+                leaving = true;
             }
             if place.ready && !options.view {
                 let now = Shape::now();
