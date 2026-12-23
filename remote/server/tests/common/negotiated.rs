@@ -297,11 +297,11 @@ fn exits_are_told_apart_and_kept_when_asked() {
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn the_session_answers_queries_with_the_writers_colours() {
     let f = Fixture::new();
-    let script = "stty raw -echo; echo up; dd bs=1 count=1 2>/dev/null; stty min 0 time 10; \
-        printf '\\033]11;?\\007'; dd bs=99 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'; \
-        printf '\\033]11;?\\007'; dd bs=99 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'; \
-        echo .";
-    f.ok(&["session", "create", "one", "--", "/bin/sh", "-c", script]);
+    // The program asks once after each of two keys.
+    let ask = "stty min 1 time 0; dd bs=1 count=1 2>/dev/null; stty min 0 time 10; \
+        printf '\\033]11;?\\007'; dd bs=99 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'";
+    let script = format!("stty raw -echo; echo up; {ask}; {ask}; echo .");
+    f.ok(&["session", "create", "one", "--", "/bin/sh", "-c", &script]);
     let mut p = Peer::new(&f);
     let terminal = json!({"name":"test 1","background":"112233"});
     let params = json!({"name":"one","size":SIZE,"replies":"session","terminal":terminal});
@@ -320,4 +320,6 @@ fn the_session_answers_queries_with_the_writers_colours() {
         p.refused(1, "session.terminal", bad)["code"],
         "invalid_request"
     );
+    p.input(1, b"x");
+    p.output(1, &hex("0000/0000/0000"));
 }
