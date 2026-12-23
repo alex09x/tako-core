@@ -44,6 +44,11 @@ no connection, Ctrl+C gives up, too, and other keys are dropped. After that all
 other keys are for the program. What you type before the session is ready is sent
 when it is.
 
+A terminal can have its own way to leave, such as closing a tab. With
+`--no-detach-key`, `attach` and `run` give Ctrl+\ to the program as well, and
+`view` ignores it. While the client tries to get a lost connection back, Ctrl+\
+and Ctrl+C still stop it. It then ends with an error.
+
 While a session is shown, messages of ssh do not get into the picture. If the
 connection fails for good, the last one is part of the error.
 

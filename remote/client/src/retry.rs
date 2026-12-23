@@ -11,6 +11,7 @@
 //! After a lost connection: the next tries, which the user can end at any
 //! time, and a word about it if they take long.
 use super::client::Client;
+use super::interactive::Options;
 use super::leave::tell;
 use super::resume::Place;
 use super::terminal::{Pause, pause};
@@ -24,30 +25,43 @@ const SECONDS: [u64; 5] = [1, 2, 4, 8, 16];
 /// A break that the first try has ended needs no word: the screen goes on where
 /// it stopped.
 const PATIENCE: Duration = Duration::from_secs(3);
-const LOST: &str = "tako: the connection is lost, trying again (Ctrl+\\ to detach)";
+const LOST: &str = "tako: the connection is lost, trying again";
 /// How ssh ends if it would have to ask the user. That is no better later.
 const ASKS: [&str; 2] = ["Permission denied (", "Host key verification failed"];
 
 /// The tries since the connection was lost.
-#[derive(Default)]
 pub(crate) struct Retry {
     pub count: usize,
+    /// How the user ends them.
+    key: &'static str,
     /// When the user is told, unless that is done.
     word: Option<Instant>,
 }
 
 impl Retry {
-    /// Waits, and connects again with `open`. Returns `None` if the user has
-    /// left, and the last `failure` if there is no use in another try.
+    pub(crate) fn new(options: &Options) -> Self {
+        let key = match options.no_detach_key {
+            true => "Ctrl+C to stop",
+            false => "Ctrl+\\ to detach",
+        };
+        Self {
+            count: 0,
+            key,
+            word: None,
+        }
+    }
+
+    /// Waits, and connects again with `open`. Returns `None` if the user does
+    /// not want that, and the last `failure` if there is no use in another try.
     pub(crate) fn next(
         &mut self,
         place: &mut Place,
-        failure: String,
+        failure: &str,
         open: impl FnOnce() -> Result<Client>,
     ) -> Result<Option<Result<Client>>> {
         let asks = ASKS.iter().any(|text| failure.contains(text));
         let Some(&seconds) = SECONDS.get(self.count).filter(|_| !asks) else {
-            return Err(failure);
+            return Err(failure.into());
         };
         if self.count == 0 {
             self.word = Some(Instant::now() + PATIENCE);
@@ -79,7 +93,7 @@ impl Retry {
                 return Ok(end);
             }
             self.word = None;
-            tell(place, LOST)?;
+            tell(place, &format!("{LOST} ({})", self.key))?;
         }
         pause(ready, until, None)
     }

@@ -17,10 +17,10 @@ use std::result::Result;
 #[test]
 fn the_last_failure_ends_the_tries() {
     let mut place = Place::default();
-    let mut retry = Retry::default();
+    let mut retry = Retry::new(&Options::default());
     let start = Instant::now();
     let open = || Err("no such host".into());
-    let next = retry.next(&mut place, "first".into(), open).unwrap();
+    let next = retry.next(&mut place, "first", open).unwrap();
     assert_eq!(next.unwrap().err().unwrap(), "no such host");
     assert!(start.elapsed() >= Duration::from_secs(1));
     assert_eq!(retry.count, 1);
@@ -34,7 +34,7 @@ fn the_last_failure_ends_the_tries() {
     ] {
         retry.count = count;
         let open = || panic!("another try");
-        let end = retry.next(&mut place, failure.into(), open);
+        let end = retry.next(&mut place, failure, open);
         assert_eq!(end.err().unwrap(), failure);
         assert_eq!(retry.count, count);
     }
@@ -84,7 +84,7 @@ fn answers(bytes: &[u8], stays: bool, end: Result<bool, &str>) {
     server.write_all(bytes).unwrap();
     let server = stays.then_some(server);
     let (mut place, mut opened) = (Place::default(), None);
-    let next = Retry::default().next(&mut place, "first".into(), || {
+    let next = Retry::new(&Options::default()).next(&mut place, "first", || {
         opened = Some(Instant::now());
         Ok(Client::over(stream, None))
     });

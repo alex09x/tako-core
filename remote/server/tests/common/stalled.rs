@@ -311,22 +311,72 @@ fn early_keys_are_lost_with_the_connection_otherwise() {
     assert!(screen.contains(lost), "{screen}");
 }
 
-/// Whoever only watches a session cannot type into it.
+/// Whoever only watches a session cannot type into it, nor leave if the host has
+/// another way for that.
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
-fn a_viewer_types_nothing_early() {
-    let (desk, f) = (Fixture::new(), Fixture::new());
-    let server = listen(&f);
-    let (mut p, _) = client(&desk, &f, &format!("{START}session view one ; :"), "go");
-    let (mut s, answer) = joining(&server, &peer::ALL, "session.view");
-    p.input(1, b"typed");
-    p.event(1, "session.accepted");
-    std::thread::sleep(Duration::from_millis(100));
-    s.write_all(&answer).unwrap();
-    ready(&mut s);
-    frame(&mut s, 1, 2, b"shown");
-    p.output(1, "shown");
-    silent(&mut s);
+fn a_viewer_types_nothing() {
+    for (option, keys) in [("", &b"typed"[..]), (" --no-detach-key", b"\x1c")] {
+        let (desk, f) = (Fixture::new(), Fixture::new());
+        let server = listen(&f);
+        let args = format!("{START}session view one{option} ; :");
+        let (mut p, _) = client(&desk, &f, &args, "go");
+        let (mut s, answer) = joining(&server, &peer::ALL, "session.view");
+        let mut types = || {
+            p.input(1, keys);
+            p.event(1, "session.accepted");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        types();
+        s.write_all(&answer).unwrap();
+        ready(&mut s);
+        types();
+        silent(&mut s);
+        frame(&mut s, 1, 2, b"shown");
+        p.output(1, "shown");
+    }
+}
+
+/// A host with its own way to leave gives the session every key. The servers in
+/// the middle can do no more than a plain attach.
+#[test]
+#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
+fn every_key_can_be_for_the_session() {
+    for (command, method, features) in [
+        ("attach one", "session.attach", &peer::ALL[..]),
+        ("attach one", "session.attach", &[]),
+        ("attach one --reconnect", "session.attach", &[]),
+        ("run one", "session.run", &peer::ALL),
+    ] {
+        let (desk, f) = (Fixture::new(), Fixture::new());
+        let server = listen(&f);
+        let program = if method == "session.run" { "-- it" } else { "" };
+        let args = format!("{START}session {command} --no-detach-key {program} ; :");
+        let (mut p, _) = client(&desk, &f, &args, "go");
+        let (mut s, answer) = joining(&server, features, method);
+        let mut all = Vec::<u8>::new();
+        let mut types = |p: &mut Peer, key: &[u8]| {
+            all.extend(key);
+            p.input(1, key);
+            p.event(1, "session.accepted");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        if program.is_empty() {
+            // There is no answer yet.
+            types(&mut p, b"\x1c");
+        }
+        s.write_all(&answer).unwrap();
+        frame(&mut s, 1, 2, b"screen");
+        let shown = String::from_utf8(p.output(1, "screen")).unwrap();
+        assert!(!shown.contains("detach"), "{shown:?}");
+        types(&mut p, b"\x1c");
+        if !features.is_empty() {
+            ready(&mut s);
+        }
+        types(&mut p, b"\x1b[92;5u");
+        assert_eq!(typed(&mut s, all.len()), all);
+        silent(&mut s);
+    }
 }
 
 /// Not more goes out than the session has agreed to hold.

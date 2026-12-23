@@ -265,6 +265,10 @@ fn a_takeover_ends_the_first_client_and_a_view_types_nothing() {
         UnixStream::connect(f.0.join("run/s/two")).is_err()
     });
 
+    for flag in ["--takeover", "--reconnect", "--resend"] {
+        let refused = f.command(&["session", "view", "one", flag]);
+        assert!(!refused.status.success(), "{flag}: {refused:?}");
+    }
     inside(&f, "session view one");
     let (mut two, n) = attached(&f);
     wait("the screen", || screen(&f, "two").contains("<typed>"));

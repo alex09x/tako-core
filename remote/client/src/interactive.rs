@@ -26,9 +26,20 @@ pub struct Options {
     pub reconnect: bool,
     /// After a break, type again what the program had not received.
     pub resend: bool,
+    /// Ctrl+\ is for the session like any other key. The host that shows the
+    /// terminal has its own way to leave.
+    pub no_detach_key: bool,
 }
 
 impl Options {
+    /// What a plain attach takes of them.
+    fn plain(&self) -> Self {
+        Self {
+            no_detach_key: self.no_detach_key,
+            ..Self::default()
+        }
+    }
+
     /// What the server has to turn on for more than a plain attach. Asked
     /// for on every new connection: a server without a feature ignores its
     /// parameters, and a takeover or an unchecked session would follow.
@@ -43,7 +54,7 @@ impl Options {
 
 impl Client {
     pub fn attach(&mut self, name: &str) -> Result<()> {
-        self.attach_checked(name, Value::Null)
+        self.attach_checked(name, Value::Null, Options::default())
     }
 
     /// Joins the terminal to a session with whatever of `options` the server
@@ -59,9 +70,9 @@ impl Client {
                 return Err("the session runs an older version; it can only be attached".into());
             }
             return if options.reconnect {
-                self.reconnecting(host, name)
+                self.reconnecting_with(host, name, options)
             } else {
-                self.attach(name)
+                self.attach_checked(name, Value::Null, options)
             };
         }
         let callbacks = self.callbacks;
@@ -99,7 +110,7 @@ impl Client {
     ) -> Result<()> {
         let callbacks = self.callbacks;
         let mut next = Ok(self);
-        let mut retry = Retry::default();
+        let mut retry = Retry::new(&options);
         loop {
             let failure = match next {
                 Ok(mut c) => match c.join_once(name, place, options) {
@@ -115,10 +126,15 @@ impl Client {
                 Err(e) => e,
             };
             if std::mem::take(&mut place.joined) {
-                retry = Retry::default();
+                retry = Retry::new(&options);
             }
             let open = || Self::again(host);
-            let Some(opened) = retry.next(place, failure, open)? else {
+            let Some(opened) = retry.next(place, &failure, open)? else {
+                if options.no_detach_key {
+                    // The host goes on showing the terminal, so it has to hear
+                    // that the session is not there.
+                    return Err(failure);
+                }
                 (place.left, place.unheard) = (true, true);
                 return Ok(());
             };
@@ -146,9 +162,13 @@ impl Client {
     }
 
     /// Reattaches to a server without `attach.resume`.
-    pub fn reconnecting(mut self, host: Option<&str>, name: &str) -> Result<()> {
+    pub fn reconnecting(self, host: Option<&str>, name: &str) -> Result<()> {
+        self.reconnecting_with(host, name, Options::default())
+    }
+
+    fn reconnecting_with(mut self, host: Option<&str>, name: &str, options: Options) -> Result<()> {
         let identity = self.call("session.info", json!({"name":name}))?;
-        let mut failure = match self.attach_checked(name, identity.clone()) {
+        let mut failure = match self.attach_checked(name, identity.clone(), options) {
             Ok(()) => return Ok(()),
             Err(e) if !self.lost => return Err(e),
             Err(e) => e,
@@ -165,7 +185,7 @@ impl Client {
                     continue;
                 }
             };
-            match next.attach_checked(name, identity.clone()) {
+            match next.attach_checked(name, identity.clone(), options) {
                 Ok(()) => return Ok(()),
                 Err(e) if !next.lost => return Err(e),
                 Err(e) => failure = e,
@@ -174,17 +194,22 @@ impl Client {
         Err(failure)
     }
 
-    fn attach_checked(&mut self, name: &str, identity: Value) -> Result<()> {
+    fn attach_checked(&mut self, name: &str, identity: Value, options: Options) -> Result<()> {
         let params = json!({"name":name,"identity":identity});
         let _guard = Raw::enter()?;
         let mut place = Place::default();
-        let result = self.interact("session.attach", params, &mut place, Options::default());
+        let result = self.interact("session.attach", params, &mut place, options.plain());
         give_back(&place, result.is_err());
         self.showing(false);
         result.map(|_| ())
     }
 
-    pub fn run_program(&mut self, mut params: Value) -> Result<u8> {
+    pub fn run_program(&mut self, params: Value) -> Result<u8> {
+        self.run_program_with(params, Options::default())
+    }
+
+    /// Of the `options` only `no_detach_key` is for a program.
+    pub fn run_program_with(&mut self, mut params: Value, options: Options) -> Result<u8> {
         if let Some(features) = self.hello["features"].as_array()
             && !features.iter().any(|f| f == "session.run")
         {
@@ -195,7 +220,7 @@ impl Client {
             params["accepted"] = json!(true);
             place = Place::new(&Value::Null, &self.hello["limits"]);
         }
-        let result = self.interact("session.run", params, &mut place, Options::default());
+        let result = self.interact("session.run", params, &mut place, options.plain());
         give_back(&place, result.is_err());
         self.showing(false);
         result

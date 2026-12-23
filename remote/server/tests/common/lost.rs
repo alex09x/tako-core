@@ -36,6 +36,11 @@ fails 'Connection to box closed by remote host.'
 "#;
 const LOST: &str = "tako: the connection is lost, trying again (Ctrl+\\ to detach)";
 const CLOSED: &str = "tako: the connection is lost: Connection to box closed by remote host.";
+/// It is longer than a row.
+const REFUSED: [&str; 2] = [
+    "tako: cannot reach the server: ssh: connect to host box port 22: Connection refu",
+    "sed",
+];
 const DENIED: &str =
     "tako: cannot reach the server: me@box: Permission denied (publickey,password).";
 /// The cursor is in a part of the screen that scrolls by itself.
@@ -194,6 +199,32 @@ fn the_user_can_leave_while_the_client_connects_or_waits() {
         // The user's own keyboard flags, and none of the program's.
         let state = restored(&desk, "code=0");
         assert!(state.contains("[>8u") && !state.contains("[>3u"));
+    }
+}
+
+/// It has its own way to leave, so the client does not end as if the user had
+/// left.
+#[test]
+#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
+fn a_host_hears_of_tries_that_the_user_has_stopped() {
+    let told = LOST.replace("Ctrl+\\ to detach", "Ctrl+C to stop");
+    for (then, key, said) in [
+        ("waits", b"\x03", &[CLOSED][..]),
+        ("down", b"\x1c", &REFUSED),
+    ] {
+        let (desk, f) = (Fixture::new(), host(PLAIN));
+        let attach = "remote attach box one --reconnect --no-detach-key";
+        let (mut p, _) = client(&desk, &f, attach, "three ");
+        cut(&f, then);
+        p.output(1, "to stop)");
+        p.input(1, key);
+        p.output(1, "code=1");
+        wait("the last row", || {
+            rows(&desk).last().is_some_and(|row| row.starts_with('+'))
+        });
+        let end = ["code=1  |", "+        |"];
+        let all = [&["one", "two three", &told], said, &end[..]].concat();
+        assert_eq!(rows(&desk), all);
     }
 }
 

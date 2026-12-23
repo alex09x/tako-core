@@ -39,18 +39,18 @@ pub const HELP: &str = r#"Tako Remote · TRP 1
   tako server metadata [--session NAME] delete KEY [--base REVISION]
   VALUE - reads stdin. The same with: tako remote metadata HOST ...
   tako session list|info-live NAME|snapshot NAME|close NAME
-  tako session attach NAME [--takeover] [--reconnect [--resend]]
-  tako session view NAME    watch without typing
+  tako session attach NAME [--takeover] [--reconnect [--resend]] [--no-detach-key]
+  tako session view NAME [--no-detach-key]    watch without typing
   tako session create NAME [--cwd /path] [--retain SECONDS[,screen]] [-- PROGRAM ARG...]
   --retain keeps the exit status, and with ,screen the last screen, after the program ends
-  tako session run NAME [--cwd /path] -- PROGRAM ARG...
+  tako session run NAME [--cwd /path] [--no-detach-key] -- PROGRAM ARG...
   tako agent event EVENT    inside managed sessions
   tako agent hooks codex|claude|gemini|antigravity
   tako remote list HOST
   tako remote create HOST NAME [--cwd /path] [--retain SECONDS[,screen]] [-- PROGRAM ARG...]
-  tako remote run HOST [NAME] [--cwd /path] -- PROGRAM ARG...
-  tako remote attach HOST NAME [--takeover] [--reconnect [--resend]]
-  tako remote view HOST NAME
+  tako remote run HOST [NAME] [--cwd /path] [--no-detach-key] -- PROGRAM ARG...
+  tako remote attach HOST NAME [--takeover] [--reconnect [--resend]] [--no-detach-key]
+  tako remote view HOST NAME [--no-detach-key]
   tako remote snapshot HOST NAME
   tako remote close HOST NAME
   tako remote close-all HOST --confirmed    reads confirmed session list from stdin
@@ -58,6 +58,7 @@ pub const HELP: &str = r#"Tako Remote · TRP 1
   tako --share-ssh remote list HOST    reuse SSH for 30s after the last channel closes
 
 Prefix with --json for structured answers. Ctrl+\ detaches an interactive client.
+With --no-detach-key, attach and run give that key to the session, and view ignores it.
 Use SSH aliases from ~/.ssh/config. Create returns immediately. Run attaches.
 "#;
 
@@ -124,6 +125,7 @@ fn attach_options(flags: &[&str]) -> Result<Options> {
             "--takeover" => options.takeover = true,
             "--reconnect" => options.reconnect = true,
             "--resend" => options.resend = true,
+            "--no-detach-key" => options.no_detach_key = true,
             _ => return Err(HELP.into()),
         }
     }
@@ -214,11 +216,15 @@ fn dispatch_inner(args: &[&str], callbacks: Callbacks) -> Result<Option<Value>> 
         ("attach", [name, flags @ ..]) => {
             cli.join(host, name, attach_options(flags)?).map(|_| None)
         }
-        ("view", [name]) => {
+        ("view", [name, flags @ ..]) => {
+            let flags = attach_options(flags)?;
+            if flags.takeover || flags.reconnect {
+                return Err(HELP.into());
+            }
             let view = Options {
                 view: true,
                 reconnect: true,
-                ..Options::default()
+                ..flags
             };
             cli.join(host, name, view).map(|_| None)
         }
@@ -253,6 +259,14 @@ fn dispatch_inner(args: &[&str], callbacks: Callbacks) -> Result<Option<Value>> 
                 ["--retain", v, rest @ ..] if action == "create" => (retain(v)?, rest),
                 _ => (Value::Null, args),
             };
+            let mut options = Options::default();
+            let args = match args {
+                ["--no-detach-key", rest @ ..] if action == "run" => {
+                    options.no_detach_key = true;
+                    rest
+                }
+                _ => args,
+            };
             let local = std::env::current_dir().ok();
             let cwd = cwd.or_else(|| {
                 if host.is_none() {
@@ -272,7 +286,7 @@ fn dispatch_inner(args: &[&str], callbacks: Callbacks) -> Result<Option<Value>> 
                 p["retain"] = retain;
             }
             if action == "run" {
-                let code = cli.run_program(p)?;
+                let code = cli.run_program_with(p, options)?;
                 Ok(Some(json!({"run_exit":code})))
             } else {
                 cli.call("session.create", p).map(Some)

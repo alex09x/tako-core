@@ -67,6 +67,7 @@ impl Client {
         let answer = self.ask(method, params)?;
         let mut early = Early {
             room: place.room(),
+            all: options.no_detach_key,
             ..Early::default()
         };
         let wait = |stream: &_, until| match running {
@@ -83,7 +84,9 @@ impl Client {
             (place.left, place.unheard) = (true, place.known());
             return Ok(0);
         };
-        if running && keyboard {
+        // A pipe has no key.
+        let detaches = !options.no_detach_key && (!running || keyboard);
+        if running && detaches {
             let name = attached["attached"].as_str().unwrap_or("");
             eprintln!("Session {name} (Ctrl+\\ to detach)");
         }
@@ -191,7 +194,7 @@ impl Client {
                     self.typed(place, eof)?;
                     continue;
                 }
-                let key = is_ctrl(BACKSLASH, &input[..count]) && (!running || keyboard);
+                let key = detaches && is_ctrl(BACKSLASH, &input[..count]);
                 if count == 0 || key {
                     // The server may know already that this stream is to end.
                     let told = match leaving {

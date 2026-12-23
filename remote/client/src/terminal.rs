@@ -211,12 +211,14 @@ pub(crate) struct Early {
     pub keys: Vec<u8>,
     /// Not more than that.
     pub room: usize,
+    /// Also Ctrl+\.
+    pub all: bool,
 }
 
 /// Waits `until` then for something to read from `ready`, if there is any.
 /// Ctrl+\ gives up. Other keys are for the session if there is an `early`
-/// place for them. Without a session they are dropped, and Ctrl+C gives up, too,
-/// also among others.
+/// place for them, which can be for `all`. Without a session they are dropped,
+/// and Ctrl+C gives up, too, also among others.
 pub(crate) fn pause(
     ready: Option<&UnixStream>,
     until: Instant,
@@ -239,7 +241,11 @@ pub(crate) fn pause(
             let keys = &keys[..count];
             let among = |key| early.is_none() && keys.contains(&(key & 0x1f));
             let gives_up = |key| is_ctrl(key, keys) || among(key);
-            if count == 0 || gives_up(BACKSLASH) || early.is_none() && gives_up(C) {
+            let left = match &early {
+                Some(early) => !early.all && gives_up(BACKSLASH),
+                None => gives_up(BACKSLASH) || gives_up(C),
+            };
+            if count == 0 || left {
                 return Ok(Pause::Left);
             }
             if let Some(early) = &mut early {
