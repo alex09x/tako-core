@@ -22,12 +22,15 @@ pub(crate) mod host;
 pub(crate) mod links;
 pub(crate) mod program_status;
 pub(crate) mod reader;
+pub(crate) mod redact;
 pub(crate) mod saved_cursor;
 pub(crate) mod types;
 pub(crate) mod writer;
 
 #[cfg(test)]
 mod program_status_tests;
+#[cfg(test)]
+mod redact_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

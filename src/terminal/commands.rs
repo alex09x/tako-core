@@ -242,6 +242,16 @@ impl CommandLog {
         self.text_bytes = 0;
     }
 
+    /// Changes the texts of all records.
+    pub(crate) fn for_each_text(&mut self, mut change: impl FnMut(&mut String)) {
+        for record in &mut self.records {
+            for text in record.cwd.iter_mut().chain(&mut record.input) {
+                change(text);
+            }
+        }
+        self.text_bytes = self.records.iter().map(CommandRecord::text_bytes).sum();
+    }
+
     fn enforce_limits(&mut self) {
         while self.records.len() > MAX_COMMAND_RECORDS || self.text_bytes > MAX_COMMAND_TEXT_BYTES {
             let Some(i) = self.records.iter().position(|r| Some(r.id) != self.running) else {

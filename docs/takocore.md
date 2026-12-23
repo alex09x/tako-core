@@ -121,6 +121,15 @@ in a versioned, checksummed container. This build writes version 8 and reads
 (`prod_vt_checkpoint_supports`, `export3`). A newer container than the reader
 knows fails as an unsupported version, never as corruption.
 
+A host that stores checkpoints can keep secrets out of them.
+`redactCheckpoint(blob:finder:)` in Swift and `Terminal::redact_checkpoint` in
+Rust ask the host about every text in a checkpoint and return a copy where a
+star takes the place of each character of a secret, and a wide star (U+FF0A)
+that of a character of double width. A soft-wrapped line is one text, with a
+line feed at its end. If a program wraps its lines by itself, each row is a
+text of its own. The function cannot look into images and leaves them as they
+are. An escape sequence that has come only in part is left out.
+
 ## Versioning
 
 TakoCore follows semantic versioning from 1.0. Releases of the package and

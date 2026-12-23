@@ -8,6 +8,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+use std::ops::Range;
+
 use super::checkpoint::{self, CheckpointError, CheckpointInfo};
 use super::state::Terminal;
 
@@ -107,6 +109,29 @@ impl Terminal {
     /// Header and geometry of a checkpoint, without decoding it.
     pub fn inspect_checkpoint(data: &[u8]) -> Result<CheckpointInfo, CheckpointError> {
         checkpoint::inspect(data)
+    }
+
+    /// The same checkpoint without the secrets in its text, for a host that
+    /// stores it.
+    ///
+    /// `find` is asked about every text on its own: a line of the screen or
+    /// of the history, with all the rows that it is wrapped over and a line
+    /// feed at its end, a title, the target of a link, the command line of a
+    /// shell and so on. It returns which parts are secret, as bytes of that
+    /// text. Every character that has a part of them becomes a star of the
+    /// same width: `*`, or U+FF0A for one of double width, or U+2B50 with
+    /// U+FE0E for one that U+FE0E has made narrow.
+    ///
+    /// The name of a link goes if there is a secret in it, and so does the
+    /// status of a program (OSC 7501) that has one in its id or application.
+    /// An escape sequence that has come only in part goes in any case, and so
+    /// does the character that REP would print again: nobody can tell what
+    /// they belong to. Images stay as they are.
+    pub fn redact_checkpoint(
+        data: &[u8],
+        mut find: impl FnMut(&str) -> Vec<Range<usize>>,
+    ) -> Result<Vec<u8>, CheckpointError> {
+        checkpoint::redact::redact(data, &mut find)
     }
 
     /// Restore the terminal state from a native checkpoint.

@@ -23,6 +23,7 @@ pub mod input_types;
 pub mod pack;
 pub mod program_status_types;
 pub mod query_types;
+pub mod redact;
 pub mod render;
 pub mod render_types;
 pub mod search;
@@ -48,6 +49,7 @@ pub use query_types::{
     FfiCheckpointInfo, FfiCommandInfo, FfiCommandMark, FfiCommandOutput, FfiRetainedLines,
     FfiSearchChunk, FfiSearchHit, FfiTextTail, TakoCheckpointError,
 };
+pub use redact::{FfiTextRange, SecretFinder, redact_checkpoint};
 pub use render_types::{
     FfiRenderFrame, FfiRenderFrameDelta, FfiRenderFrameOverscan, FfiResyncReason, FfiRowRange,
     FfiSnapshot,

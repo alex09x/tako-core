@@ -5193,6 +5193,64 @@ public func FfiConverterTypeFfiTerminalModes_lower(_ value: FfiTerminalModes) ->
 }
 
 
+/**
+ * A part of a text, from `start` up to `end`, in UTF-16 code units: the way
+ * `NSRange` counts them.
+ */
+public struct FfiTextRange: Equatable, Hashable {
+    public var start: UInt32
+    public var end: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(start: UInt32, end: UInt32) {
+        self.start = start
+        self.end = end
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FfiTextRange: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiTextRange: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiTextRange {
+        return
+            try FfiTextRange(
+                start: FfiConverterUInt32.read(from: &buf),
+                end: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiTextRange, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.start, into: &buf)
+        FfiConverterUInt32.write(value.end, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiTextRange_lift(_ buf: RustBuffer) throws -> FfiTextRange {
+    return try FfiConverterTypeFfiTextRange.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiTextRange_lower(_ value: FfiTextRange) -> RustBuffer {
+    return FfiConverterTypeFfiTextRange.lower(value)
+}
+
+
 public struct FfiTextTail: Equatable, Hashable {
     public var text: String
     public var lines: UInt32
@@ -7385,6 +7443,149 @@ public func FfiConverterTypeTakoCheckpointError_lower(_ value: TakoCheckpointErr
 
 
 /**
+ * Knows what is secret, for `redact_checkpoint`.
+ */
+public protocol SecretFinder: AnyObject, Sendable {
+
+    /**
+     * The secrets in `text`. That is one line of the terminal, with all the
+     * rows that it is wrapped over and a line feed at its end, or another
+     * text such as its title.
+     */
+    func find(text: String)  -> [FfiTextRange]
+
+}
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceSecretFinder {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceSecretFinder = UniffiVTableCallbackInterfaceSecretFinder(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterCallbackInterfaceSecretFinder.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface SecretFinder: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterCallbackInterfaceSecretFinder.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface SecretFinder: handle missing in uniffiClone")
+            }
+        },
+        find: { (
+            uniffiHandle: UInt64,
+            text: RustBuffer,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> [FfiTextRange] in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceSecretFinder.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.find(
+                     text: try FfiConverterString.lift(text)
+                )
+            }
+
+
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterSequenceTypeFfiTextRange.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceSecretFinder> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceSecretFinder>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitSecretFinder() {
+    uniffi_tako_core_fn_init_callback_vtable_secretfinder(UniffiCallbackInterfaceSecretFinder.vtablePtr)
+}
+
+// FfiConverter protocol for callback interfaces
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterCallbackInterfaceSecretFinder {
+    fileprivate static let handleMap = UniffiHandleMap<SecretFinder>()
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+extension FfiConverterCallbackInterfaceSecretFinder : FfiConverter {
+    typealias SwiftType = SecretFinder
+    typealias FfiType = UInt64
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ handle: UInt64) throws -> SwiftType {
+        try handleMap.get(handle: handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lower(_ v: SwiftType) -> UInt64 {
+        return handleMap.insert(obj: v)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(v))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceSecretFinder_lift(_ handle: UInt64) throws -> SecretFinder {
+    return try FfiConverterCallbackInterfaceSecretFinder.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceSecretFinder_lower(_ v: SecretFinder) -> UInt64 {
+    return FfiConverterCallbackInterfaceSecretFinder.lower(v)
+}
+
+
+
+
+/**
  * What the host is told as a connection lives and dies.
  *
  * Data arrives here rather than being polled, because the bytes are pushed
@@ -8410,6 +8611,31 @@ fileprivate struct FfiConverterSequenceTypeFfiSearchHit: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeFfiTextRange: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiTextRange]
+
+    public static func write(_ value: [FfiTextRange], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiTextRange.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiTextRange] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiTextRange]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiTextRange.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeSshPrompt: FfiConverterRustBuffer {
     typealias SwiftType = [SshPrompt]
 
@@ -8481,6 +8707,24 @@ fileprivate struct FfiConverterSequenceTypeFfiProgramStatusMutation: FfiConverte
         return seq
     }
 }
+/**
+ * The same checkpoint without the secrets in its text, for a host that stores
+ * it. A star takes the place of each character of a secret, and a wide one
+ * (U+FF0A) that of a character of double width.
+ *
+ * Needs no terminal and can run on any thread. `finder` is asked about one
+ * text after the other. Images stay as they are, and an escape sequence that
+ * has come only in part is left out.
+ */
+public func redactCheckpoint(blob: Data, finder: SecretFinder)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeTakoCheckpointError_lift) {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_func_redact_checkpoint(
+        FfiConverterData.lower(blob),
+        FfiConverterCallbackInterfaceSecretFinder_lower(finder),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -8496,6 +8740,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_tako_core_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_tako_core_checksum_func_redact_checkpoint() != 23546) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tako_core_checksum_method_takocore_checkpoint() != 49665) {
         return InitializationResult.apiChecksumMismatch
@@ -8842,6 +9089,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_tako_core_checksum_constructor_sshsession_connect() != 20172) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tako_core_checksum_method_secretfinder_find() != 11349) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tako_core_checksum_method_sshevents_on_host_key() != 29878) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8858,6 +9108,7 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
 
+    uniffiCallbackInitSecretFinder()
     uniffiCallbackInitSshEvents()
     return InitializationResult.ok
 }()

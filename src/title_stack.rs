@@ -54,6 +54,10 @@ impl TitleStack {
         &self.stack
     }
 
+    pub(crate) fn items_mut(&mut self) -> std::slice::IterMut<'_, String> {
+        self.stack.iter_mut()
+    }
+
     pub fn from_items(stack: Vec<String>) -> Self {
         Self { stack }
     }
