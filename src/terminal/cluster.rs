@@ -51,6 +51,8 @@ impl Terminal {
         {
             cell.char = composed;
             self.active_grid_mut().set(row, col, cell);
+            // For REP it is one character from now on.
+            self.last_printed_char = Some(composed);
             return true;
         }
         if extra.len() + c.len_utf8() > MAX_EXTRA_BYTES {

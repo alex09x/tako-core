@@ -180,6 +180,14 @@ fn test_rep_repeats_last_printed_char() {
     assert_eq!(row, "AAAA");
 }
 
+/// An accent that comes on its own makes it another character.
+#[test]
+fn rep_repeats_a_character_with_its_accent() {
+    let mut term = Terminal::new(10, 3);
+    term.feed("e\u{302}\u{301}\x1b[2b".as_bytes());
+    assert_eq!(term.plain_string(), "\u{1ebf}\u{1ebf}\u{1ebf}");
+}
+
 #[test]
 fn test_decscusr_sets_cursor_style() {
     let mut term = Terminal::new(10, 3);
