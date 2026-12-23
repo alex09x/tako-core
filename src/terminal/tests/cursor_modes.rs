@@ -218,6 +218,28 @@ fn test_decstr_soft_reset_restores_scroll_region_and_attrs() {
     assert_eq!(term.cursor(), (4, 1));
 }
 
+/// The same modes as in xterm.
+#[test]
+fn a_soft_reset_turns_modes_off() {
+    let mut term = Terminal::new(10, 5);
+    let modes = [4, 20, 6, 45, 1045, 69, 1006];
+    let mut states = |change: &str| {
+        term.feed(change.as_bytes());
+        let _ = term.take_output();
+        modes.map(|mode| {
+            let private = if mode > 20 || mode == 6 { "?" } else { "" };
+            term.feed(format!("\x1b[{private}{mode}$p").as_bytes());
+            let reply = String::from_utf8(term.take_output()).unwrap();
+            let state = reply.strip_prefix(&format!("\x1b[{private}{mode};"));
+            state.and_then(|state| state.strip_suffix("$y")) == Some("1")
+        })
+    };
+    assert_eq!(states("\x1b[4;20h\x1b[?6;45;1045;69;1006h"), [true; 7]);
+    // Neither the line feed mode nor the mouse is a part of it.
+    let after = [false, true, false, false, false, false, true];
+    assert_eq!(states("\x1b[!p"), after);
+}
+
 #[test]
 fn test_ris_hard_reset_clears_screen_and_state() {
     let mut term = Terminal::new(10, 3);

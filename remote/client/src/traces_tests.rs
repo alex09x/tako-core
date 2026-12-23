@@ -119,6 +119,9 @@ fn the_cursor_that_was_saved_for_the_other_screen_comes_back() {
         // Margins on the sides.
         ("\x1b[?69h\x1b[s\x1b[?47h", "^[?47l"),
         ("\x1b[?69h\x1b[?69l\x1b[s\x1b[?47h", "^[?47l^8"),
+        ("\x1b[?69h\x1b[!p\x1b[s\x1b[?47h", "^[?47l^8"),
+        ("\x1b[?69h\x1b[!p\x1b[s\x1b[?1047h", "^[?1047l^8"),
+        ("\x1b[?69h\x1b[!p\x1b[?69h\x1b[s\x1b[?47h", "^[?47l"),
         // Without effect on the main screen.
         ("\x1b7\x1b[?1049l\x1b[?47h", "^[?47l^8"),
     ] {

@@ -163,6 +163,12 @@ fn what_comes_next_has_its_place_and_its_letters() {
             "",
             vec!["KEEP", "", code, next],
         ),
+        // A soft reset ends the mode in which `CSI s` sets margins.
+        (
+            format!("{text}\\033[?69h\\033[!p\\033[s\\033[?47h\\033[Halt"),
+            "",
+            vec!["KEEP", "", code, next],
+        ),
         (
             format!("{text}\\033[?47halt"),
             "",

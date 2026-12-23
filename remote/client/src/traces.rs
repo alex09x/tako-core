@@ -209,9 +209,11 @@ impl Traces {
             ("", b'u') => self.now.restore(),
             ("", b'g') => self.tabs = true,
             ("", b'q') if text.ends_with(' ') => self.shape = true,
-            // A soft reset forgets the cursor that is saved on this screen.
+            // A soft reset forgets the cursor that is saved on this screen,
+            // and ends the margins on the sides with their mode.
             ("", b'p') if text.ends_with('!') => {
                 self.now.origin = false;
+                self.now.sides = false;
                 self.now.save();
                 self.now.restore();
             }

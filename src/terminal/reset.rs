@@ -179,8 +179,12 @@ impl Terminal {
         self.sgr_reset();
         self.cursor.saved = None;
         self.cursor_visible = true;
+        self.modes.insert = false;
         self.modes.origin_mode = false;
         self.modes.autowrap = true;
+        self.modes.reverse_wrap = false;
+        self.modes.reverse_wrap_extended = false;
+        self.modes.left_right_margin_mode = false;
         self.modes.cursor_key_app_mode = false;
         self.modes.alternate_scroll = true;
         let rows = self.active_grid().rows();
