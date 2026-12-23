@@ -139,16 +139,8 @@ open class TakoTerminalNSView: NSView, NSUserInterfaceValidations {
 
     public var theme: TerminalTheme {
         didSet {
-            renderer = TerminalRenderer(
-                metrics: .init(theme: theme),
-                defaultForeground: theme.foreground,
-                defaultBackground: theme.background,
-                selectionColor: theme.selectionBackground,
-                selectionForeground: theme.selectionForeground,
-                selectionInvertFgBg: theme.selectionInvertFgBg,
-                cursorOpacity: theme.cursorOpacity,
-                cursorThickness: theme.cursorThickness
-            )
+            themeMetrics = .init(theme: theme)
+            renderer = TerminalRenderer(metrics: fittedMetrics, theme: theme)
             core.setBaseColors(from: theme)
             core.setDefaultCursorStyle(from: theme)
             core.setGraphemeWidthMethod(from: theme)
@@ -162,6 +154,14 @@ open class TakoTerminalNSView: NSView, NSUserInterfaceValidations {
         }
     }
     public internal(set) var renderer: TerminalRenderer
+    /// The text in the size that `theme` has.
+    var themeMetrics: TerminalRenderer.Metrics
+    /// The grid that this view shows whatever its size is: for a screen whose
+    /// size somebody else decides. The text gets as small as it has to be for
+    /// that, and never larger than `theme` has it. nil: as many cells as fit.
+    public var fixedGrid: TerminalGridSize? {
+        didSet { if fixedGrid != oldValue { applyFixedGrid() } }
+    }
     /// The grid size the view lays out for. Setting it records a size the
     /// engine already has (a restored snapshot); it does not resize the
     /// engine. To change the size, use `scheduleGridResize` or `resizeParser`.
@@ -337,16 +337,8 @@ open class TakoTerminalNSView: NSView, NSUserInterfaceValidations {
         self.rows = targetRows
         self.parserCoordinator = TerminalParserCoordinator(core: initialCore)
         self.theme = theme
-        self.renderer = TerminalRenderer(
-            metrics: .init(theme: theme),
-            defaultForeground: theme.foreground,
-            defaultBackground: theme.background,
-            selectionColor: theme.selectionBackground,
-            selectionForeground: theme.selectionForeground,
-            selectionInvertFgBg: theme.selectionInvertFgBg,
-            cursorOpacity: theme.cursorOpacity,
-            cursorThickness: theme.cursorThickness
-        )
+        self.themeMetrics = .init(theme: theme)
+        self.renderer = TerminalRenderer(metrics: themeMetrics, theme: theme)
         super.init(frame: frame)
         setupView()
         self.core.setBaseColors(from: theme)
@@ -360,16 +352,8 @@ open class TakoTerminalNSView: NSView, NSUserInterfaceValidations {
         self.core = initialCore
         self.parserCoordinator = TerminalParserCoordinator(core: initialCore)
         self.theme = .takoDefault
-        self.renderer = TerminalRenderer(
-            metrics: .init(theme: theme),
-            defaultForeground: theme.foreground,
-            defaultBackground: theme.background,
-            selectionColor: theme.selectionBackground,
-            selectionForeground: theme.selectionForeground,
-            selectionInvertFgBg: theme.selectionInvertFgBg,
-            cursorOpacity: theme.cursorOpacity,
-            cursorThickness: theme.cursorThickness
-        )
+        self.themeMetrics = .init(theme: theme)
+        self.renderer = TerminalRenderer(metrics: themeMetrics, theme: theme)
         super.init(coder: coder)
         setupView()
         self.core.setBaseColors(from: theme)

@@ -91,11 +91,11 @@ public struct TerminalGridLayout: Equatable, Sendable {
     }
 
     /// Where a grid of a known size sits -- the one on screen, which lags the
-    /// view's size while a resize settles.
+    /// view's size while a resize settles. Its cells can be smaller than a
+    /// point.
     public init(viewSize: CGSize, cellSize: CGSize, theme: TerminalTheme, cols: Int, rows: Int) {
-        let fitted = TerminalGridLayout(viewSize: viewSize, cellSize: cellSize, theme: theme)
-        let cellW = fitted.cellSize.width
-        let cellH = fitted.cellSize.height
+        let cellW = cellSize.width > 0 ? cellSize.width : 1
+        let cellH = cellSize.height > 0 ? cellSize.height : 1
         let padding = theme.padding
         let spareW = max(0, viewSize.width - padding.left - padding.right - CGFloat(cols) * cellW)
         let spareH = max(0, viewSize.height - padding.top - padding.bottom - CGFloat(rows) * cellH)
@@ -103,7 +103,7 @@ public struct TerminalGridLayout: Equatable, Sendable {
         self.rows = max(rows, 1)
         left = padding.left + (theme.windowPaddingBalance ? (spareW / 2).rounded(.down) : 0)
         top = padding.top + (theme.windowPaddingBalance ? (spareH / 2).rounded(.down) : 0)
-        self.cellSize = fitted.cellSize
+        self.cellSize = CGSize(width: cellW, height: cellH)
     }
 
     /// Points from the grid's right edge to the view's.

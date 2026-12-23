@@ -89,11 +89,7 @@ extension TakoTerminalNSView {
         } else {
             startDisplayLink()
             delegate?.terminalViewDidChangePixelMetrics(self)
-            if metalRenderer != nil, effectiveContentScale != metalContentScale {
-                rebuildMetalRenderer()
-            } else {
-                applyMetalLayerGeometry()
-            }
+            fitSurface()
             let availableSize = bounds.size.width > 0 && bounds.size.height > 0
                 ? bounds.size
                 : (window?.contentView?.bounds.size ?? .zero)
@@ -110,20 +106,12 @@ extension TakoTerminalNSView {
     override open func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         delegate?.terminalViewDidChangePixelMetrics(self)
-        if metalRenderer != nil, effectiveContentScale != metalContentScale {
-            rebuildMetalRenderer()
-        } else {
-            applyMetalLayerGeometry()
-        }
+        fitSurface()
     }
 
     override open func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        if metalRenderer != nil, effectiveContentScale != metalContentScale {
-            rebuildMetalRenderer()
-        } else {
-            applyMetalLayerGeometry()
-        }
+        fitSurface()
 
         let fitted = fittedGridLayout(for: newSize)
         scheduleGridResize(cols: fitted.cols, rows: fitted.rows)
@@ -131,11 +119,7 @@ extension TakoTerminalNSView {
 
     override open func layout() {
         super.layout()
-        if metalRenderer != nil, effectiveContentScale != metalContentScale {
-            rebuildMetalRenderer()
-        } else {
-            applyMetalLayerGeometry()
-        }
+        fitSurface()
 
         let availableSize = bounds.size
         if availableSize.width > 0 && availableSize.height > 0 {

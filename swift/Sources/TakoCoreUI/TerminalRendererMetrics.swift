@@ -66,10 +66,10 @@ extension TerminalRenderer {
             var width = ceil(advance.width)
             var height = ceil(ascent + descent + leading)
             if let cellWidth = theme.cellWidth, cellWidth.isFinite, cellWidth > 0 {
-                width = cellWidth
+                width = max(cellWidth, 1)
             }
             if let cellHeight = theme.cellHeight, cellHeight.isFinite, cellHeight > 0 {
-                height = cellHeight
+                height = max(cellHeight, 1)
             }
             var baseline = ceil(descent + leading)
             var underlinePosition = height - baseline + 1

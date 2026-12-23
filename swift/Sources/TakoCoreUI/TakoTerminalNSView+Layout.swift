@@ -59,11 +59,14 @@ extension TakoTerminalNSView {
     public var effectivePadding: TerminalPadding { layoutTheme.padding }
 
     /// Fit and paint with the same gutter, including opt-in duration labels.
+    /// With a `fixedGrid` it is always that one.
     public func fittedGridLayout(for size: CGSize) -> TerminalGridLayout {
-        TerminalGridLayout(
-            viewSize: size,
-            cellSize: CGSize(width: cellWidth, height: cellHeight),
-            theme: layoutTheme
+        let cellSize = CGSize(width: cellWidth, height: cellHeight)
+        guard let fixedGrid else {
+            return TerminalGridLayout(viewSize: size, cellSize: cellSize, theme: layoutTheme)
+        }
+        return TerminalGridLayout(
+            viewSize: size, cellSize: cellSize, theme: layoutTheme, cols: fixedGrid.cols, rows: fixedGrid.rows
         )
     }
 

@@ -146,8 +146,8 @@ public struct TerminalMetalCellMetrics {
         self.boldIsSynthetic = boldIsSynthetic
         self.boldItalicIsSynthetic = boldItalicIsSynthetic
         self.shapesGlyphs = shapesGlyphs
-        self.cellWidth = max(cellWidth, 1)
-        self.cellHeight = max(cellHeight, 1)
+        self.cellWidth = cellWidth > 0 ? cellWidth : 1
+        self.cellHeight = cellHeight > 0 ? cellHeight : 1
         self.ascent = ascent
         self.underlinePosition = underlinePosition ?? ascent + 1
         self.underlineThickness = underlineThickness

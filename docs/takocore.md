@@ -62,7 +62,9 @@ meant to be consumed that way.
   `sendDeviceReplyData` (`prod_vt_drain_responses`). Both go to the program's
   input.
 - **Size:** tell the program the new size when the view reports one (on a
-  pty, `TIOCSWINSZ`).
+  pty, `TIOCSWINSZ`). To show a screen whose size is not yours to change, set
+  `fixedGrid` of a `TakoTerminalNSView`: the view keeps that grid at any size
+  and makes the text smaller for it.
 - **Events:** title, bell, clipboard requests (OSC 52), working directory
   (OSC 7), command start and end (OSC 133), prompt marks (OSC 133;A / OSC 133;P),
   and pane status (`OSC 1337 ; SetStatus=<status>[;<text>] ST`, `OSC 1337 ; ClearStatus ST`,

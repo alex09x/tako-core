@@ -89,7 +89,8 @@ public protocol TakoTerminalNSViewDelegate: AnyObject {
     func terminalView(_ view: TakoTerminalNSView, didDropOverflowedReplies count: UInt32)
 
     /// A program asked for another size of the screen (`CSI 8 ; rows ; cols t`).
-    /// Nothing has changed yet: the size is up to the host.
+    /// Nothing has changed yet: the size is up to the host, which can set
+    /// `fixedGrid`.
     func terminalView(_ view: TakoTerminalNSView, didRequestGridSize size: TerminalGridSize)
 
     /// A validated source file path was clicked under Command (E6).

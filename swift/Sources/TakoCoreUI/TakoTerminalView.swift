@@ -34,16 +34,7 @@ public class TakoTerminalView: UIView, UIKeyInput {
 
     public var theme: TerminalTheme {
         didSet {
-            renderer = TerminalRenderer(
-                metrics: .init(theme: theme),
-                defaultForeground: theme.foreground,
-                defaultBackground: theme.background,
-                selectionColor: theme.selectionBackground,
-                selectionForeground: theme.selectionForeground,
-                selectionInvertFgBg: theme.selectionInvertFgBg,
-                cursorOpacity: theme.cursorOpacity,
-                cursorThickness: theme.cursorThickness
-            )
+            renderer = TerminalRenderer(metrics: .init(theme: theme), theme: theme)
             core.setBaseColors(from: theme)
             core.setDefaultCursorStyle(from: theme)
             core.setGraphemeWidthMethod(from: theme)
@@ -161,16 +152,7 @@ public class TakoTerminalView: UIView, UIKeyInput {
         self.core = initialCore
         self.parserCoordinator = TerminalParserCoordinator(core: initialCore)
         self.theme = theme
-        self.renderer = TerminalRenderer(
-            metrics: .init(theme: theme),
-            defaultForeground: theme.foreground,
-            defaultBackground: theme.background,
-            selectionColor: theme.selectionBackground,
-            selectionForeground: theme.selectionForeground,
-            selectionInvertFgBg: theme.selectionInvertFgBg,
-            cursorOpacity: theme.cursorOpacity,
-            cursorThickness: theme.cursorThickness
-        )
+        self.renderer = TerminalRenderer(metrics: .init(theme: theme), theme: theme)
         super.init(frame: frame)
         setupView()
         self.core.setBaseColors(from: theme)
@@ -184,16 +166,7 @@ public class TakoTerminalView: UIView, UIKeyInput {
         self.core = initialCore
         self.parserCoordinator = TerminalParserCoordinator(core: initialCore)
         self.theme = .takoDefault
-        self.renderer = TerminalRenderer(
-            metrics: .init(theme: theme),
-            defaultForeground: theme.foreground,
-            defaultBackground: theme.background,
-            selectionColor: theme.selectionBackground,
-            selectionForeground: theme.selectionForeground,
-            selectionInvertFgBg: theme.selectionInvertFgBg,
-            cursorOpacity: theme.cursorOpacity,
-            cursorThickness: theme.cursorThickness
-        )
+        self.renderer = TerminalRenderer(metrics: .init(theme: theme), theme: theme)
         super.init(coder: coder)
         setupView()
         self.core.setBaseColors(from: theme)

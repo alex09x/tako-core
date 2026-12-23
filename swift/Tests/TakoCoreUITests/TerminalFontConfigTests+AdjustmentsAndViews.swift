@@ -88,6 +88,8 @@ extension TerminalFontConfigTests {
         XCTAssertEqual(metrics(base + "adjust-cell-width = wide").cellWidth, width)
         XCTAssertEqual(metrics(base + "adjust-cell-width = 1.5").cellWidth, width)
         XCTAssertEqual(metrics(base + "adjust-cell-width = -500").cellWidth, 1, "never narrower than a point")
+        let tiny = metrics(base + "cell-width = 0.5\ncell-height = 0.5")
+        XCTAssertEqual([tiny.cellWidth, tiny.cellHeight], [1, 1], "as the layout counts them")
         XCTAssertEqual(metrics(base + "cell-width = 12\nadjust-cell-width = +1").cellWidth, 13,
                        "adjusts a configured cell width too")
     }

@@ -64,6 +64,20 @@ public struct TerminalRenderer {
         self.cursorThickness = cursorThickness
     }
 
+    /// What a view with this theme draws with.
+    init(metrics: Metrics, theme: TerminalTheme) {
+        self.init(
+            metrics: metrics,
+            defaultForeground: theme.foreground,
+            defaultBackground: theme.background,
+            selectionColor: theme.selectionBackground,
+            selectionForeground: theme.selectionForeground,
+            selectionInvertFgBg: theme.selectionInvertFgBg,
+            cursorOpacity: theme.cursorOpacity,
+            cursorThickness: theme.cursorThickness
+        )
+    }
+
     /// Pixel size of a `cols` x `rows` grid at these metrics.
     public func pixelSize(cols: Int, rows: Int) -> CGSize {
         CGSize(
