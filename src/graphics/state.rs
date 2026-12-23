@@ -88,6 +88,14 @@ impl GraphicsState {
         }
     }
 
+    /// Forgets every image and unfinished transfer. The numbers go on: a
+    /// renderer knows an image by its id and generation.
+    pub(crate) fn clear(&mut self) {
+        self.images = HashMap::new();
+        self.placements = Vec::new();
+        self.pending = HashMap::new();
+    }
+
     /// Takes the pending PTY response message for the last handled command, if any.
     pub fn take_last_reply(&mut self) -> Option<String> {
         self.last_reply.take()

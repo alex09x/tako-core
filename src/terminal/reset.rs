@@ -17,7 +17,7 @@ use crate::tabstops::TabStops;
 use crate::title_stack::TitleStack;
 
 use super::state::Terminal;
-use super::types::{Cursor, GraphemeWidthMethod, ProtectedMode, ScreenBuffer};
+use super::types::{Cursor, GraphemeWidthMethod, ProtectedMode, ScreenBuffer, SemanticContent};
 
 impl Terminal {
     /// Maps an SCS final byte to the charset it designates.
@@ -195,7 +195,8 @@ impl Terminal {
         self.protected_mode = ProtectedMode::Off;
     }
 
-    /// RIS (`ESC c`): full terminal reset.
+    /// RIS (`ESC c`): full terminal reset. Nothing of a program stays: a
+    /// client does this before it reads a restore.
     pub(crate) fn hard_reset(&mut self) {
         let (cols, rows) = (self.active_grid().cols(), self.active_grid().rows());
         let scrollback = self.primary.scrollback_capacity();
@@ -211,13 +212,23 @@ impl Terminal {
         self.title = String::new();
         self.cursor_visible = true;
         self.selection = None;
+        self.hyperlinks.clear();
+        self.hyperlink_ids.clear();
+        self.current_hyperlink = None;
+        self.graphics.clear();
+        self.graphics_placements.clear();
         self.g0 = Charset::Ascii;
         self.g1 = Charset::Ascii;
+        self.g2 = Charset::Ascii;
+        self.g3 = Charset::Ascii;
         self.charsets_designated = [false; 4];
         self.shift_out = false;
+        self.gr_slot = 0;
+        self.single_shift = None;
         self.tabstops = TabStops::new(cols);
         self.kitty_keyboard = KittyKeyboardState::new();
         self.kitty_keyboard_behind = KittyKeyboardState::new();
+        self.checksum_ext = 0;
         self.modes = TerminalModes::new();
         self.modes.grapheme_cluster = self.grapheme_width_method == GraphemeWidthMethod::Unicode;
         self.cursor_style = self.default_cursor_style;
@@ -233,6 +244,9 @@ impl Terminal {
         self.last_printed_char = None;
         self.pending_wrap = false;
         self.protected_mode = ProtectedMode::Off;
+        self.semantic_content = SemanticContent::None;
+        self.in_flight_osc99.clear();
+        self.unidentified_osc99 = None;
         self.commands.clear();
         self.input_start = None;
         self.last_cwd = None;

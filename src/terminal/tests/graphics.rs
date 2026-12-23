@@ -41,6 +41,18 @@ fn test_kitty_graphics_apc_transmit_and_display_records_placement() {
     assert_eq!(metadata.generation, 1);
 }
 
+/// A client resets its terminal before it reads a restore: an image that is
+/// left would lie on top of it.
+#[test]
+fn a_reset_deletes_the_images() {
+    let term = TakoCore::new(10, 6);
+    term.feed(b"\x1b_Ga=T,t=d,f=32,s=1,v=1,i=7;/4AA/w==\x1b\\".to_vec());
+    assert_eq!(term.graphics_placements().len(), 1);
+    term.feed(b"\x1bc".to_vec());
+    assert!(term.graphics_placements().is_empty());
+    assert!(term.graphics_image(7).is_none());
+}
+
 #[test]
 fn test_kitty_graphics_metadata_changes_on_replace_and_deletes_with_none() {
     let core = TakoCore::new(10, 6);
