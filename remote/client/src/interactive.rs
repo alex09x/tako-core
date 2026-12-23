@@ -14,7 +14,6 @@ use super::retry::Retry;
 use super::terminal::Raw;
 use super::wire::*;
 use serde_json::{Value, json};
-use std::time::Duration;
 
 #[derive(Clone, Copy, Default)]
 pub struct Options {
@@ -32,14 +31,6 @@ pub struct Options {
 }
 
 impl Options {
-    /// What a plain attach takes of them.
-    fn plain(&self) -> Self {
-        Self {
-            no_detach_key: self.no_detach_key,
-            ..Self::default()
-        }
-    }
-
     /// What the server has to turn on for more than a plain attach. Asked
     /// for on every new connection: a server without a feature ignores its
     /// parameters, and a takeover or an unchecked session would follow.
@@ -54,7 +45,13 @@ impl Options {
 
 impl Client {
     pub fn attach(&mut self, name: &str) -> Result<()> {
-        self.attach_checked(name, Value::Null, Options::default())
+        let params = json!({"name":name});
+        let _guard = Raw::enter()?;
+        let mut place = Place::default();
+        let result = self.interact("session.attach", params, &mut place, Options::default());
+        give_back(&place, result.is_err());
+        self.showing(false);
+        result.map(|_| ())
     }
 
     /// Joins the terminal to a session with whatever of `options` the server
@@ -65,19 +62,16 @@ impl Client {
         }
         let info = self.info(name)?;
         let able = options.needs().iter().all(|f| self.enabled(f));
-        if !able || info["sessionId"].is_null() {
-            if options.view || options.takeover || options.resend {
-                return Err("the session runs an older version; it can only be attached".into());
-            }
-            return if options.reconnect {
-                self.reconnecting_with(host, name, options)
-            } else {
-                self.attach_checked(name, Value::Null, options)
-            };
+        let older = !able || info["sessionId"].is_null();
+        if older && (options.view || options.takeover || options.resend) {
+            return Err("the session runs an older version; it can only be attached".into());
         }
         let callbacks = self.callbacks;
         let guard = Raw::enter()?;
-        let mut place = Place::new(&info["sessionId"], &self.hello["limits"]);
+        let mut place = match older {
+            true => Place::older(info),
+            false => Place::new(&info["sessionId"], &self.hello["limits"]),
+        };
         let result = self.stay(host, name, &mut place, options);
         if options.view {
             (callbacks.grid)(None);
@@ -89,7 +83,7 @@ impl Client {
             eprintln!("tako: detached while the connection was down");
         }
         if place.dropped > 0 {
-            let hint = match options.resend {
+            let hint = match options.resend || older {
                 true => "",
                 false => "; --resend types them again",
             };
@@ -143,6 +137,10 @@ impl Client {
     }
 
     fn join_once(&mut self, name: &str, place: &mut Place, options: Options) -> Result<u8> {
+        if place.session.is_object() {
+            let params = json!({"name":name,"identity":place.session});
+            return self.interact("session.attach", params, place, options);
+        }
         for feature in options.needs() {
             self.need(feature)?;
         }
@@ -161,47 +159,11 @@ impl Client {
         self.interact("session.attach", params, place, options)
     }
 
-    /// Reattaches to a server without `attach.resume`.
+    /// The same as `join` with `reconnect` alone.
     pub fn reconnecting(self, host: Option<&str>, name: &str) -> Result<()> {
-        self.reconnecting_with(host, name, Options::default())
-    }
-
-    fn reconnecting_with(mut self, host: Option<&str>, name: &str, options: Options) -> Result<()> {
-        let identity = self.call("session.info", json!({"name":name}))?;
-        let mut failure = match self.attach_checked(name, identity.clone(), options) {
-            Ok(()) => return Ok(()),
-            Err(e) if !self.lost => return Err(e),
-            Err(e) => e,
-        };
-        let callbacks = self.callbacks;
-        drop(self);
-        for seconds in [1, 2, 4, 8] {
-            eprintln!("Connection interrupted. Reattaching to {name} in {seconds}s…");
-            std::thread::sleep(Duration::from_secs(seconds));
-            let mut next = match Self::open(host, true) {
-                Ok(c) => c.with_callbacks(callbacks),
-                Err(e) => {
-                    failure = e;
-                    continue;
-                }
-            };
-            match next.attach_checked(name, identity.clone(), options) {
-                Ok(()) => return Ok(()),
-                Err(e) if !next.lost => return Err(e),
-                Err(e) => failure = e,
-            }
-        }
-        Err(failure)
-    }
-
-    fn attach_checked(&mut self, name: &str, identity: Value, options: Options) -> Result<()> {
-        let params = json!({"name":name,"identity":identity});
-        let _guard = Raw::enter()?;
-        let mut place = Place::default();
-        let result = self.interact("session.attach", params, &mut place, options.plain());
-        give_back(&place, result.is_err());
-        self.showing(false);
-        result.map(|_| ())
+        let reconnect = true;
+        let rest = Options::default();
+        self.join(host, name, Options { reconnect, ..rest })
     }
 
     pub fn run_program(&mut self, params: Value) -> Result<u8> {
@@ -220,7 +182,11 @@ impl Client {
             params["accepted"] = json!(true);
             place = Place::new(&Value::Null, &self.hello["limits"]);
         }
-        let result = self.interact("session.run", params, &mut place, options.plain());
+        let options = Options {
+            no_detach_key: options.no_detach_key,
+            ..Options::default()
+        };
+        let result = self.interact("session.run", params, &mut place, options);
         give_back(&place, result.is_err());
         self.showing(false);
         result

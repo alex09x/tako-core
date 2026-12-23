@@ -37,7 +37,8 @@ break the screen continues where it stopped. After three seconds a line below
 the picture says that the connection is lost. ssh cannot ask for a password in
 these tries, so a login that needs one ends them. Keys that had not reached the
 program are reported at the end; add `--resend` to have them typed again. A
-session or host with an older version gets the plain attach.
+session or host with an older version comes back too, but its whole screen is
+drawn again and lost keys are not reported.
 
 Ctrl+\ leaves at any time, also while a connection is stuck. As long as there is
 no connection, Ctrl+C gives up, too, and other keys are dropped. After that all

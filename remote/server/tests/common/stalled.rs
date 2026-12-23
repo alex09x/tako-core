@@ -18,10 +18,10 @@ use std::os::unix::net::UnixListener;
 
 const END: u8 = 4;
 /// Tells that the client is about to start.
-const START: &str = "printf go ; ";
+pub const START: &str = "printf go ; ";
 
 /// Where the client looks for its server.
-fn listen(f: &Fixture) -> UnixListener {
+pub fn listen(f: &Fixture) -> UnixListener {
     let run = f.0.join("run");
     fs::create_dir(&run).unwrap();
     fs::set_permissions(&run, fs::Permissions::from_mode(0o700)).unwrap();
@@ -38,6 +38,9 @@ fn asked(s: &mut UnixStream, method: &str, mut result: Value) -> Vec<u8> {
     let info = request["method"] == "session.info";
     let after = info.then(|| std::mem::replace(&mut result, json!({"sessionId":"11"})));
     assert!(info || request["method"] == method, "{request}");
+    // Only a session with an id is resumed.
+    let params = &request["params"];
+    assert!(params["resume"].is_null() || params["sessionId"].is_string());
     let answer = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
     let (mut to, mut from) = UnixStream::pair().unwrap();
     frame(&mut to, n, 0, answer.to_string().as_bytes());
@@ -71,7 +74,7 @@ fn connected(server: &UnixListener, features: &[&str]) -> (UnixStream, Vec<u8>) 
 }
 
 /// The client asks for the session. Returns the answer.
-fn joining(server: &UnixListener, features: &[&str], method: &str) -> (UnixStream, Vec<u8>) {
+pub fn joining(server: &UnixListener, features: &[&str], method: &str) -> (UnixStream, Vec<u8>) {
     let (mut s, hello) = connected(server, features);
     s.write_all(&hello).unwrap();
     let attached = json!({"attached":"one","epoch":"1","ready":!features.is_empty(),
@@ -80,13 +83,13 @@ fn joining(server: &UnixListener, features: &[&str], method: &str) -> (UnixStrea
     (s, answer)
 }
 
-fn ready(s: &mut UnixStream) {
+pub fn ready(s: &mut UnixStream) {
     let ready = json!({"jsonrpc":"2.0","method":"session.ready","params":{"offset":"0"}});
     frame(s, 1, 0, ready.to_string().as_bytes());
 }
 
 /// What the client has typed.
-fn typed(s: &mut UnixStream, count: usize) -> Vec<u8> {
+pub fn typed(s: &mut UnixStream, count: usize) -> Vec<u8> {
     let mut all = Vec::new();
     while all.len() < count {
         let (_, kind, data) = receive(s);

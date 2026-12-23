@@ -30,6 +30,8 @@ pub(crate) enum Start {
 
 #[derive(Default)]
 pub(crate) struct Place {
+    /// What tells the session from a later one with its name: its id, or all
+    /// that an older version says about it.
     pub session: Value,
     /// Live output has started: typing is allowed.
     pub ready: bool,
@@ -83,9 +85,19 @@ impl Place {
         }
     }
 
-    /// The server has given this client a place it can come back to.
+    /// For a session that only its `record` tells from another. Nobody says how
+    /// much of the input has arrived.
+    pub fn older(record: Value) -> Self {
+        Self {
+            session: record,
+            ..Self::default()
+        }
+    }
+
+    /// The server has given this client a place it can come back to. That needs
+    /// the id of the session.
     pub fn known(&self) -> bool {
-        !self.epoch.is_empty()
+        self.session.is_string() && !self.epoch.is_empty()
     }
 
     /// Whether to ask for the takeover the user wants. Only once: when the
@@ -137,6 +149,7 @@ impl Place {
         if self.ready {
             // Nobody will report accepted input: do not wait for it.
             self.window = 0;
+            self.joined = true;
         }
         self.whole = reply["restore"] == "delta";
         self.settle(reply);

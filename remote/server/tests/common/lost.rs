@@ -12,6 +12,7 @@
 //! the place of ssh, and its host is this one.
 use super::cli::{client, screen, wait};
 use super::leave::restored;
+use super::older::age;
 use super::*;
 use std::time::Instant;
 
@@ -44,12 +45,12 @@ const REFUSED: [&str; 2] = [
 const DENIED: &str =
     "tako: cannot reach the server: me@box: Permission denied (publickey,password).";
 /// The cursor is in a part of the screen that scrolls by itself.
-const FULL: &str = "\\033[?1049h\\033[Htop\\033[24;1Hstatus\\033[4;9r\\033[?6h\\033[2;3H*";
+pub const FULL: &str = "\\033[?1049h\\033[Htop\\033[24;1Hstatus\\033[4;9r\\033[?6h\\033[2;3H*";
 /// The cursor is above some text, and keyboard flags are set.
 const PLAIN: &str = "one\\n\\n%079d\\nfour\\033[2;1H\\033[>3u\\033[7mtwo three ";
 
 /// A host with a session "one" that shows `picture`.
-fn host(picture: &str) -> Fixture {
+pub fn host(picture: &str) -> Fixture {
     if !cfg!(debug_assertions) {
         panic!("a release starts no stand-in for ssh");
     }
@@ -63,7 +64,7 @@ fn host(picture: &str) -> Fixture {
 }
 
 /// Ends the connection. The next ones meet what `then` says.
-fn cut(f: &Fixture, then: &str) {
+pub fn cut(f: &Fixture, then: &str) {
     if !then.is_empty() {
         fs::write(f.0.join(then), "").unwrap();
     }
@@ -78,7 +79,7 @@ fn cut(f: &Fixture, then: &str) {
 }
 
 /// Nothing stands in the way of the next connection any more.
-fn mend(f: &Fixture, then: &str) {
+pub fn mend(f: &Fixture, then: &str) {
     fs::remove_file(f.0.join(then)).unwrap();
 }
 
@@ -89,7 +90,7 @@ fn lines(f: &Fixture, name: &str) -> Vec<String> {
 }
 
 /// The rows of the user's terminal down to the last one with text.
-fn rows(desk: &Fixture) -> Vec<String> {
+pub fn rows(desk: &Fixture) -> Vec<String> {
     let rows = screen(desk, "two");
     rows.trim_end()
         .lines()
@@ -97,37 +98,50 @@ fn rows(desk: &Fixture) -> Vec<String> {
         .collect()
 }
 
-/// Two long breaks in `tako ARGS`. The terminal shows `picture`, and `told`
-/// while there is no connection.
-fn breaks(args: &str, picture: &str, end: &str, told: Vec<String>) {
-    let (desk, f) = (Fixture::new(), host(picture));
-    let (mut p, _) = client(&desk, &f, args, end);
+/// Two long breaks in `tako ARGS`. The terminal shows `told` while there is no
+/// connection, and its picture before and after.
+fn breaks(f: &Fixture, args: &str, end: &str, told: Vec<String>) {
+    let desk = Fixture::new();
+    let (mut p, _) = client(&desk, f, args, end);
     let before = rows(&desk);
     let start = Instant::now();
-    cut(&f, "waits");
+    cut(f, "waits");
     p.output(1, "to detach)");
     assert!(start.elapsed() < Duration::from_secs(5));
     assert_eq!(rows(&desk), told);
-    mend(&f, "waits");
+    mend(f, "waits");
     wait("the picture", || rows(&desk) == before);
     // Another one is told again. Here the first try fails.
-    cut(&f, "down");
-    wait("the first try", || lines(&f, "failures").len() == 3);
-    mend(&f, "down");
+    cut(f, "down");
+    wait("the first try", || lines(f, "failures").len() == 3);
+    mend(f, "down");
     p.output(1, "to detach)");
     wait("the picture again", || rows(&desk) == before);
     // Only the first ssh may ask the user for something.
-    let calls = lines(&f, "calls");
+    let calls = lines(f, "calls");
     let batch: Vec<_> = calls.iter().map(|c| c.contains("BatchMode=yes")).collect();
     assert_eq!(batch, [false, true, true, true]);
+}
+
+fn a_full_screen_moves_up(f: &Fixture) {
+    let mut told = vec![String::new(); 24];
+    (told[3], told[22], told[23]) = ("  *".into(), "status".into(), LOST.into());
+    breaks(f, "remote attach box one --reconnect", "*", told);
 }
 
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn a_long_break_moves_a_full_screen_up() {
-    let mut told = vec![String::new(); 24];
-    (told[3], told[22], told[23]) = ("  *".into(), "status".into(), LOST.into());
-    breaks("remote attach box one --reconnect", FULL, "*", told);
+    a_full_screen_moves_up(&host(FULL));
+}
+
+/// It cannot say what the client has missed, and gives its whole screen again.
+#[test]
+#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
+fn an_older_session_comes_back_like_any_other() {
+    let f = host(FULL);
+    age(&f, "one");
+    a_full_screen_moves_up(&f);
 }
 
 #[test]
@@ -137,7 +151,8 @@ fn a_long_break_is_told_below_the_cursor() {
         .map(str::to_owned)
         .to_vec();
     // It is the same terminal by another name.
-    breaks("remote view box one 2>/dev/tty", PLAIN, "three ", told);
+    let args = "remote view box one 2>/dev/tty";
+    breaks(&host(PLAIN), args, "three ", told);
 }
 
 /// Neither ssh nor the client writes anything, and the screen goes on.
