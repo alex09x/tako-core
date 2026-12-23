@@ -55,15 +55,27 @@ fn variation_selector_15_narrows_an_emoji() {
     assert!(t.pending_wrap());
 }
 
+/// A window of one column has no second cell for a wide cluster. Its text is
+/// complete all the same, and the next character goes below it.
+#[test]
+fn a_cluster_in_one_column_keeps_its_text() {
+    let mut t = Terminal::new(1, 3);
+    feed(&mut t, "\u{2764}\u{FE0F}");
+    assert_eq!((t.cursor(), t.pending_wrap()), ((0, 0), true));
+    feed(&mut t, "\u{231A}\u{FE0E}");
+    assert_eq!((t.cursor(), t.pending_wrap()), ((1, 0), true));
+    feed(&mut t, "x");
+    let text = "\u{2764}\u{FE0F}\n\u{231A}\u{FE0E}\nx";
+    assert_eq!(t.plain_string(), text);
+    // REP repeats a wide character there, too.
+    let mut t = Terminal::new(1, 2);
+    feed(&mut t, "x\r\u{4e16}\x1b[b");
+    assert_eq!(t.plain_string(), "\u{4e16}\n\u{4e16}");
+}
+
 #[test]
 fn a_cluster_with_no_room_to_widen_stays_narrow() {
-    // A one-column terminal can never hold two columns.
-    let mut t = Terminal::new(1, 2);
-    feed(&mut t, "\u{2764}\u{FE0F}");
-    let cell = *t.active_grid().get(0, 0).unwrap();
-    assert_eq!((cell.char, cell.grapheme), ('\u{2764}', 0));
-    assert_eq!(t.cursor(), (0, 0));
-    // Nor can the right margin's column without wraparound.
+    // The right margin's column has no second one without wraparound.
     let mut t = Terminal::new(5, 2);
     feed(
         &mut t,

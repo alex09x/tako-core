@@ -90,6 +90,13 @@ impl Terminal {
         let left_home = hl;
         if wide && self.cursor.col + 1 > right_bound {
             if right_bound + 1 - left_home < 2 {
+                if cols == 1 {
+                    // It stays without its second cell, as after a resize to
+                    // one column, and is there in a wider window.
+                    let row = self.cursor.row;
+                    self.active_grid_mut().set(row, 0, cell);
+                    self.last_printed_char = Some(c);
+                }
                 if self.modes.autowrap {
                     self.pending_wrap = true;
                 }

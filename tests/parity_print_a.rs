@@ -62,8 +62,10 @@ fn print_wide_char_in_single_width_terminal() {
     assert_eq!(term.cursor().1, 0);
     assert!(term.pending_wrap());
 
+    // Upstream leaves the cell empty. Then the character is not there in a
+    // wider window either.
     let cell = term.active_grid().get(0, 0).unwrap();
-    assert_eq!(cell.char, '\0');
+    assert_eq!(cell.char, '😀');
     assert!(!cell.is_wide_spacer);
 
     // upstream: dirty-tracking assert, not modeled

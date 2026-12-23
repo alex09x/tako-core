@@ -80,6 +80,10 @@ impl Terminal {
 
     pub(crate) fn widen_cluster(&mut self, row: usize, col: usize, cell: Cell) {
         let cols = self.active_grid().cols();
+        if cols == 1 {
+            self.active_grid_mut().set(row, col, cell);
+            return;
+        }
         let (left, right) = self.h_margins();
         let right_bound = if col <= right { right } else { cols - 1 };
         let (mut row, mut col) = (row, col);
@@ -123,14 +127,16 @@ impl Terminal {
     pub(crate) fn narrow_cluster(&mut self, row: usize, col: usize, cell: Cell) {
         let spacer = self.active_grid().get(row, col + 1).copied();
         self.active_grid_mut().set(row, col, cell);
-        if let Some(spacer) = spacer.filter(|spacer| spacer.is_wide_spacer) {
-            let freed = Cell {
-                char: '\0',
-                is_wide_spacer: false,
-                ..spacer
-            };
-            self.active_grid_mut().set(row, col + 1, freed);
-        }
+        let Some(spacer) = spacer.filter(|spacer| spacer.is_wide_spacer) else {
+            // In a window of one column it had no second cell to give back.
+            return;
+        };
+        let freed = Cell {
+            char: '\0',
+            is_wide_spacer: false,
+            ..spacer
+        };
+        self.active_grid_mut().set(row, col + 1, freed);
         if self.pending_wrap {
             self.pending_wrap = false;
         } else {

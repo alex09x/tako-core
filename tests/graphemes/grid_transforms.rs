@@ -209,15 +209,21 @@ fn a_wide_cluster_that_does_not_fit_replaces_the_one_at_the_edge() {
     });
 }
 
+/// Also when it is printed there.
 #[test]
 fn a_wide_cluster_survives_a_window_of_one_column() {
     for_each_kind(|k| {
+        let (text, used) = (format!("a{0}b{0}c", k.text), 3 + 2 * k.width);
         let mut t = Terminal::new(8, 3);
-        feed(&mut t, &format!("a{0}b{0}c", k.text));
-        let before = t.active_grid().row_cells(0).to_vec();
+        feed(&mut t, &text);
+        let before = t.active_grid().row_cells(0)[..used].to_vec();
         t.resize(1, 3);
-        t.resize(8, 3);
-        assert_eq!(t.active_grid().row_cells(0), before, "{}", k.name);
+        let mut printed = Terminal::new(1, 3);
+        feed(&mut printed, &text);
+        for t in [&mut t, &mut printed] {
+            t.resize(8, 3);
+            assert_eq!(t.active_grid().row_cells(0)[..used], before, "{}", k.name);
+        }
     });
 }
 
