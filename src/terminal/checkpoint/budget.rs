@@ -61,7 +61,7 @@ pub(crate) fn allocation_cost(term: &Terminal, version: u32) -> u64 {
     for k in term.hyperlink_ids.keys() {
         // The key's bytes only: its `String` handle and the `u32` id beside it
         // are already inside `HYPERLINK_ID_ENTRY`, and import charges the key
-        // through `read_string_budgeted` the same way.
+        // the same way.
         bytes = bytes.saturating_add(k.len() as u64);
     }
     bytes = bytes.saturating_add(term.title.len() as u64);

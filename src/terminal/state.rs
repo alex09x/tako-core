@@ -55,10 +55,9 @@ pub struct Terminal {
     /// Hyperlink table: numeric id (as stamped onto `Cell::hyperlink`) to
     /// URI. The id is just the index into this `Vec`.
     pub(crate) hyperlinks: Vec<String>,
-    /// Maps an OSC 8 explicit `id=...` param to the numeric hyperlink id it
-    /// was first assigned, so re-opening the same explicit id (with a run
-    /// of plain text in between) resolves to the same numeric id instead of
-    /// growing the table unboundedly.
+    /// The links that were opened with a name, by that and their target as
+    /// OSC 8 has them: `id=...;uri`. If one is opened again, after plain text
+    /// for example, it is still the same link.
     pub(crate) hyperlink_ids: HashMap<String, u32>,
     /// The hyperlink id currently open via OSC 8, if any. Stamped onto
     /// every cell `print()`s while set, mirroring how `cursor.fg`/`bg`/

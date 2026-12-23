@@ -75,10 +75,13 @@ impl<'a> Reader<'a> {
         Ok(slice)
     }
 
-    pub fn read_string_budgeted(&mut self) -> Result<String, CheckpointError> {
-        let bytes = self.read_bytes_budgeted()?;
-        String::from_utf8(bytes.to_vec())
+    pub fn read_str_budgeted(&mut self) -> Result<&'a str, CheckpointError> {
+        std::str::from_utf8(self.read_bytes_budgeted()?)
             .map_err(|_| CheckpointError::InvalidData("non-utf8 string in checkpoint"))
+    }
+
+    pub fn read_string_budgeted(&mut self) -> Result<String, CheckpointError> {
+        self.read_str_budgeted().map(str::to_owned)
     }
 
     pub fn read_u8(&mut self) -> Result<u8, CheckpointError> {

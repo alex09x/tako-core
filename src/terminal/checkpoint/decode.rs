@@ -86,7 +86,7 @@ pub fn import_traced_reserving(
     let (parser, dcs, dcs_buf, g0, g1, g2, g3, shift_out, gr_slot, single_shift) =
         read_parser_and_charsets(&mut r)?;
 
-    let (hyperlinks, hyperlink_ids, current_hyperlink) = read_hyperlinks(&mut r)?;
+    let (hyperlinks, hyperlink_ids, current_hyperlink) = read_hyperlinks(&mut r, version)?;
     let (title, title_stack) = read_title_and_stack(&mut r)?;
     let (mut palette, default_fg, default_bg, cursor_color) = read_palette(&mut r)?;
     let kitty_keyboard = read_kitty_keyboard(&mut r)?;

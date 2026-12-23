@@ -92,10 +92,23 @@ pub(crate) fn encode(
     for h in &term.hyperlinks {
         w.write_string(h);
     }
-    w.write_u32(term.hyperlink_ids.len() as u32);
-    for (k, &v) in &term.hyperlink_ids {
-        w.write_string(k);
-        w.write_u32(v);
+    // The names of links, without the targets: those are the links'. Version 8
+    // has their keys, too. Before it, every name was the id of a program.
+    let names = term.hyperlink_ids.iter().filter_map(|(named, &link)| {
+        let (name, _) = named.split_once(';')?;
+        let id = || name.strip_prefix("id=");
+        Some((if version >= 8 { name } else { id()? }, link))
+    });
+    let mut names: Vec<(&str, u32)> = names.collect();
+    if version < 8 {
+        // An id had one link there: the first one that a program gave it.
+        names.sort_unstable();
+        names.dedup_by_key(|(id, _)| *id);
+    }
+    w.write_u32(names.len() as u32);
+    for (name, link) in names {
+        w.write_string(name);
+        w.write_u32(link);
     }
     if let Some(id) = term.current_hyperlink {
         w.write_bool(true);

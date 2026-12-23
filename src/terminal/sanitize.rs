@@ -22,29 +22,32 @@ impl Terminal {
         }
         let uri = String::from_utf8_lossy(uri).into_owned();
 
-        let explicit_id = params.get(1).and_then(|param_str| {
-            let param_str = String::from_utf8_lossy(param_str);
-            param_str
-                .split(':')
-                .find_map(|kv| kv.strip_prefix("id="))
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
+        // Cells belong to one link if both its name and its target are the
+        // same. `id` is the name that a program gives it, `tako` the one from
+        // a restore: a program can never mean that link.
+        let named = params.get(1).and_then(|pairs| {
+            let pairs = String::from_utf8_lossy(pairs);
+            let name = |key| {
+                pairs.split(':').find(|pair| {
+                    pair.strip_prefix(key)
+                        .is_some_and(|value| !value.is_empty())
+                })
+            };
+            let name = name("tako=").or_else(|| name("id="))?;
+            Some(format!("{name};{uri}"))
         });
-
-        let id = match explicit_id {
-            Some(explicit_id) => *self.hyperlink_ids.entry(explicit_id).or_insert_with(|| {
-                let new_id = self.hyperlinks.len() as u32 + 1;
-                self.hyperlinks.push(uri.clone());
-                new_id
-            }),
-            None => {
-                let new_id = self.hyperlinks.len() as u32 + 1;
-                self.hyperlinks.push(uri);
-                new_id
+        let known = named
+            .as_ref()
+            .and_then(|named| self.hyperlink_ids.get(named));
+        let link = known.copied().unwrap_or_else(|| {
+            self.hyperlinks.push(uri);
+            let link = self.hyperlinks.len() as u32;
+            if let Some(named) = named {
+                self.hyperlink_ids.insert(named, link);
             }
-        };
-
-        self.current_hyperlink = Some(id);
+            link
+        });
+        self.current_hyperlink = Some(link);
     }
 
     pub(crate) fn normalize_status_string(raw: &str) -> Option<String> {

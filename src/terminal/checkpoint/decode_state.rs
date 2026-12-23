@@ -131,6 +131,7 @@ pub(crate) fn read_parser_and_charsets(
 
 pub(crate) fn read_hyperlinks(
     r: &mut Reader<'_>,
+    version: u32,
 ) -> Result<(Vec<String>, HashMap<String, u32>, Option<u32>), CheckpointError> {
     let h_count = r.read_u32()? as usize;
     if h_count > 100_000 {
@@ -149,10 +150,17 @@ pub(crate) fn read_hyperlinks(
     r.check_count(h_id_count, MIN_BYTES_PER_HYPERLINK_ID)?;
     r.charge(map_spine(h_id_count as u64, HYPERLINK_ID_ENTRY))?;
     let mut hyperlink_ids = HashMap::with_capacity(h_id_count);
+    let key = if version >= 8 { "" } else { "id=" };
     for _ in 0..h_id_count {
-        let k = r.read_string_budgeted()?;
-        let v = r.read_u32()?;
-        hyperlink_ids.insert(k, v);
+        let name = r.read_str_budgeted()?;
+        let link = r.read_u32()?;
+        let uri = link
+            .checked_sub(1)
+            .and_then(|index| hyperlinks.get(index as usize));
+        if let Some(uri) = uri {
+            r.charge((key.len() + ";".len() + uri.len()) as u64)?;
+            hyperlink_ids.insert(format!("{key}{name};{uri}"), link);
+        }
     }
     let current_hyperlink = if r.read_bool()? {
         Some(r.read_u32()?)
