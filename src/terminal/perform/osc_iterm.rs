@@ -110,6 +110,8 @@ impl Terminal {
                                     self.line_feed();
                                 }
                                 self.cursor.col = 0;
+                                // It may have pushed older images out.
+                                self.refresh_graphics_rows();
                             }
                         }
                     }

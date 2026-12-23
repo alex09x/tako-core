@@ -117,6 +117,19 @@ fn a_natural_size_taller_than_the_row_cap_is_held_to_it() {
     );
 }
 
+/// There is room for one of them, and nothing scrolls.
+#[test]
+fn an_image_that_is_dropped_leaves_its_place() {
+    let mut term = terminal();
+    term.set_max_image_memory_bytes(30_000);
+    for _ in 0..3 {
+        place(&mut term, "inline=1", &png(100, 50));
+        let places = term.graphics_placements();
+        assert_eq!(places.len(), 1);
+        assert!(term.graphics_image(places[0].image_id).is_some());
+    }
+}
+
 #[test]
 fn a_width_in_cells_is_the_box_and_the_height_follows_the_ratio() {
     check("inline=1;width=20", (100, 50), (20, 0), 5);
