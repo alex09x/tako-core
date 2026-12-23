@@ -35,7 +35,7 @@ impl Terminal {
 /// screen are there. The next thing to draw finds the default pen, character
 /// sets and origin again: cells hold translated glyphs.
 pub(super) fn save_cursor(grid: &Grid, saved: &SavedCursor, save: &[u8], out: &mut Vec<u8>) {
-    let CursorAt { row, col, wrap_due } = grid.cursor_after_resize(saved.at(), 0);
+    let CursorAt { row, col, wrap_due } = grid.settle_cursor(saved.at(), 0);
     // No margins are set yet, so the origin is the corner in either mode.
     if saved.origin_mode {
         out.extend_from_slice(b"\x1b[?6h");

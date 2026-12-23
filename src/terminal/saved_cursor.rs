@@ -20,6 +20,10 @@ impl SavedCursor {
             wrap_due: self.pending_wrap,
         }
     }
+
+    pub(crate) fn move_to(&mut self, CursorAt { row, col, wrap_due }: CursorAt) {
+        (self.row, self.col, self.pending_wrap) = (row, col, wrap_due);
+    }
 }
 
 impl Terminal {

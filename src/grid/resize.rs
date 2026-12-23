@@ -8,15 +8,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+use super::marks::{CursorAt, Marks, Moved};
 use super::types::{Cell, Grid, RowOwner, ScrollbackRow, SemanticPrompt};
-
-/// Where a cursor is, and whether the next character begins a new row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CursorAt {
-    pub(crate) row: usize,
-    pub(crate) col: usize,
-    pub(crate) wrap_due: bool,
-}
 
 impl Grid {
     /// Resize without reflow: each row is truncated or padded to the new
@@ -90,6 +83,17 @@ impl Grid {
         }
     }
 
+    /// [`Self::resize_no_reflow`] with the cursors at their places.
+    pub(crate) fn resize_cut(
+        &mut self,
+        new_cols: usize,
+        new_rows: usize,
+        marks: Marks<'_>,
+    ) -> Moved {
+        self.resize_no_reflow(new_cols, new_rows);
+        self.settle(marks.into(), 0)
+    }
+
     /// Resize the grid to `new_cols` x `new_rows`.
     pub fn resize(&mut self, new_cols: usize, new_rows: usize) {
         self.resize_with_cursor(new_cols, new_rows, None);
@@ -105,50 +109,28 @@ impl Grid {
     ) -> Option<(usize, usize)> {
         let wrap_due = false;
         let cursor = cursor.map(|(row, col)| CursorAt { row, col, wrap_due });
-        let (cursor, ..) = self.resize_with_cursor_and_anchors(new_cols, new_rows, cursor, &[]);
-        cursor.map(|at| (at.row, at.col))
-    }
-
-    /// The cursor on the screen after a resize that took it to `at`, counted
-    /// from `above` rows higher: these went to the history. A wrap that was
-    /// due stays so at the edge. Anywhere else text goes on after its last
-    /// character, as upstream has it.
-    pub(crate) fn cursor_after_resize(&self, at: CursorAt, above: usize) -> CursorAt {
-        let edge = self.cols - 1;
-        let row = at.row.saturating_sub(above).min(self.rows - 1);
-        let col = at.col.min(edge);
-        // Without its own row there is no text for it to go on after.
-        if !at.wrap_due || row + above != at.row {
-            let wrap_due = false;
-            return CursorAt { row, col, wrap_due };
-        }
-        // In one column a wide character has no second cell for the cursor.
-        let second = self.get(row, col + 1).is_some_and(|c| c.is_wide_spacer);
-        let last = col + usize::from(second);
-        CursorAt {
-            row,
-            col: edge.min(last + 1),
-            wrap_due: last == edge,
-        }
+        let marks = Marks {
+            cursor,
+            ..Marks::default()
+        };
+        let moved = self.resize_with_marks(new_cols, new_rows, marks);
+        moved.cursor.map(|at| (at.row, at.col))
     }
 
     /// Resize at the same width. Rows that come back from the history have to
     /// have it too.
-    pub(crate) fn resize_rows_only(
-        &mut self,
-        new_rows: usize,
-        cursor: Option<CursorAt>,
-    ) -> Option<CursorAt> {
+    pub(super) fn resize_rows_only(&mut self, new_rows: usize, marks: Marks<'_>) -> Moved {
         use std::cmp::Ordering;
+        let mut moved = Moved::from(marks);
         if new_rows == self.rows {
-            return cursor;
+            return moved;
         }
         self.normalize();
         match new_rows.cmp(&self.rows) {
-            Ordering::Equal => cursor,
+            Ordering::Equal => moved,
             Ordering::Greater => {
                 let extra = new_rows - self.rows;
-                let at_bottom = cursor.is_some_and(|at| at.row + 1 >= self.rows);
+                let at_bottom = marks.cursor.is_some_and(|at| at.row + 1 >= self.rows);
                 let restored_count = if at_bottom {
                     extra.min(self.scrollback.len())
                 } else {
@@ -212,10 +194,10 @@ impl Grid {
                 if restored_count > 0 {
                     self.mark_all_dirty();
                 }
-                cursor.map(|at| {
-                    let row = at.row + restored_count;
-                    self.cursor_after_resize(CursorAt { row, ..at }, 0)
-                })
+                for at in [&mut moved.cursor, &mut moved.saved].into_iter().flatten() {
+                    at.row += restored_count;
+                }
+                self.settle(moved, 0)
             }
             Ordering::Less => {
                 let removed = self.rows - new_rows;
@@ -223,7 +205,7 @@ impl Grid {
                 let mut trim_bottom = 0;
                 while trim_bottom < removed {
                     let row = self.rows - trim_bottom - 1;
-                    if cursor.is_some_and(|at| row <= at.row) {
+                    if marks.cursor.is_some_and(|at| row <= at.row) {
                         break;
                     }
                     let has_text = self.row_slice(row).iter().any(|cell| cell.char != '\0');
@@ -236,6 +218,12 @@ impl Grid {
 
                 if trim_bottom > 0 {
                     let kept = self.rows - trim_bottom;
+                    // It was in the blanks of a line that now ends above.
+                    if let Some(saved) = moved.saved.as_mut().filter(|at| at.row >= kept)
+                        && (kept..=saved.row).all(|row| self.is_line_wrapped(row))
+                    {
+                        *saved = CursorAt::edge_of(kept - 1, self.row_slice(kept - 1));
+                    }
                     self.cells.truncate(kept);
                     self.line_wrapped.truncate(kept);
                     self.row_semantic.truncate(kept);
@@ -264,7 +252,7 @@ impl Grid {
                 self.row_slots = (0..new_rows).collect();
                 self.mark_all_dirty();
 
-                cursor.map(|at| self.cursor_after_resize(at, remove_top))
+                self.settle(moved, remove_top)
             }
         }
     }

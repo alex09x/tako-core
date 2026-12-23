@@ -32,6 +32,7 @@ pub(crate) mod perform;
 pub(crate) mod query;
 pub(crate) mod replay;
 pub(crate) mod reset;
+pub(crate) mod resize;
 pub(crate) mod sanitize;
 pub(crate) mod saved_cursor;
 pub(crate) mod screen;

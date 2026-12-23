@@ -153,9 +153,9 @@ fn test_resize_grow_keeps_history_when_grid_has_no_active_cursor() {
     }
     g.resize_with_cursor(3, 2, Some((3, 0)));
 
-    // Terminal::resize passes None for the inactive primary/alternate grid.
-    // Without evidence that its own cursor was at the bottom, growing that
-    // grid must append blanks rather than silently changing its viewport.
+    // Terminal::resize passes None for a screen that a program left without
+    // saving the cursor. Without evidence that it was at the bottom, growing
+    // must append blanks rather than silently change what is on the screen.
     let cursor_pos = g.resize_with_cursor(3, 4, None);
     assert_eq!(cursor_pos, None);
     assert_eq!(g.scrollback_len(), 2);

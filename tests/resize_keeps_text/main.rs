@@ -17,6 +17,7 @@
 
 mod cursor;
 mod random;
+mod saved;
 
 use tako_core::grid::{Cell, Color};
 use tako_core::terminal::Terminal;
@@ -95,23 +96,6 @@ fn orientation_round_trip_restores_rows_archived_by_a_transient_height() {
         2,
         "cursor did not follow the restored prompt row"
     );
-}
-
-#[test]
-fn growing_while_alternate_is_active_does_not_pull_primary_history() {
-    let mut t = Terminal::new(3, 4);
-    t.feed(b"a\r\nb\r\nc\r\nd");
-    t.resize(3, 2);
-    assert_eq!(t.active_grid().scrollback_len(), 2);
-    assert_eq!(t.dump_text(), "c\nd");
-
-    t.feed(b"\x1b[?1049h");
-    t.resize(3, 4);
-    t.feed(b"\x1b[?1049l");
-
-    assert_eq!(t.active_grid().scrollback_len(), 2);
-    assert_eq!(t.dump_text(), "c\nd\n\n");
-    assert!(t.buffer_text().contains("a\nb\nc\nd"));
 }
 
 /// A row, counted from the oldest one in the history, and whether it continues

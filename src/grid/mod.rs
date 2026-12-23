@@ -13,6 +13,7 @@
 pub mod cells;
 pub mod command_output;
 pub mod grapheme;
+mod marks;
 pub mod reflow;
 mod reflow_line;
 pub mod resize;
@@ -26,7 +27,7 @@ pub use command_output::CommandOutput;
 pub(crate) use grapheme::{
     MAX_EXTRA_BYTES, always_breaks, continues_cluster, unicode_cluster_is_wide,
 };
-pub(crate) use resize::CursorAt;
+pub(crate) use marks::{CursorAt, Marks};
 pub use search::{SearchChunk, SearchHit};
 pub use types::*;
 

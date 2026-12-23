@@ -28,7 +28,8 @@ impl Dice {
 /// Prints lines while the size changes, also in the middle of one. With
 /// `restores` a new terminal sometimes goes on with the restored screen.
 /// Otherwise some lines are prompts, whose marks have to stay on them (a
-/// restore does not bring those back).
+/// restore does not bring those back), and sometimes the cursor is saved in
+/// the middle of a line and moved away until the size has changed.
 fn print_while_resizing(restores: bool) {
     for seed in 1..=30u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
@@ -50,6 +51,10 @@ fn print_while_resizing(restores: bool) {
                 t.feed(b"\x1b]133;A\x07");
             }
             t.feed(&line.as_bytes()[..at]);
+            let saves = !restores && at > 0 && dice.roll(3) == 0;
+            if saves {
+                t.feed(b"\x1b7\x1b[H");
+            }
             let mut change = String::new();
             if dice.roll(3) == 0 {
                 let (cols, rows) = (10 + dice.roll(110), 2 + dice.roll(40));
@@ -64,6 +69,9 @@ fn print_while_resizing(restores: bool) {
                 assert_eq!(next.cursor(), t.cursor(), "seed {seed}, line {n}");
                 t = next;
                 change.push_str(", restored");
+            }
+            if saves {
+                t.feed(b"\x1b8");
             }
             t.feed(&line.as_bytes()[at..]);
             if prompt {

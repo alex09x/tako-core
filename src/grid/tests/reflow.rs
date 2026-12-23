@@ -28,15 +28,15 @@ fn test_reflow_builds_only_the_rows_that_stay() {
             g.set_row_semantic_prompt(row, SemanticPrompt::Prompt);
         }
     }
-    let reflowed = g.reflow(20, 1, 52, None, &[]);
+    let reflowed = g.reflow(20, 1, 52, Marks::default());
     assert_eq!((reflowed.rows.len(), reflowed.dropped), (52, 22 * 60 - 52));
 
-    let cursor = Some(CursorAt {
-        row: 1,
-        col: 59,
-        wrap_due: true,
-    });
-    let anchors = [(2, 30), (13, 0), (21, 59)];
+    let at = |row, col, wrap_due| Some(CursorAt { row, col, wrap_due });
+    let marks = Marks {
+        cursor: at(1, 59, true),
+        saved: at(0, 30, false),
+        anchors: &[(2, 30), (13, 0), (21, 59)],
+    };
     for (cols, rows, capacity) in (0..80).map(|n| {
         let (cols, rows) = ([1, 4, 25, 59, 150][n % 5], [1, 2, 5, 30][n / 5 % 4]);
         (cols, rows, [0, 1, 20, 50][n / 20])
@@ -45,8 +45,8 @@ fn test_reflow_builds_only_the_rows_that_stay() {
         small.set_scrollback_capacity(capacity);
         let mut large = small.clone();
         large.set_scrollback_capacity(if capacity == 0 { 0 } else { 5000 });
-        let moved = small.resize_with_cursor_and_anchors(cols, rows, cursor, &anchors);
-        let expected = large.resize_with_cursor_and_anchors(cols, rows, cursor, &anchors);
+        let moved = small.resize_with_marks(cols, rows, marks);
+        let expected = large.resize_with_marks(cols, rows, marks);
         large.set_scrollback_capacity(capacity);
         assert_eq!(moved, expected, "{cols}x{rows}, {capacity}");
         assert_eq!(format!("{small:?}"), format!("{large:?}"));
