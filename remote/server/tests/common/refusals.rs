@@ -104,6 +104,7 @@ fn a_viewer_is_not_told_the_writers_place() {
     let (mut w, mut v) = (Peer::new(&f), Peer::new(&f));
     let writer = w.ok(1, "session.attach", json!({"name":"one","size":SIZE}));
     let seen = v.ok(1, "session.view", json!({"name":"one","sessionId":id}));
+    w.event(1, "session.ready");
     frame(&mut w.s, 1, 3, &[24, 0, 90, 0, 0, 0, 0, 0]);
     let again = v.event(1, "session.restore");
     let row = v.ok(0, "session.info", json!({"name":"one"}));
@@ -193,6 +194,7 @@ fn a_terminal_without_a_mode_in_use_is_refused_before_anything_changes() {
     let id = p.ok(0, "session.info", json!({"name":"one"}))["sessionId"].take();
     let named = json!({"rows":24,"columns":80});
     writer.ok(1, "session.attach", json!({"name":"one","size":named}));
+    writer.event(1, "session.ready");
     writer.output(1, "up");
     // Even a takeover: the writer has to survive a refusal.
     let mut params = json!({"name":"one","sessionId":id,"takeover":true,
