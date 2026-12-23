@@ -14,6 +14,7 @@ use std::{
     fs, io,
     net::Shutdown,
     os::unix::net::{UnixListener, UnixStream},
+    path::Path,
     sync::mpsc::{self, SyncSender},
     sync::{Arc, Mutex},
     thread,
@@ -54,8 +55,6 @@ fn needs(feature: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
-
-static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub struct Connection {
     pub streams: HashMap<u32, Stream>,
@@ -259,7 +258,7 @@ fn serve(mut socket: UnixStream) -> Result<()> {
         .map_err(error)?;
     let (tx, rx) = mpsc::sync_channel::<Frame>(128);
     let (finish, finished) = mpsc::channel();
-    thread::spawn(move || {
+    let writer = thread::spawn(move || {
         for frame in rx {
             if frame.write(&mut out).is_err() {
                 break;
@@ -288,12 +287,18 @@ fn serve(mut socket: UnixStream) -> Result<()> {
             && v["id"].is_u64()
             && v["method"] == "server.stop"
         {
-            Frame::reply(0, &v["id"], Ok(json!({"stopping":true})))
-                .write(&mut socket)
-                .map_err(error)?;
-            STOP.store(true, std::sync::atomic::Ordering::Release);
-            let _ = tako_client::local::connect(false);
-            return Ok(());
+            // Another broker may be started as soon as this is answered, so the
+            // socket goes first. If it cannot, this broker ends all the same.
+            // The lock goes with the process: until then other connections can
+            // still write.
+            if let Ok(dir) = rt::directory() {
+                let _ = fs::remove_file(dir.join("broker.sock"));
+            }
+            let _ = connection.send(Frame::reply(0, &v["id"], Ok(json!({"stopping":true}))));
+            // This client gets all its answers before the process ends.
+            drop(connection);
+            let _ = writer.join();
+            std::process::exit(0);
         }
         if let Err(failure) = connection.process(frame) {
             // Whoever offered features hears why the connection closes.
@@ -307,10 +312,22 @@ fn serve(mut socket: UnixStream) -> Result<()> {
     Ok(())
 }
 
+/// Whether a broker listens there. While that one has no free file, it can take
+/// for ever on Linux to connect.
+fn is_served(path: &Path) -> bool {
+    let (tx, rx) = mpsc::channel();
+    let path = path.to_owned();
+    thread::spawn(move || tx.send(UnixStream::connect(path).is_ok()));
+    rx.recv_timeout(Duration::from_secs(1)).unwrap_or(true)
+}
+
 pub fn run() -> Result<()> {
     let dir = rt::directory()?;
-    let _guard = rt::lock(&dir.join("broker.lock"))?;
     let path = dir.join("broker.sock");
+    // A broker that has been stopped removes its socket and ends a little later.
+    let until = Instant::now() + Duration::from_secs(5);
+    let is_used = || is_served(&path) || Instant::now() >= until;
+    let _guard = rt::lock_unless(&dir.join("broker.lock"), is_used)?;
     if path.exists() {
         fs::remove_file(&path).map_err(error)?;
     }
@@ -324,14 +341,10 @@ pub fn run() -> Result<()> {
     });
     for s in listener.incoming() {
         let s = s.map_err(error)?;
-        if STOP.load(std::sync::atomic::Ordering::Acquire) {
-            break;
-        }
         thread::spawn(move || {
             let _ = serve(s);
         });
     }
-    fs::remove_file(path).map_err(error)?;
     Ok(())
 }
 

@@ -16,11 +16,17 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 const LABEL: &[u8] = b"tako=remote";
 pub use super::session_io::{answer, expect, put, read, socket, write};
 pub use tako_protocol::local::directory;
 pub fn lock(path: &Path) -> Result<File> {
+    lock_unless(path, || true)
+}
+
+/// Waits while another process has the lock, until `gives_up` says so.
+pub fn lock_unless(path: &Path, gives_up: impl Fn() -> bool) -> Result<File> {
     let f = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -29,8 +35,11 @@ pub fn lock(path: &Path) -> Result<File> {
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
         .map_err(error)?;
-    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err("already in use".into());
+    while unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if gives_up() {
+            return Err("already in use".into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
     Ok(f)
 }

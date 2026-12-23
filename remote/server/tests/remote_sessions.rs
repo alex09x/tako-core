@@ -50,6 +50,9 @@ mod metadata;
 #[path = "common/chaos.rs"]
 mod chaos;
 
+#[path = "common/restart.rs"]
+mod restart;
+
 impl Fixture {
     fn new() -> Self {
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

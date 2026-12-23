@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 static HOST: std::sync::OnceLock<()> = std::sync::OnceLock::new();
@@ -63,12 +63,17 @@ pub fn connect(start: bool) -> Result<UnixStream> {
             Ok(())
         });
     }
-    cmd.spawn().map_err(error)?;
-    for _ in 0..100 {
+    let mut broker = cmd.spawn().map_err(error)?;
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
         thread::sleep(Duration::from_millis(20));
+        // It also ends if there is another broker, which answers then.
+        let has_ended = broker.try_wait().map_err(error)?.is_some();
         if let Ok(s) = UnixStream::connect(&path) {
             return Ok(s);
         }
+        if has_ended || Instant::now() >= until {
+            return Err("broker startup failed".into());
+        }
     }
-    Err("broker startup failed".into())
 }

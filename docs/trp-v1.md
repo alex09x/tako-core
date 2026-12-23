@@ -179,7 +179,7 @@ strings in `argv`, with the executable first. No shell quoting is applied.
 | `session.signal` | `name` and signal fields below | `{"queued":true}` or `{"queued":false}` |
 | `session.close` | `name` | `{"closed":"NAME"}`. Ends the managed session by name |
 | `session.closeAll` | `sessions`, a nonempty array of confirmed `{name,pid,created}` records on stream 0 | `{"closed":N}` once all confirmed identities are gone |
-| `server.stop` | `{}` on a separate idle control connection | `{"stopping":true}`. Disconnects broker clients. PTYs live separately |
+| `server.stop` | `{}` on a separate idle control connection | `{"stopping":true}`, when another broker can be started. Disconnects broker clients. PTYs live separately |
 
 A session record has string `name`, integer `pid`, integer `created` (Unix
 seconds), integer `clients`, string `cwd` and an object `signal`. Treat cwd as
