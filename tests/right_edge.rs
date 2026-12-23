@@ -86,3 +86,17 @@ fn a_wide_character_without_room_changes_nothing() {
         assert_eq!(marked.plain_string(), shown, "{setup:?}");
     }
 }
+
+/// Behind the right margin the edge of the screen counts. A wrap from there
+/// goes to the left margin, and from then on the right margin counts again.
+#[test]
+fn a_wrap_from_behind_the_right_margin_ends_at_that_margin() {
+    for wide in ["\u{4e16}", HEART] {
+        let mut t = terminal(10, "\x1b[?69h\x1b[3;4s\x1b[1;10H");
+        t.feed(wide.as_bytes());
+        assert_eq!((t.cursor(), t.pending_wrap()), ((1, 3), true), "{wide:?}");
+        t.feed(b"x");
+        assert_eq!(t.cursor(), (2, 3), "{wide:?}");
+        assert_eq!(t.plain_string().trim_start(), format!("{wide}\n  x"));
+    }
+}

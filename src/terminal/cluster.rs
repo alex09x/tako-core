@@ -87,7 +87,7 @@ impl Terminal {
             return;
         }
         let (left, right) = self.h_margins();
-        let right_bound = if col <= right { right } else { cols - 1 };
+        let mut right_bound = if col <= right { right } else { cols - 1 };
         let (mut row, mut col) = (row, col);
         if col >= right_bound {
             if !self.modes.autowrap || right_bound < left + 1 {
@@ -113,6 +113,7 @@ impl Terminal {
             if right_bound + 1 == cols {
                 self.active_grid_mut().set_line_wrapped(row, true);
             }
+            right_bound = right;
         }
         self.dissolve_wide_pair_at(row, col);
         self.dissolve_wide_pair_at(row, col + 1);

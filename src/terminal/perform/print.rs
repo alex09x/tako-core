@@ -82,7 +82,7 @@ impl Terminal {
         };
 
         let (hl, hr) = self.h_margins();
-        let right_bound = if self.cursor.col <= hr { hr } else { cols - 1 };
+        let mut right_bound = if self.cursor.col <= hr { hr } else { cols - 1 };
         let left_home = hl;
         let has_room = !wide || self.cursor.col < right_bound;
         if !has_room && !self.modes.autowrap && right_bound > left_home {
@@ -127,6 +127,7 @@ impl Terminal {
             if right_bound + 1 == cols {
                 self.active_grid_mut().set_line_wrapped(dest_row, true);
             }
+            right_bound = hr;
         }
 
         let row = self.cursor.row;
