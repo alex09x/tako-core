@@ -72,6 +72,36 @@ fn second_attach_cannot_steal_the_active_stream() {
     assert_eq!(Frame::read(&mut peer).unwrap().stream, 2);
 }
 
+/// The server ends the session's stream, and the client can ask for more.
+#[test]
+fn a_session_can_be_left_before_the_answer() {
+    let (stream, mut peer) = UnixStream::pair().unwrap();
+    let limit = Some(Duration::from_secs(1));
+    peer.set_read_timeout(limit).unwrap();
+    let mut c = Client::over(stream, None);
+    let n = c.ask("session.attach", json!({"name":"a"})).unwrap();
+    let left = c.answer_or_leave("session.attach", n, |_, _| Ok(Pause::Left));
+    assert_eq!(left, Ok(None));
+    for kind in [JSON, END] {
+        let frame = Frame::read(&mut peer).unwrap();
+        assert_eq!((frame.kind, frame.stream), (kind, 1));
+    }
+    // It was attached by then.
+    for frame in [
+        Frame::reply(1, &json!(1), Ok(json!({"attached":"a"}))),
+        Frame::packet(1, OUTPUT, b"late"),
+        Frame::packet(1, END, &[]),
+        Frame::reply(0, &json!(2), Ok(json!(["a"]))),
+        Frame::reply(2, &json!(3), Ok(json!({"attached":"a"}))),
+        Frame::packet(2, OUTPUT, b"new"),
+    ] {
+        frame.write(&mut peer).unwrap();
+    }
+    assert_eq!(c.list(), Ok(json!(["a"])));
+    c.call("session.attach", json!({"name":"a"})).unwrap();
+    assert_eq!(c.output().unwrap(), b"new");
+}
+
 #[test]
 fn a_notification_before_a_reply_is_kept_not_taken_for_it() {
     let (stream, mut peer) = UnixStream::pair().unwrap();

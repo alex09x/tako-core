@@ -14,12 +14,18 @@ use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::time::Instant;
 
+/// The reason of an ssh that is quiet from the start.
 fn said(text: &[u8]) -> Option<String> {
     let (source, mut ssh) = UnixStream::pair().unwrap();
-    let messages = Messages::of(source, io::sink(), true).unwrap();
+    let (mut terminal, out) = UnixStream::pair().unwrap();
+    let messages = Messages::of(source, out, true).unwrap();
     ssh.write_all(text).unwrap();
     drop(ssh);
-    messages.reason()
+    let reason = messages.reason();
+    let mut printed = Vec::new();
+    terminal.read_to_end(&mut printed).unwrap();
+    assert_eq!(printed, b"");
+    reason
 }
 
 #[test]
@@ -53,19 +59,44 @@ fn a_text_is_printed_once() {
     assert_eq!(rest, b"");
 }
 
+/// Takes nothing until it may go on.
+struct Stopped(mpsc::Receiver<()>);
+
+impl Write for Stopped {
+    fn write(&mut self, part: &[u8]) -> io::Result<usize> {
+        let _ = self.0.recv();
+        Ok(part.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A text that has begun is printed before the session is shown.
+#[test]
+fn nothing_is_printed_into_a_session() {
+    let (go, stopped) = mpsc::channel();
+    let messages = Messages::of(&b"a warning\r\n"[..], Stopped(stopped), false).unwrap();
+    while messages.text().kept.is_empty() {
+        std::thread::yield_now();
+    }
+    // It is on its way to a file or to another terminal.
+    messages.next(false);
+    let own = messages.clone();
+    let (done, shown) = mpsc::channel();
+    std::thread::spawn(move || {
+        own.next(true);
+        done.send(()).unwrap();
+    });
+    assert!(shown.recv_timeout(REST / 5).is_err());
+    drop(go);
+    shown.recv_timeout(REST * 10).unwrap();
+    assert!(messages.quiet());
+}
+
 /// Nobody reads what is printed, and the client goes on.
 #[test]
 fn a_terminal_that_is_stopped_stops_nothing_else() {
-    struct Stopped(mpsc::Receiver<()>);
-    impl Write for Stopped {
-        fn write(&mut self, part: &[u8]) -> io::Result<usize> {
-            let _ = self.0.recv();
-            Ok(part.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
     let (go, stopped) = mpsc::channel();
     let messages = Messages::of(&b"the end\r\n"[..], Stopped(stopped), false).unwrap();
     let own = messages.clone();

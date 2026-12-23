@@ -50,11 +50,77 @@ fn frames_are_bounded_and_binary_safe() {
     for i in 0..buffer.len() {
         assert!(Frame::read(&mut &buffer[..i]).is_err())
     }
-    buffer[8] = 1;
-    assert!(Frame::read(&mut buffer.as_slice()).is_err());
     assert!(!valid_size(&[0; 8]));
     assert!(!valid_size(&[255; 8]));
     assert!(valid_size(&[24, 0, 80, 0, 0, 0, 0, 0]));
+}
+
+/// Another protocol, an unknown kind or too much data is refused before any of
+/// the data is read.
+#[test]
+fn a_header_is_checked_at_once() {
+    let read = |start: &[u8; 4], length: usize| {
+        let mut header = start.to_vec();
+        header.extend(7_u32.to_be_bytes());
+        header.extend((length as u32).to_be_bytes());
+        let frame = Partial::default().read(&mut header.as_slice());
+        frame.map(|frame| frame.is_none()).map_err(|e| e.kind())
+    };
+    assert_eq!(read(b"TR1\x04", LIMIT), Ok(true));
+    for (start, length) in [(b"TR2\x04", 0), (b"TR1\x05", 0), (b"TR1\x04", LIMIT + 1)] {
+        assert_eq!(read(start, length), Err(io::ErrorKind::InvalidData));
+    }
+}
+
+/// Each read takes what is there, and nothing of the next frame.
+#[test]
+fn a_frame_can_come_in_parts() {
+    struct Parts<'a>(&'a [u8], usize, bool);
+    impl Read for Parts<'_> {
+        fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+            // A signal comes before each of them.
+            self.2 = !self.2;
+            if self.2 {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let count = to.len().min(self.1);
+            self.0.read(&mut to[..count])
+        }
+    }
+    let frames = [
+        Frame::json(0, json!({"a":1})),
+        Frame::packet(3, END, &[]),
+        Frame::packet(0x01020304, OUTPUT, &[7; 20_000]),
+        Frame::packet(3, RESIZE, b"12345678"),
+    ];
+    let mut all = Vec::new();
+    for frame in &frames {
+        frame.write(&mut all).unwrap();
+    }
+    for size in [1, 5, 11, 12, 13, all.len()] {
+        let mut parts = Parts(&all, size, false);
+        let mut partial = Partial::default();
+        let mut left = all.len();
+        for frame in &frames {
+            let (whole, mut reads) = (12 + frame.data.len(), 0);
+            let next = loop {
+                reads += 1;
+                if let Some(next) = partial.read(&mut parts).unwrap() {
+                    break next;
+                }
+            };
+            assert_eq!(next.stream, frame.stream);
+            assert_eq!(next.kind, frame.kind);
+            assert_eq!(next.data, frame.data);
+            left -= whole;
+            assert_eq!(parts.0.len(), left);
+            let once = |part: usize| part.div_ceil(size);
+            assert_eq!(reads, 2 * (once(12) + once(frame.data.len())));
+        }
+        assert!(partial.read(&mut parts).unwrap().is_none());
+        let end = partial.read(&mut parts).err().unwrap();
+        assert_eq!(end.kind(), io::ErrorKind::UnexpectedEof);
+    }
 }
 
 #[test]

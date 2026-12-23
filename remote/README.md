@@ -34,11 +34,15 @@ tako remote create HOST NAME --retain 3600,screen -- make test
 
 `--reconnect` waits 1, 2, 4, 8 and 16 seconds between tries. After a short
 break the screen continues where it stopped. After three seconds a line below
-the picture says that the connection is lost. Ctrl+\ or Ctrl+C gives up at any
-time. ssh cannot ask for a password in these tries, so a login that needs one
-ends them. Keys that had not reached the program are reported at the end; add
-`--resend` to have them typed again. A session or host with an older version
-gets the plain attach.
+the picture says that the connection is lost. ssh cannot ask for a password in
+these tries, so a login that needs one ends them. Keys that had not reached the
+program are reported at the end; add `--resend` to have them typed again. A
+session or host with an older version gets the plain attach.
+
+Ctrl+\ leaves at any time, also while a connection is stuck. As long as there is
+no connection, Ctrl+C gives up, too, and other keys are dropped. After that all
+other keys are for the program. What you type before the session is ready is sent
+when it is.
 
 While a session is shown, messages of ssh do not get into the picture. If the
 connection fails for good, the last one is part of the error.

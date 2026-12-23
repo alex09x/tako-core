@@ -18,6 +18,11 @@ fn shape(columns: u8, changes: usize) -> Shape {
     }
 }
 
+fn begin(p: &mut Place, reply: &Value, resend: bool) -> Start {
+    p.connect(resend);
+    p.begin(reply)
+}
+
 /// A place that has shown everything up to 110 and typed five bytes, three
 /// of them accepted.
 fn typing() -> Place {
@@ -25,9 +30,9 @@ fn typing() -> Place {
     assert!(!p.look(shape(80, 0), false));
     let first = reply("full", "1", false, "40");
     // Until something was drawn there is nothing to throw away.
-    assert_eq!(p.begin(&first, true), Start::Clear);
-    assert_eq!(p.begin(&first, true), Start::Clear);
-    assert!(p.again().is_empty() && !p.ready);
+    assert_eq!(begin(&mut p, &first, true), Start::Clear);
+    assert_eq!(begin(&mut p, &first, true), Start::Clear);
+    assert!(p.due().is_empty() && !p.ready);
     p.drawn = true;
     p.shown(5000);
     p.start(&json!({"offset":"100"}));
@@ -50,7 +55,7 @@ fn a_delta_continues_the_screen_and_a_full_restore_replaces_it() {
     let mut p = typing();
     assert_eq!(p.resume(), json!({"epoch":"1","outputOffset":"110"}));
     assert_eq!(
-        p.begin(&reply("delta", "2", true, "43"), false),
+        begin(&mut p, &reply("delta", "2", true, "43"), false),
         Start::Keep
     );
     // Lost again halfway through the missed output: still exact.
@@ -58,7 +63,7 @@ fn a_delta_continues_the_screen_and_a_full_restore_replaces_it() {
     assert_eq!(p.resume(), json!({"epoch":"2","outputOffset":"117"}));
     // Lost halfway through a full screen: what is there cannot be continued.
     assert_eq!(
-        p.begin(&reply("full", "3", true, "43"), false),
+        begin(&mut p, &reply("full", "3", true, "43"), false),
         Start::Reset
     );
     p.shown(7);
@@ -87,7 +92,7 @@ fn a_terminal_that_changed_its_size_asks_for_a_whole_screen() {
         p.typed(b"f");
         p.accept(&json!({"offset":"46"}));
         assert!(!p.look(now, false) && p.resume() == whole, "{now:?}");
-        p.begin(&reply("full", "1", true, "46"), false);
+        begin(&mut p, &reply("full", "1", true, "46"), false);
         p.start(&json!({"offset":"110"}));
         assert!(!p.look(now, true) && p.resume() == exact, "{now:?}");
     }
@@ -97,21 +102,66 @@ fn a_terminal_that_changed_its_size_asks_for_a_whole_screen() {
 fn only_input_the_program_did_not_get_is_typed_again() {
     // One more byte went in before the connection broke.
     let mut p = typing();
-    p.begin(&reply("delta", "2", true, "44"), true);
-    assert_eq!(p.again(), b"e");
+    begin(&mut p, &reply("delta", "2", true, "44"), true);
+    assert_eq!(p.due(), b"e");
     // Lost before it could be sent: still to be typed, still once.
-    p.begin(&reply("delta", "3", true, "44"), true);
-    assert_eq!((p.again(), p.dropped), (b"e".to_vec(), 0));
+    begin(&mut p, &reply("delta", "3", true, "44"), true);
+    assert_eq!((p.due(), p.dropped), (b"e".to_vec(), 0));
     p.accept(&json!({"offset":"45"}));
-    assert!(p.again().is_empty());
+    assert!(p.due().is_empty());
 
     let mut p = typing();
-    p.begin(&reply("delta", "2", true, "44"), false);
-    assert_eq!((p.again(), p.dropped), (vec![], 1));
+    begin(&mut p, &reply("delta", "2", true, "44"), false);
+    assert_eq!((p.due(), p.dropped), (vec![], 1));
     // Somebody else typed meanwhile: their offsets say nothing about ours.
     let mut p = typing();
-    p.begin(&reply("full", "9", false, "45"), true);
-    assert_eq!((p.again(), p.dropped), (vec![], 2));
+    begin(&mut p, &reply("full", "9", false, "45"), true);
+    assert_eq!((p.due(), p.dropped), (vec![], 2));
+}
+
+#[test]
+fn what_is_typed_too_early_is_due_at_the_start() {
+    let first = reply("full", "1", false, "0");
+    for (mut p, most, reported) in [
+        (Place::new(&json!("id"), &json!({"inputWindow":8})), 8, true),
+        // A session that does not report what it has accepted.
+        (Place::default(), MOST_EARLY, false),
+    ] {
+        assert_eq!(p.room(), most);
+        p.connect(false);
+        p.typed(b"ear");
+        p.begin(&first);
+        p.typed(b"ly");
+        assert_eq!(p.room(), most - 5);
+        p.start(&json!({"offset":"0"}));
+        assert_eq!(p.due(), b"early");
+        assert_eq!(p.due().is_empty(), !reported);
+        p.typed(b"now");
+        assert_eq!(p.room(), if reported { 0 } else { usize::MAX });
+    }
+}
+
+/// Nobody can have got it, whoever has typed into the session since.
+#[test]
+fn what_was_never_sent_goes_to_the_next_connection_or_is_lost() {
+    for (resend, same) in [(true, true), (true, false), (false, true)] {
+        let mut p = typing();
+        p.connect(resend);
+        // The two bytes that were sent count only if they will be again.
+        assert_eq!(p.room(), if resend { 6 } else { 8 });
+        p.typed(b"fg");
+        p.connect(resend);
+        p.typed(b"h");
+        p.begin(&reply("full", "2", same, "43"));
+        let (due, lost) = match (resend, same) {
+            (true, true) => (&b"defgh"[..], 0),
+            (true, false) => (&b"fgh"[..], 2),
+            (false, _) => (&b"h"[..], 4),
+        };
+        p.start(&json!({"offset":"110"}));
+        assert_eq!((&p.due()[..], p.dropped), (due, lost));
+        assert_eq!(p.room(), 8 - due.len());
+    }
 }
 
 #[test]
@@ -125,8 +175,8 @@ fn unaccepted_input_stays_within_the_window() {
     // An older session reports nothing, so nothing is held.
     let mut old = Place::new(&Value::Null, &json!({"inputWindow":8}));
     let plain = json!({"attached":"x","ready":false});
-    assert_eq!(old.begin(&plain, false), Start::Keep);
+    assert_eq!(begin(&mut old, &plain, false), Start::Keep);
     assert!(old.ready && !old.known());
     old.typed(&[0; 100]);
-    assert!(old.again().is_empty() && old.room() > 1 << 30);
+    assert!(old.due().is_empty() && old.room() > 1 << 30);
 }

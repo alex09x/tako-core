@@ -100,7 +100,10 @@ pub fn client(desk: &Fixture, f: &Fixture, args: &str, text: &str) -> (Peer, imp
     // Read here, or `resize` takes it for the answer to its own input.
     p.event(1, "session.accepted");
     p.output(1, text);
-    let pid: i32 = fs::read_to_string(pid).unwrap().trim().parse().unwrap();
+    // The text may come from what runs before the client.
+    let read = || fs::read_to_string(&pid).unwrap_or_default();
+    wait("the client", || read().ends_with('\n'));
+    let pid: i32 = read().trim().parse().unwrap();
     // SAFETY: a signal to the client this test has started.
     let client = move |signal| assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
     (p, client)

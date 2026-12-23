@@ -14,7 +14,7 @@ use super::client::Client;
 use super::leave::tell;
 use super::resume::Place;
 use super::terminal::{Pause, pause};
-use super::wire::{Result, error};
+use super::wire::Result;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -53,21 +53,17 @@ impl Retry {
             self.word = Some(Instant::now() + PATIENCE);
         }
         self.count += 1;
-        if let Pause::Left = self.pause(place, None, Duration::from_secs(seconds))? {
+        let until = Instant::now() + Duration::from_secs(seconds);
+        if let Pause::Left = self.pause(place, None, until)? {
             return Ok(None);
         }
-        let next = match open() {
+        let mut next = match open() {
             Ok(next) => next,
             Err(e) => return Ok(Some(Err(e))),
         };
-        // A server that is away can take as long as any other answer.
-        let limit = next.stream.read_timeout().map_err(error)?;
-        let end = self.pause(place, Some(&next.stream), limit.unwrap_or_default())?;
-        Ok(match end {
-            Pause::Ready => Some(next.welcome()),
-            Pause::Over => Some(Err(next.unanswered())),
-            Pause::Left => None,
-        })
+        let wait = |stream: &UnixStream, until| self.pause(place, Some(stream), until);
+        let hello = next.answer_or_leave("hello", 0, wait).transpose();
+        Ok(hello.map(|hello| next.welcome(hello)))
     }
 
     /// Tells the user of the lost connection when it is time to.
@@ -75,18 +71,17 @@ impl Retry {
         &mut self,
         place: &mut Place,
         ready: Option<&UnixStream>,
-        time: Duration,
+        until: Instant,
     ) -> Result<Pause> {
-        let until = Instant::now() + time;
         if let Some(word) = self.word.filter(|word| *word < until) {
-            let end = pause(ready, word)?;
+            let end = pause(ready, word, None)?;
             if !matches!(end, Pause::Over) {
                 return Ok(end);
             }
             self.word = None;
             tell(place, LOST)?;
         }
-        pause(ready, until)
+        pause(ready, until, None)
     }
 }
 

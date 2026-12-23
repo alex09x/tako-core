@@ -5,7 +5,7 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
-use super::keys::{BACKSLASH, C, ctrl};
+use super::keys::{BACKSLASH, C, is_ctrl};
 use super::wire::{Result, error, valid_size};
 use std::io::{self, IsTerminal};
 use std::os::{fd::AsRawFd, unix::net::UnixStream};
@@ -124,11 +124,63 @@ impl Drop for Raw {
     }
 }
 
-pub(crate) fn pollin(fd: i32) -> libc::pollfd {
-    libc::pollfd {
+/// Waits until there is something to read from one of two descriptors, -1 being
+/// none, or until `time` milliseconds are over. A signal ends it, too.
+pub(crate) fn readable(fds: [i32; 2], time: i32) -> Result<[bool; 2]> {
+    let mut poll = fds.map(|fd| libc::pollfd {
         fd,
         events: libc::POLLIN,
         revents: 0,
+    });
+    // SAFETY: two initialized descriptors.
+    let count = unsafe { libc::poll(poll.as_mut_ptr(), 2, time) };
+    #[cfg(target_os = "macos")]
+    if poll[0].revents & libc::POLLNVAL != 0 {
+        return select(fds, time);
+    }
+    checked(count)?;
+    Ok(poll.map(|fd| count > 0 && fd.revents != 0))
+}
+
+/// macOS cannot poll the keyboard if it was opened as `/dev/tty`.
+#[cfg(target_os = "macos")]
+pub(crate) fn select(fds: [i32; 2], time: i32) -> Result<[bool; 2]> {
+    unsafe extern "C" {
+        /// The one that programs in C get. It takes a set of any length.
+        #[link_name = "select$DARWIN_EXTSN"]
+        fn select(
+            count: i32,
+            read: *mut u32,
+            write: *mut u32,
+            failed: *mut u32,
+            time: *mut libc::timeval,
+        ) -> i32;
+    }
+    let mut time = libc::timeval {
+        tv_sec: (time / 1000).into(),
+        tv_usec: time % 1000 * 1000,
+    };
+    // A bit for every descriptor. `fd_set` ends at 1024, and the program
+    // around this client can have more files open.
+    let last = fds[0].max(fds[1]).max(0);
+    let mut set = vec![0_u32; last as usize / 32 + 1];
+    for fd in fds.into_iter().filter(|fd| *fd >= 0) {
+        set[fd as usize / 32] |= 1 << (fd % 32);
+    }
+    let none = std::ptr::null_mut();
+    // SAFETY: the set has a bit for every descriptor up to the last one.
+    let count = unsafe { select(last + 1, set.as_mut_ptr(), none, none, &mut time) };
+    checked(count)?;
+    let has = |fd: i32| set[fd as usize / 32] & 1 << (fd % 32) != 0;
+    Ok(fds.map(|fd| count > 0 && fd >= 0 && has(fd)))
+}
+
+/// A signal is no error.
+fn checked(count: i32) -> Result<()> {
+    let e = io::Error::last_os_error();
+    match count < 0 && e.kind() != io::ErrorKind::Interrupted {
+        true => Err(error(e)),
+        false => Ok(()),
     }
 }
 
@@ -153,10 +205,23 @@ pub(crate) enum Pause {
     Left,
 }
 
+/// Keys for a session that cannot take them yet.
+#[derive(Default)]
+pub(crate) struct Early {
+    pub keys: Vec<u8>,
+    /// Not more than that.
+    pub room: usize,
+}
+
 /// Waits `until` then for something to read from `ready`, if there is any.
-/// Ctrl+\ or Ctrl+C gives up; other keys are dropped, there is no session to
-/// take them.
-pub(crate) fn pause(ready: Option<&UnixStream>, until: Instant) -> Result<Pause> {
+/// Ctrl+\ gives up. Other keys are for the session if there is an `early`
+/// place for them. Without a session they are dropped, and Ctrl+C gives up, too,
+/// also among others.
+pub(crate) fn pause(
+    ready: Option<&UnixStream>,
+    until: Instant,
+    mut early: Option<&mut Early>,
+) -> Result<Pause> {
     let keyboard = if io::stdin().is_terminal() { 0 } else { -1 };
     let ready = ready.map_or(-1, AsRawFd::as_raw_fd);
     loop {
@@ -164,26 +229,24 @@ pub(crate) fn pause(ready: Option<&UnixStream>, until: Instant) -> Result<Pause>
         if left.is_zero() {
             return Ok(Pause::Over);
         }
-        let wait = left.as_millis() as i32 + 1;
-        let mut poll = [pollin(keyboard), pollin(ready)];
-        // SAFETY: two initialized descriptors.
-        if unsafe { libc::poll(poll.as_mut_ptr(), 2, wait) } < 0 {
-            let e = io::Error::last_os_error();
-            if e.kind() != io::ErrorKind::Interrupted {
-                return Err(error(e));
-            }
-            continue;
-        }
-        if poll[0].revents != 0 {
-            let mut keys = [0; 8192];
-            let count = read_keyboard(&mut keys).map_err(error)?;
+        let mut keys = [0; 8192];
+        let room = (early.as_ref()).map_or(keys.len(), |e| e.room.saturating_sub(e.keys.len()));
+        let keys = &mut keys[..room.min(8192)];
+        let listen = if keys.is_empty() { -1 } else { keyboard };
+        let [typed, ready] = readable([listen, ready], left.as_millis() as i32 + 1)?;
+        if typed {
+            let count = read_keyboard(keys).map_err(error)?;
             let keys = &keys[..count];
-            let gives_up = |key| keys.contains(&(key & 0x1f)) || ctrl(key, keys);
-            if count == 0 || gives_up(BACKSLASH) || gives_up(C) {
+            let among = |key| early.is_none() && keys.contains(&(key & 0x1f));
+            let gives_up = |key| is_ctrl(key, keys) || among(key);
+            if count == 0 || gives_up(BACKSLASH) || early.is_none() && gives_up(C) {
                 return Ok(Pause::Left);
             }
+            if let Some(early) = &mut early {
+                early.keys.extend(keys);
+            }
         }
-        if poll[1].revents != 0 {
+        if ready {
             return Ok(Pause::Ready);
         }
     }

@@ -68,6 +68,9 @@ mod leave;
 #[path = "common/lost.rs"]
 mod lost;
 
+#[path = "common/stalled.rs"]
+mod stalled;
+
 impl Fixture {
     fn new() -> Self {
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

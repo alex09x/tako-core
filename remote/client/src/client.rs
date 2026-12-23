@@ -7,12 +7,14 @@
 
 use super::fit::Grid;
 use super::open::Carrier;
+use super::terminal::Pause;
 use super::wire::*;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io;
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Everything a client may ask a newer server to turn on.
 pub const FEATURES: [&str; 10] = [
@@ -62,9 +64,12 @@ impl Default for Callbacks {
 
 pub struct Client {
     pub(crate) stream: UnixStream,
+    partial: Partial,
     pub(crate) carrier: Option<Carrier>,
     id: u64,
     pub(crate) channel: u32,
+    /// The last stream that was left before its answer.
+    left: u32,
     pub(crate) attached: bool,
     pub hello: Value,
     /// The connection failed, as opposed to the server refusing something.
@@ -94,7 +99,7 @@ mod output_tests;
 
 impl Drop for Client {
     fn drop(&mut self) {
-        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        let _ = self.stream.shutdown(Shutdown::Both);
     }
 }
 
@@ -102,9 +107,11 @@ impl Client {
     pub(crate) fn over(stream: UnixStream, carrier: Option<Carrier>) -> Self {
         Self {
             stream,
+            partial: Partial::default(),
             carrier,
             id: 0,
             channel: 0,
+            left: 0,
             attached: false,
             hello: Value::Null,
             lost: false,
@@ -157,8 +164,11 @@ impl Client {
         frame.write(&mut self.stream).map_err(|e| self.broken(e))
     }
 
-    fn receive(&mut self) -> Result<Frame> {
-        Frame::read(&mut self.stream).map_err(|e| self.broken(e))
+    /// Reads once, and returns a frame if it is whole then. What still comes on
+    /// a stream that was left is dropped.
+    fn read(&mut self) -> io::Result<Option<Frame>> {
+        let frame = self.partial.read(&mut self.stream)?;
+        Ok(frame.filter(|frame| frame.stream == 0 || frame.stream > self.left))
     }
 
     /// The connection is of no use any more. The best reason is the one that
@@ -203,28 +213,73 @@ impl Client {
     }
 
     pub(crate) fn answer(&mut self, method: &str, n: u32) -> Result<Value> {
-        let value = loop {
-            let reply = self.receive().map_err(|e| match method {
-                "hello" => e,
-                _ => format!("no reply to {method}, which is not retried: {e}"),
-            })?;
-            if reply.kind != JSON || (reply.stream != n && reply.stream != 0) {
-                return Err("unexpected response".into());
+        loop {
+            if let Some(answer) = self.answered(method, n)? {
+                return Ok(answer);
             }
-            let value: Value = serde_json::from_slice(&reply.data).map_err(error)?;
-            if value["method"].is_string() && value["id"].is_null() {
-                self.notices.push_back(value);
-                continue;
+        }
+    }
+
+    /// The same for a request that the user need not wait for: `wait` looks at
+    /// the keyboard meanwhile. Returns `None` if the user has left.
+    pub(crate) fn answer_or_leave(
+        &mut self,
+        method: &str,
+        n: u32,
+        mut wait: impl FnMut(&UnixStream, Instant) -> Result<Pause>,
+    ) -> Result<Option<Value>> {
+        let limit = self.stream.read_timeout().ok().flatten().or(REPLY_LIMIT);
+        let until = Instant::now() + limit.unwrap_or_default();
+        loop {
+            let answer = match wait(&self.stream, until)? {
+                Pause::Ready => self.answered(method, n)?,
+                Pause::Over => return Err(self.silent(method, io::ErrorKind::TimedOut.into())),
+                Pause::Left => {
+                    if n != 0 {
+                        // The server may be attaching the session. It reads
+                        // this after that.
+                        let _ = self.send(Frame::packet(n, END, &[]));
+                        self.left = n;
+                    }
+                    return Ok(None);
+                }
+            };
+            if answer.is_some() {
+                return Ok(answer);
             }
-            // The answer to a ping sent while the last stream was open.
-            if value["id"].as_u64().is_some_and(|id| id < self.id) {
-                continue;
-            }
-            if reply.stream != n {
-                return Err("unexpected response".into());
-            }
-            break value;
+        }
+    }
+
+    /// There will be no answer to `method`.
+    fn silent(&mut self, method: &str, e: io::Error) -> String {
+        let e = self.broken(e);
+        match method {
+            "hello" => e,
+            _ => format!("no reply to {method}, which is not retried: {e}"),
+        }
+    }
+
+    /// Reads once, and returns the answer if it is there then.
+    fn answered(&mut self, method: &str, n: u32) -> Result<Option<Value>> {
+        let read = self.read();
+        let Some(reply) = read.map_err(|e| self.silent(method, e))? else {
+            return Ok(None);
         };
+        if reply.kind != JSON || (reply.stream != n && reply.stream != 0) {
+            return Err("unexpected response".into());
+        }
+        let value: Value = serde_json::from_slice(&reply.data).map_err(error)?;
+        if value["method"].is_string() && value["id"].is_null() {
+            self.notices.push_back(value);
+            return Ok(None);
+        }
+        // The answer to a ping sent while the last stream was open.
+        if value["id"].as_u64().is_some_and(|id| id < self.id) {
+            return Ok(None);
+        }
+        if reply.stream != n {
+            return Err("unexpected response".into());
+        }
         if value["id"] != self.id || value["jsonrpc"] != "2.0" {
             return Err("response id mismatch".into());
         }
@@ -234,7 +289,7 @@ impl Client {
         }
         let result = value.get("result").cloned().ok_or("missing result")?;
         self.attached = n != 0;
-        Ok(result)
+        Ok(Some(result))
     }
 
     /// Tells the server that the client is there, without waiting: the reply
@@ -254,32 +309,44 @@ impl Client {
 
     /// The next thing the open stream delivers.
     pub fn event(&mut self) -> Result<Event> {
+        loop {
+            if let Some(event) = self.arrived()? {
+                return Ok(event);
+            }
+        }
+    }
+
+    /// Reads once, and returns the next event if it is there then.
+    pub(crate) fn arrived(&mut self) -> Result<Option<Event>> {
         if !self.attached {
             return Err("no active terminal".into());
         }
         if let Some(notice) = self.notices.pop_front() {
-            return Ok(Event::Notice(notice));
+            return Ok(Some(Event::Notice(notice)));
         }
-        let frame = self.receive()?;
+        let read = self.read();
+        let Some(frame) = read.map_err(|e| self.broken(e))? else {
+            return Ok(None);
+        };
         if frame.stream != self.channel && (frame.stream != 0 || frame.kind != JSON) {
             return Err("unexpected stream".into());
         }
-        match frame.kind {
-            OUTPUT => Ok(Event::Output(frame.data)),
-            RESIZE => Ok(Event::Resize),
+        Ok(Some(match frame.kind {
+            OUTPUT => Event::Output(frame.data),
+            RESIZE => Event::Resize,
             JSON => {
                 let message: Value = serde_json::from_slice(&frame.data).map_err(error)?;
                 if message["method"] == "session.signal" && message["jsonrpc"] == "2.0" {
                     (self.callbacks.signal)(&message["params"]);
                 }
-                Ok(Event::Notice(message))
+                Event::Notice(message)
             }
             END => {
                 self.attached = false;
-                Ok(Event::End(frame.data))
+                Event::End(frame.data)
             }
-            _ => Err("unexpected stream response".into()),
-        }
+            _ => return Err("unexpected stream response".into()),
+        }))
     }
 
     pub fn output(&mut self) -> Result<Vec<u8>> {
@@ -303,11 +370,15 @@ impl Client {
             return Ok(notice);
         }
         wait_forever(&self.stream);
-        let frame = self.receive();
+        let frame = loop {
+            if let Some(frame) = self.read().transpose() {
+                break frame;
+            }
+        };
         // The next call has to notice a dead connection again. macOS refuses
         // this on a closed one, which every later read reports by itself.
         let _ = self.stream.set_read_timeout(REPLY_LIMIT);
-        let frame = frame?;
+        let frame = frame.map_err(|e| self.broken(e))?;
         if frame.stream != 0 || frame.kind != JSON {
             return Err("unexpected stream".into());
         }

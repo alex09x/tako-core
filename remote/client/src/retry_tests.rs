@@ -12,6 +12,7 @@ use super::*;
 use crate::wire::{Frame, VERSION};
 use serde_json::json;
 use std::io::Write;
+use std::result::Result;
 
 #[test]
 fn the_last_failure_ends_the_tries() {
@@ -45,39 +46,54 @@ fn the_last_failure_ends_the_tries() {
 fn a_server_answers_or_does_not() {
     let answer = |version| {
         let hello = json!({"version":version,"enabled":["attach.ready"]});
-        Frame::reply(0, &json!(0), Ok(hello))
+        let mut bytes = Vec::new();
+        let frame = Frame::reply(0, &json!(0), Ok(hello));
+        frame.write(&mut bytes).unwrap();
+        bytes
     };
+    let part = |count| answer(VERSION)[..count].to_vec();
+    let mut refusal = Vec::new();
+    let error = json!({"jsonrpc":"2.0","id":0,"error":{"message":"no such version"}});
+    Frame::json(0, error).write(&mut refusal).unwrap();
     let silent = "cannot reach the server: the server does not answer";
     let gone = "cannot reach the server: the server hung up";
-    for (frame, open, end) in [
-        (Some(answer(VERSION)), true, Ok(true)),
-        (
-            Some(answer(VERSION + 1)),
-            true,
-            Err("unsupported TRP version"),
-        ),
-        (None, true, Err(silent)),
-        (None, false, Err(gone)),
-    ] {
-        let (stream, mut server) = UnixStream::pair().unwrap();
-        let limit = Duration::from_millis(500);
-        stream.set_read_timeout(Some(limit)).unwrap();
-        if let Some(frame) = frame {
-            frame.write(&mut server).unwrap();
+    let other = "unsupported TRP version";
+    std::thread::scope(|all| {
+        for (bytes, open, end) in [
+            (answer(VERSION), true, Ok(true)),
+            (answer(VERSION + 1), true, Err(other)),
+            (refusal, true, Err("no such version")),
+            (vec![], true, Err(silent)),
+            (vec![], false, Err(gone)),
+            // It has stopped in the middle.
+            (part(5), true, Err(silent)),
+            (part(12), true, Err(silent)),
+            (part(40), true, Err(silent)),
+            (part(40), false, Err(gone)),
+        ] {
+            all.spawn(move || answers(&bytes, open, end));
         }
-        server.flush().unwrap();
-        let server = open.then_some(server);
-        let (mut place, mut opened) = (Place::default(), None);
-        let next = Retry::default().next(&mut place, "first".into(), || {
-            opened = Some(Instant::now());
-            Ok(Client::over(stream, None))
-        });
-        let took = opened.unwrap().elapsed();
-        let next = next.unwrap().unwrap();
-        let next = next.map(|client| client.enabled("attach.ready"));
-        assert_eq!(next, end.map_err(str::to_owned));
-        assert_eq!(took >= limit, end == Err(silent), "{end:?}: {took:?}");
-        assert!(took < limit * 2, "{end:?}: {took:?}");
-        drop(server);
-    }
+    });
+}
+
+/// A server sends `bytes`, and stays or goes. This is the `end` of the try.
+fn answers(bytes: &[u8], stays: bool, end: Result<bool, &str>) {
+    let (stream, mut server) = UnixStream::pair().unwrap();
+    let limit = Duration::from_millis(500);
+    stream.set_read_timeout(Some(limit)).unwrap();
+    server.write_all(bytes).unwrap();
+    let server = stays.then_some(server);
+    let (mut place, mut opened) = (Place::default(), None);
+    let next = Retry::default().next(&mut place, "first".into(), || {
+        opened = Some(Instant::now());
+        Ok(Client::over(stream, None))
+    });
+    let took = opened.unwrap().elapsed();
+    let next = next.unwrap().unwrap();
+    let next = next.map(|client| client.enabled("attach.ready"));
+    assert_eq!(next, end.map_err(str::to_owned));
+    let silent = stays && end.is_err_and(|e| e.ends_with("does not answer"));
+    assert_eq!(took >= limit, silent, "{end:?}: {took:?}");
+    assert!(took < limit * 2, "{end:?}: {took:?}");
+    drop(server);
 }

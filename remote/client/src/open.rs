@@ -12,7 +12,7 @@
 use super::client::{Client, FEATURES, REPLY_LIMIT};
 use super::messages::Messages;
 use super::{local, ssh, wire::*};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::io::{self, IsTerminal};
 use std::os::{fd::OwnedFd, unix::net::UnixStream};
 use std::process::{Child, Command, Stdio};
@@ -71,12 +71,14 @@ impl Client {
     /// Offers `features`; `enabled` tells which of them the server turned
     /// on. Offering none is the original exchange, byte for byte.
     pub fn open_with(host: Option<&str>, start: bool, features: &[&str]) -> Result<Self> {
-        Self::begin(host, start, features, false)?.welcome()
+        let mut c = Self::begin(host, start, features, false)?;
+        let hello = c.answer("hello", 0);
+        c.welcome(hello)
     }
 
     /// Comes back to a server while the terminal still shows its session. The
-    /// user cannot be asked for a password there. Returns at once: there is
-    /// something to read as soon as the server is ready for `welcome`.
+    /// user cannot be asked for a password there. Returns at once, before the
+    /// server has answered `hello`.
     pub(crate) fn again(host: Option<&str>) -> Result<Self> {
         Self::begin(host, true, &FEATURES, true)
     }
@@ -99,31 +101,20 @@ impl Client {
         if !features.is_empty() {
             offer["features"] = json!(features);
         }
-        // If it cannot be sent there is no answer either.
-        let _ = c.ask("hello", offer);
+        c.ask("hello", offer).map_err(unreachable)?;
         Ok(c)
     }
 
-    /// Reads the answer to `hello`.
-    pub(crate) fn welcome(mut self) -> Result<Self> {
-        self.hello = self.answer("hello", 0).map_err(|e| self.unreachable(e))?;
+    /// Takes over the answer to `hello`.
+    pub(crate) fn welcome(mut self, hello: Result<Value>) -> Result<Self> {
+        self.hello = hello.map_err(|e| match self.lost {
+            true => unreachable(e),
+            false => e,
+        })?;
         if self.hello["version"] != VERSION {
             return Err("unsupported TRP version".into());
         }
         Ok(self)
-    }
-
-    /// Nobody waits for the answer to `hello` any longer.
-    pub(crate) fn unanswered(mut self) -> String {
-        let e = self.broken(io::ErrorKind::TimedOut.into());
-        self.unreachable(e)
-    }
-
-    fn unreachable(&self, e: String) -> String {
-        match self.lost {
-            true => format!("cannot reach the server: {e}"),
-            false => e,
-        }
     }
 
     /// The terminal `shows` a session from now on, or no longer.
@@ -132,6 +123,10 @@ impl Client {
             carrier.messages.next(shows && carrier.one_terminal);
         }
     }
+}
+
+fn unreachable(e: String) -> String {
+    format!("cannot reach the server: {e}")
 }
 
 #[cfg(test)]

@@ -29,8 +29,16 @@ struct Text {
     over: bool,
 }
 
+#[derive(Default)]
+struct Shared {
+    text: Mutex<Text>,
+    more: Condvar,
+    /// Held while something is printed.
+    printing: Mutex<()>,
+}
+
 #[derive(Clone)]
-pub(crate) struct Messages(Arc<(Mutex<Text>, Condvar)>);
+pub(crate) struct Messages(Arc<Shared>);
 
 impl Messages {
     /// Takes everything that comes from `source`, and copies it to `out` unless
@@ -50,22 +58,28 @@ impl Messages {
                     Ok(0) => break,
                     // `out` may take nothing for a long time, and nobody who
                     // wants the reason of a failure waits for that.
-                    Ok(count) if own.keep(&part[..count]) => {
-                        let _ = out.write_all(&part[..count]);
+                    Ok(count) => {
+                        let _printing = own.printing();
+                        if own.keep(&part[..count]) {
+                            let _ = out.write_all(&part[..count]);
+                        }
                     }
-                    Ok(_) => {}
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                     Err(_) => break,
                 }
             }
             own.text().over = true;
-            own.0.1.notify_all();
+            own.0.more.notify_all();
         })?;
         Ok(messages)
     }
 
     fn text(&self) -> MutexGuard<'_, Text> {
-        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.text.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn printing(&self) -> MutexGuard<'_, ()> {
+        (self.0.printing.lock()).unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether this `part` is to be printed as well.
@@ -78,7 +92,9 @@ impl Messages {
     }
 
     /// Something else begins, and what has been said is no reason for its end.
+    /// Nothing is printed any more when this has returned, if it is `quiet`.
     pub(crate) fn next(&self, quiet: bool) {
+        let _printing = quiet.then(|| self.printing());
         let mut text = self.text();
         text.quiet = quiet;
         text.kept.clear();
@@ -93,7 +109,7 @@ impl Messages {
     /// line of it.
     pub(crate) fn reason(&self) -> Option<String> {
         let more = |text: &mut Text| !text.over;
-        let (text, _) = (self.0.1)
+        let (text, _) = (self.0.more)
             .wait_timeout_while(self.text(), REST, more)
             .unwrap_or_else(PoisonError::into_inner);
         if !text.over {

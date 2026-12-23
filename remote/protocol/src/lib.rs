@@ -58,22 +58,12 @@ impl Frame {
     }
 
     pub fn read(r: &mut impl Read) -> io::Result<Self> {
-        let mut h = [0; 12];
-        r.read_exact(&mut h)?;
-        let len = u32::from_be_bytes(h[8..12].try_into().unwrap()) as usize;
-        if h[..3] != *b"TR1" || h[3] > END || len > LIMIT {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid TRP header",
-            ));
+        let mut partial = Partial::default();
+        loop {
+            if let Some(frame) = partial.read(r)? {
+                return Ok(frame);
+            }
         }
-        let mut data = vec![0; len];
-        r.read_exact(&mut data)?;
-        Ok(Self {
-            stream: u32::from_be_bytes(h[4..8].try_into().unwrap()),
-            kind: h[3],
-            data,
-        })
     }
 
     pub fn write(&self, w: &mut impl Write) -> io::Result<()> {
@@ -90,6 +80,54 @@ impl Frame {
         w.write_all(&h)?;
         w.write_all(&self.data)?;
         w.flush()
+    }
+}
+
+/// What has come of a frame. A reader that has something else to wait for, too,
+/// takes it in parts.
+#[derive(Default)]
+pub struct Partial {
+    head: [u8; 12],
+    data: Vec<u8>,
+    /// Bytes of both together.
+    have: usize,
+}
+
+impl Partial {
+    /// Reads once. Returns the frame if that was the rest of it, and takes
+    /// nothing of the next one.
+    pub fn read(&mut self, r: &mut impl Read) -> io::Result<Option<Frame>> {
+        let rest = match self.have.checked_sub(self.head.len()) {
+            None => &mut self.head[self.have..],
+            Some(have) => &mut self.data[have..],
+        };
+        match r.read(rest) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(count) => self.have += count,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(None),
+            Err(e) => return Err(e),
+        }
+        let h = &self.head;
+        let number = |at: usize| u32::from_be_bytes([h[at], h[at + 1], h[at + 2], h[at + 3]]);
+        if self.have == h.len() {
+            let len = number(8) as usize;
+            if h[..3] != *b"TR1" || h[3] > END || len > LIMIT {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid TRP header",
+                ));
+            }
+            self.data = vec![0; len];
+        }
+        if self.have < h.len() + self.data.len() {
+            return Ok(None);
+        }
+        self.have = 0;
+        Ok(Some(Frame {
+            stream: number(4),
+            kind: h[3],
+            data: std::mem::take(&mut self.data),
+        }))
     }
 }
 

@@ -13,6 +13,10 @@ use super::traces::Traces;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
+/// How much can be typed before a session is ready that says nothing about
+/// what it can hold.
+const MOST_EARLY: usize = 65536;
+
 /// What has to happen to the terminal before the output that follows.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Start {
@@ -56,10 +60,14 @@ pub(crate) struct Place {
     shape: Shape,
     /// A takeover has been asked for.
     asked: bool,
+    /// Typed and never sent, because no session was ready for it.
+    early: Vec<u8>,
     /// Sent and not reported as accepted; tracked only with a window.
     waiting: VecDeque<u8>,
     accepted: u64,
     window: usize,
+    /// After a break, both go out again.
+    resend: bool,
 }
 
 fn number(v: &Value) -> Option<u64> {
@@ -110,8 +118,19 @@ impl Place {
         self.whole = false;
     }
 
+    /// Another stream is asked for. What was typed too early for the last one
+    /// goes to this one, or is lost.
+    pub fn connect(&mut self, resend: bool) {
+        self.ready = false;
+        self.resend = resend;
+        if !resend {
+            self.dropped += self.early.len();
+            self.early.clear();
+        }
+    }
+
     /// Takes over the attach reply.
-    pub fn begin(&mut self, reply: &Value, resend: bool) -> Start {
+    pub fn begin(&mut self, reply: &Value) -> Start {
         self.epoch = reply["epoch"].as_str().unwrap_or("").to_owned();
         // Without the extensions output is live from the first byte.
         self.ready = reply["ready"] != true;
@@ -120,7 +139,7 @@ impl Place {
             self.window = 0;
         }
         self.whole = reply["restore"] == "delta";
-        self.settle(reply, resend);
+        self.settle(reply);
         match self.drawn {
             _ if self.whole => Start::Keep,
             true => Start::Reset,
@@ -132,22 +151,27 @@ impl Place {
     /// Compares what was typed over the previous connection with what the
     /// program got. That is known exactly while nobody else has written;
     /// what is left then goes out again if the user asked for it.
-    fn settle(&mut self, reply: &Value, resend: bool) {
+    fn settle(&mut self, reply: &Value) {
         let offset = number(&reply["inputOffset"]).unwrap_or(0);
         let same = reply["sameWriter"] == true;
         if same {
             self.accept_to(offset);
         }
         self.accepted = offset;
-        if !(same && resend) {
+        if !(same && self.resend) {
             self.dropped += self.waiting.len();
             self.waiting.clear();
         }
     }
 
-    /// What the previous connection typed and `settle` left to repeat.
-    pub fn again(&self) -> Vec<u8> {
-        self.waiting.iter().copied().collect()
+    /// What the session has to get now that it is ready: what `settle` left of
+    /// the previous connection, and what was typed too early.
+    pub fn due(&mut self) -> Vec<u8> {
+        let early = std::mem::take(&mut self.early);
+        let mut due: Vec<u8> = self.waiting.iter().copied().collect();
+        due.extend(&early);
+        self.typed(&early);
+        due
     }
 
     pub fn start(&mut self, params: &Value) {
@@ -166,17 +190,27 @@ impl Place {
     }
 
     pub fn typed(&mut self, data: &[u8]) {
-        if self.window > 0 {
-            self.waiting.extend(data);
+        match self.ready {
+            false => self.early.extend(data),
+            true if self.window > 0 => self.waiting.extend(data),
+            true => {}
         }
     }
 
-    /// How many more bytes fit into what the session holds.
+    /// How many more bytes can be typed: they have to fit into what the session
+    /// holds, also if they wait here for it to be ready.
     pub fn room(&self) -> usize {
-        if self.window == 0 {
-            return usize::MAX;
-        }
-        self.window.saturating_sub(self.waiting.len())
+        let most = match (self.window, self.ready) {
+            (0, true) => return usize::MAX,
+            (0, false) => MOST_EARLY,
+            (window, _) => window,
+        };
+        let taken = match self.ready || self.resend {
+            true => self.waiting.len(),
+            // `settle` forgets it before the session is ready.
+            false => 0,
+        };
+        most.saturating_sub(taken + self.early.len())
     }
 
     pub fn accept(&mut self, params: &Value) {

@@ -78,10 +78,12 @@ impl Client {
             eprintln!("tako: detached while the connection was down");
         }
         if place.dropped > 0 {
-            eprintln!(
-                "tako: {} typed bytes were lost with the connection; --resend types them again",
-                place.dropped
-            );
+            let hint = match options.resend {
+                true => "",
+                false => "; --resend types them again",
+            };
+            let count = place.dropped;
+            eprintln!("tako: {count} typed bytes were lost with the connection{hint}");
         }
         Ok(())
     }

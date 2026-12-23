@@ -10,7 +10,7 @@ use super::client::{Client, Event, REPLY_LIMIT};
 use super::interactive::Options;
 use super::keys::{BACKSLASH, is_ctrl};
 use super::resume::{Place, Start};
-use super::terminal::{Raw, Shape, pollin, read_keyboard};
+use super::terminal::{Early, Pause, Raw, Shape, pause, read_keyboard, readable};
 use super::wire::*;
 use serde_json::{Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -54,6 +54,7 @@ impl Client {
         let now = Shape::now();
         // The session heard of no change since the last connection.
         place.look(now, false);
+        place.connect(options.resend);
         if place.known() {
             params["resume"] = place.resume();
         }
@@ -63,7 +64,25 @@ impl Client {
         if running {
             params["pipe_input"] = json!(!keyboard);
         }
-        let attached = self.call(method, params)?;
+        let answer = self.ask(method, params)?;
+        let mut early = Early {
+            room: place.room(),
+            ..Early::default()
+        };
+        let wait = |stream: &_, until| match running {
+            // Ctrl+C ends the client as long as the keyboard is not raw.
+            true => Ok(Pause::Ready),
+            false => pause(Some(stream), until, Some(&mut early)),
+        };
+        let answer = self.answer_or_leave(method, answer, wait);
+        if !options.view {
+            // Also for the next connection, if this one does not answer.
+            place.typed(&early.keys);
+        }
+        let Some(attached) = answer? else {
+            (place.left, place.unheard) = (true, place.known());
+            return Ok(0);
+        };
         if running && keyboard {
             let name = attached["attached"].as_str().unwrap_or("");
             eprintln!("Session {name} (Ctrl+\\ to detach)");
@@ -73,12 +92,15 @@ impl Client {
         wait_forever(&self.stream);
         let _guard = if running { Some(Raw::enter()?) } else { None };
         let mut stdout = io::stdout().lock();
-        let first = match place.begin(&attached, options.resend) {
+        let first = match place.begin(&attached) {
             // A new program has nothing to restore.
             Start::Clear if !running => CLEAR,
             Start::Reset => RESET,
             _ => b"",
         };
+        if place.ready {
+            self.send_due(place)?;
+        }
         // What a viewer's terminal gets as soon as it has the session's grid.
         let mut held = None;
         let watching = options.view && stdout.is_terminal();
@@ -106,12 +128,13 @@ impl Client {
                     held = None;
                 }
             }
-            // Nothing is read that could not be sent now: before the live
-            // output starts, or past the input the session agreed to hold.
-            let room = match (options.view, place.ready) {
-                (true, _) => input.len(),
-                (false, true) => place.room().min(input.len()),
-                (false, false) => 0,
+            let room = match options.view {
+                true => input.len(),
+                // A pipe has no key to leave with, and its end would come
+                // before the session has got the rest.
+                false if !place.ready && !keyboard => 0,
+                // Nothing is read that the session does not agree to hold.
+                false => place.room().min(input.len()),
             };
             // The end of the input takes up to two bytes.
             let open = room > 1;
@@ -120,41 +143,33 @@ impl Client {
                 Some(_) => (-1, 20),
                 None => (self.stream.as_raw_fd(), 250),
             };
-            let mut poll = [pollin(listen), pollin(server)];
-            // SAFETY: two initialized descriptors.
-            if unsafe { libc::poll(poll.as_mut_ptr(), 2, wait) } < 0 {
-                let e = io::Error::last_os_error();
-                if e.kind() != io::ErrorKind::Interrupted {
-                    return Err(error(e));
-                }
-                // Nothing to read, but the terminal may have a new size.
-                poll.fill(pollin(-1));
-            }
+            // Without either the terminal may have a new size.
+            let [typed, sent] = readable([listen, server], wait)?;
             let mut resize = false;
-            if poll[1].revents != 0 {
+            if sent {
                 heard = Instant::now();
-                match self.event()? {
-                    Event::Notice(notice) if notice["method"] == "session.end" => {
+                match self.arrived()? {
+                    // The rest may take its time.
+                    None => {}
+                    Some(Event::Notice(notice)) if notice["method"] == "session.end" => {
                         end = notice["params"].clone();
                     }
-                    Event::End(_) if leaving && end["reason"] == "detached" => {
+                    Some(Event::End(_)) if leaving && end["reason"] == "detached" => {
                         place.misfit = true;
                         return Ok(0);
                     }
-                    Event::End(code) if running => return self.exit_code(&code, &end),
-                    Event::End(_) => return self.ended(&end),
+                    Some(Event::End(code)) if running => return self.exit_code(&code, &end),
+                    Some(Event::End(_)) => return self.ended(&end),
                     _ if leaving => {}
-                    Event::Output(data) => {
+                    Some(Event::Output(data)) => {
                         show(&mut stdout, place, &data)?;
                         place.shown(data.len());
                     }
-                    Event::Resize => resize = true,
-                    Event::Notice(notice) => match notice["method"].as_str() {
+                    Some(Event::Resize) => resize = true,
+                    Some(Event::Notice(notice)) => match notice["method"].as_str() {
                         Some("session.ready") => {
                             place.start(&notice["params"]);
-                            for part in place.again().chunks(input.len()) {
-                                self.input(part)?;
-                            }
+                            self.send_due(place)?;
                         }
                         Some("session.accepted") => place.accept(&notice["params"]),
                         Some("session.restore") if watching => {
@@ -166,15 +181,14 @@ impl Client {
                     },
                 }
             }
-            if poll[0].revents != 0 {
+            if typed {
                 let count = read_keyboard(&mut input[..room]).map_err(error)?;
                 if count == 0 && running {
                     finished = true;
                     // In canonical mode VEOF first flushes pending bytes.
                     // A second VEOF on an empty line ends the reader.
                     let eof: &[u8] = if partial_line { &[4, 4] } else { &[4] };
-                    place.typed(eof);
-                    self.input(eof)?;
+                    self.typed(place, eof)?;
                     continue;
                 }
                 let key = is_ctrl(BACKSLASH, &input[..count]) && (!running || keyboard);
@@ -196,8 +210,7 @@ impl Client {
                 }
                 if !options.view {
                     partial_line = !matches!(input[count - 1], b'\n' | b'\r' | 4);
-                    place.typed(&input[..count]);
-                    self.input(&input[..count])?;
+                    self.typed(place, &input[..count])?;
                 }
             }
             if watching && held.is_none() && !leaving && place.fit.lost(Shape::now()) {
@@ -218,6 +231,23 @@ impl Client {
                 pinged = Instant::now();
                 self.ping()?;
             }
+        }
+    }
+
+    /// The session is ready for what it has not got so far.
+    fn send_due(&mut self, place: &mut Place) -> Result<()> {
+        for part in place.due().chunks(8192) {
+            self.input(part)?;
+        }
+        Ok(())
+    }
+
+    /// The user has typed something. It is `due` when the session is ready.
+    fn typed(&mut self, place: &mut Place, keys: &[u8]) -> Result<()> {
+        place.typed(keys);
+        match place.ready {
+            true => self.input(keys),
+            false => Ok(()),
         }
     }
 
