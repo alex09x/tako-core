@@ -71,6 +71,23 @@ final class TerminalGridLayoutTests: XCTestCase {
         XCTAssertEqual(layout.cell(atTopLeftPoint: CGPoint(x: 124, y: 89), cols: 11, rows: 4).col, 10)
         XCTAssertEqual(layout.cell(atTopLeftPoint: CGPoint(x: 124, y: 89), cols: 11, rows: 4).row, 3)
     }
+
+    /// The engine passes on a request for exactly the sizes that a grid can
+    /// have.
+    func testAGridHasASizeThatTheEngineAllows() {
+        let core = TakoCore(cols: 40, rows: 6)
+        let sizes = [(1, 1, true), (2048, 2048, true), (2048, 2049, false), (2049, 2048, false),
+                     (65_535, 64, true), (65_535, 65, false), (65_535, 65_535, false)]
+        for (cols, rows, possible) in sizes {
+            XCTAssertEqual(TerminalGridSize(cols: cols, rows: rows) != nil, possible, "\(cols) x \(rows)")
+            let asked = core.feedWithOutcome(bytes: Data("\u{1b}[8;\(rows);\(cols)t".utf8)).events
+            let request = FfiEvent.sizeRequest(rows: UInt16(rows), cols: UInt16(cols))
+            XCTAssertEqual(asked, possible ? [request] : [], "\(cols) x \(rows)")
+        }
+        for (cols, rows) in [(0, 24), (80, 0), (-80, -24), (65_536, 1), (1, 65_536), (.max, .max)] {
+            XCTAssertNil(TerminalGridSize(cols: cols, rows: rows), "\(cols) x \(rows)")
+        }
+    }
 }
 
 #if canImport(AppKit) && !targetEnvironment(macCatalyst)

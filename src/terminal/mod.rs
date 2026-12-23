@@ -66,8 +66,9 @@ pub use program_status::{
 pub use state::Terminal;
 pub use types::{
     ClipboardPolicy, CommandMark, CommandMarkStatus, Cursor, GraphemeWidthMethod,
-    GraphicsPlacement, MAX_INLINE_IMAGE_PIXEL_DIM, MAX_INLINE_IMAGE_ROW_SPAN, ProtectedMode,
-    SavedCursor, ScreenBuffer, Selection, SelectionMode, SemanticContent, StickyCommandHeader,
+    GraphicsPlacement, MAX_INLINE_IMAGE_PIXEL_DIM, MAX_INLINE_IMAGE_ROW_SPAN, MAX_SCREEN_CELLS,
+    ProtectedMode, SavedCursor, ScreenBuffer, Selection, SelectionMode, SemanticContent,
+    StickyCommandHeader,
 };
 
 #[cfg(test)]

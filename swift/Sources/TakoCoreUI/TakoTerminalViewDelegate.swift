@@ -64,6 +64,10 @@ public protocol TakoTerminalViewDelegate: AnyObject {
 
     /// The bounded reply queue dropped one or more excess replies while delivering the surviving FIFO prefix.
     func terminalView(_ view: TakoTerminalView, didDropOverflowedReplies count: UInt32)
+
+    /// A program asked for another size of the screen (`CSI 8 ; rows ; cols t`).
+    /// Nothing has changed yet: the size is up to the host.
+    func terminalView(_ view: TakoTerminalView, didRequestGridSize size: TerminalGridSize)
 }
 
 public extension TakoTerminalViewDelegate {
@@ -81,5 +85,6 @@ public extension TakoTerminalViewDelegate {
     func terminalViewDidClearStatus(_ view: TakoTerminalView) {}
     func terminalView(_ view: TakoTerminalView, didUpdateProgramStatus event: TerminalProgramStatusEvent) {}
     func terminalView(_ view: TakoTerminalView, didDropOverflowedReplies count: UInt32) {}
+    func terminalView(_ view: TakoTerminalView, didRequestGridSize size: TerminalGridSize) {}
 }
 #endif

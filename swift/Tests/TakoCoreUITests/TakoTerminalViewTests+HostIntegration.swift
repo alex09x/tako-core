@@ -74,6 +74,17 @@ extension TakoTerminalViewTests {
         XCTAssertEqual(delegate.clipboardCopies, ["hello"])
     }
 
+    func testARequestForAnotherSizeReachesTheHost() throws {
+        let view = TakoTerminalView(core: TakoCore(cols: 40, rows: 6))
+        let delegate = MockTerminalViewDelegate()
+        view.delegate = delegate
+
+        view.feed(data: Data("\u{1b}[8;24;80t".utf8))
+
+        XCTAssertEqual(delegate.gridSizeRequests, [try XCTUnwrap(TerminalGridSize(cols: 80, rows: 24))])
+        XCTAssertEqual(view.core.cols(), 40, "the grid is the host's to change")
+    }
+
     func testWorkingDirectoryReachesTheHost() {
         let view = TakoTerminalView(core: TakoCore(cols: 40, rows: 6))
         let delegate = MockTerminalViewDelegate()

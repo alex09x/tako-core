@@ -88,6 +88,10 @@ public protocol TakoTerminalNSViewDelegate: AnyObject {
     /// The bounded reply queue dropped one or more excess replies while delivering the surviving FIFO prefix.
     func terminalView(_ view: TakoTerminalNSView, didDropOverflowedReplies count: UInt32)
 
+    /// A program asked for another size of the screen (`CSI 8 ; rows ; cols t`).
+    /// Nothing has changed yet: the size is up to the host.
+    func terminalView(_ view: TakoTerminalNSView, didRequestGridSize size: TerminalGridSize)
+
     /// A validated source file path was clicked under Command (E6).
     func terminalView(_ view: TakoTerminalNSView, didClickSemanticPath payload: SemanticPathPayload)
 }
@@ -110,6 +114,7 @@ public extension TakoTerminalNSViewDelegate {
     func terminalViewDidClearStatus(_ view: TakoTerminalNSView) {}
     func terminalView(_ view: TakoTerminalNSView, didUpdateProgramStatus event: TerminalProgramStatusEvent) {}
     func terminalView(_ view: TakoTerminalNSView, didDropOverflowedReplies count: UInt32) {}
+    func terminalView(_ view: TakoTerminalNSView, didRequestGridSize size: TerminalGridSize) {}
     func terminalView(_ view: TakoTerminalNSView, didClickSemanticPath payload: SemanticPathPayload) {}
 }
 #endif

@@ -61,6 +61,29 @@ fn a_title_that_comes_back_is_an_event() {
     assert!(term.take_events().is_empty());
 }
 
+/// The size of the screen is up to the host. It only learns what a program
+/// wants, unless no screen can be that large.
+#[test]
+fn a_program_can_ask_for_another_size() {
+    let mut term = Terminal::new(80, 24);
+    for (asked, rows, cols) in [
+        ("8;30;100", 30, 100),
+        ("8;30", 30, 80),
+        ("8;;100", 24, 100),
+        ("8;0;0", 24, 80),
+        ("8;2048;2048", 2048, 2048),
+    ] {
+        term.feed(format!("\x1b[{asked}t").as_bytes());
+        let request = TerminalEvent::SizeRequest { rows, cols };
+        assert_eq!(term.take_events(), [request], "{asked}");
+    }
+    term.feed(b"\x1b[8;2048;2049t\x1b[8;65535;65535t");
+    assert!(term.take_events().is_empty());
+    let grid = term.active_grid();
+    assert_eq!((grid.rows(), grid.cols()), (24, 80));
+    assert!(term.take_output().is_empty());
+}
+
 #[test]
 fn test_osc10_11_set_and_query_default_colors() {
     let mut term = Terminal::new(10, 3);

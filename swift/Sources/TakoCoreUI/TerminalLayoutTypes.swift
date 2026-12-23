@@ -39,6 +39,24 @@ public struct TerminalPadding: Equatable, Sendable {
     }
 }
 
+/// A size that a screen can have.
+public struct TerminalGridSize: Equatable, Sendable {
+    /// The engine's `MAX_SCREEN_CELLS`.
+    public static let maxCells = 1 << 22
+
+    public let cols: Int
+    public let rows: Int
+
+    /// nil unless each side has one to 65,535 cells, as in the size of a pty,
+    /// and both together no more than `maxCells`.
+    public init?(cols: Int, rows: Int) {
+        let side = 1...Int(UInt16.max)
+        guard side.contains(cols), side.contains(rows), rows <= Self.maxCells / cols else { return nil }
+        self.cols = cols
+        self.rows = rows
+    }
+}
+
 /// Where a terminal's grid sits in its view: as many whole cells as fit
 /// inside the padding, placed at the top-left of what is left -- or, with
 /// `window-padding-balance`, centred in it, so the leftover is spread over

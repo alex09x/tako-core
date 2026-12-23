@@ -130,7 +130,15 @@ This document specifies Tako's single, authoritative escape sequence policy, enf
 
 ---
 
-## 8. Fuzzing and Engine Enforcement
+## 8. Window Size (CSI t)
+
+- **Sequence**: `CSI 8 ; <rows> ; <columns> t` asks for another size of the screen. A side that is zero or left out is the present one.
+- **Engine Rules**: The engine changes nothing and passes the request to the host. A request for more than 4,194,304 cells (2048 x 2048) is dropped.
+- **Host Behavior**: The size of a window belongs to the user, and any program can print this sequence. A host follows a request only where the user has asked for that. A pane that watches a session hears the size from the client itself, by the `grid` callback of `tako_client::Callbacks`.
+
+---
+
+## 9. Fuzzing and Engine Enforcement
 
 - Every escape sequence implemented by Tako has a corresponding generator in `fuzz/src/streams.rs` (`EscapeToken`) and is continuously exercised under libFuzzer via `fuzz/fuzz_targets/escape_sequences.rs`.
 - Fuzzing verifies that arbitrary, malformed, or boundary-breaking escape sequence payloads:

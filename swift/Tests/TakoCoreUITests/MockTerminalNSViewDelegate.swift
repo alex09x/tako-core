@@ -113,6 +113,12 @@ final class MockTerminalNSViewDelegate: TakoTerminalNSViewDelegate {
         replyOverflowCounts.append(droppedCount)
     }
 
+    var gridSizeRequests: [TerminalGridSize] = []
+
+    func terminalView(_ view: TakoTerminalNSView, didRequestGridSize size: TerminalGridSize) {
+        gridSizeRequests.append(size)
+    }
+
     func terminalView(_ view: TakoTerminalNSView, didUpdateProgramStatus event: TerminalProgramStatusEvent) {
         programStatusEvents.append(event)
         onProgramStatusEvent?(view, event)

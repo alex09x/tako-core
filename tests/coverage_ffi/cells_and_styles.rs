@@ -215,6 +215,7 @@ fn take_events_reports_every_variant() {
     core.feed(b"\x1b]133;D;0\x07".to_vec()); // command end with exit code
     core.feed(b"\x1b]99;;Hello OSC 99\x1b\\".to_vec()); // OSC 99 notification
     core.feed(b"\x1b]99;i=c1:p=close:c=1;\x1b\\".to_vec()); // OSC 99 close
+    core.feed(b"\x1b[8;30;100t".to_vec()); // another size
 
     let events = core.take_events();
     assert!(events.contains(&FfiEvent::Bell));
@@ -250,5 +251,9 @@ fn take_events_reports_every_variant() {
     assert!(events.contains(&FfiEvent::NotificationClose {
         id: "c1".to_string(),
         report_close: true
+    }));
+    assert!(events.contains(&FfiEvent::SizeRequest {
+        rows: 30,
+        cols: 100
     }));
 }

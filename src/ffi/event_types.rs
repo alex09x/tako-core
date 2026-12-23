@@ -90,6 +90,10 @@ pub enum FfiEvent {
         update: FfiProgramStatusUpdate,
         snapshot: FfiProgramStatusSnapshot,
     },
+    SizeRequest {
+        rows: u16,
+        cols: u16,
+    },
 }
 
 impl From<TerminalEvent> for FfiEvent {
@@ -144,6 +148,7 @@ impl From<TerminalEvent> for FfiEvent {
                 update: ev.update.into(),
                 snapshot: ev.snapshot.into(),
             },
+            TerminalEvent::SizeRequest { rows, cols } => FfiEvent::SizeRequest { rows, cols },
         }
     }
 }

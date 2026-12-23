@@ -17,7 +17,7 @@ use crate::ipc::{
 };
 use crate::pty_text::{shell_needs_quoting, shell_quote};
 use crate::{input, log};
-use tako_core::terminal::HistoryFormat;
+use tako_core::terminal::{HistoryFormat, MAX_SCREEN_CELLS};
 
 /// What the event loop does after a request.
 #[derive(Debug, PartialEq, Eq)]
@@ -31,9 +31,6 @@ pub enum Flow {
 
 /// The longest destination path `write` takes (PATH_MAX).
 pub const MAX_WRITE_PATH: usize = 4096;
-
-/// The most cells a client may ask the screen to hold (e.g. 2048 x 2048).
-pub const MAX_SCREEN_CELLS: usize = 1 << 22;
 
 /// A size frame's size, unless it is malformed, empty or too large to
 /// allocate a screen for.

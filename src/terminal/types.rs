@@ -23,6 +23,10 @@ pub const MAX_INLINE_IMAGE_ROW_SPAN: usize = 1024;
 /// Maximum pixel dimension (width or height) allowed for image layout calculations.
 pub const MAX_INLINE_IMAGE_PIXEL_DIM: u32 = crate::graphics::MAX_IMAGE_SIDE;
 
+/// The most cells a program or a client may ask a screen to have (e.g. 2048 x
+/// 2048).
+pub const MAX_SCREEN_CELLS: usize = 1 << 22;
+
 /// The cursor, the pen and the character sets as DECSC (`ESC 7`), `CSI s`
 /// and mode 1048 save them for DECRC (`ESC 8`), `CSI u` and leaving that
 /// mode. The default is what those restore when nothing was saved.

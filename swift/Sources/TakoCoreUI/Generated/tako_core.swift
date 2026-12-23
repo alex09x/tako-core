@@ -5507,6 +5507,8 @@ public enum FfiEvent: Equatable, Hashable {
     case contextClear
     case programStatusChanged(update: FfiProgramStatusUpdate, snapshot: FfiProgramStatusSnapshot
     )
+    case sizeRequest(rows: UInt16, cols: UInt16
+    )
 
 
 
@@ -5574,6 +5576,9 @@ public struct FfiConverterTypeFfiEvent: FfiConverterRustBuffer {
         case 17: return .contextClear
 
         case 18: return .programStatusChanged(update: try FfiConverterTypeFfiProgramStatusUpdate.read(from: &buf), snapshot: try FfiConverterTypeFfiProgramStatusSnapshot.read(from: &buf)
+        )
+
+        case 19: return .sizeRequest(rows: try FfiConverterUInt16.read(from: &buf), cols: try FfiConverterUInt16.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -5681,6 +5686,12 @@ public struct FfiConverterTypeFfiEvent: FfiConverterRustBuffer {
             writeInt(&buf, Int32(18))
             FfiConverterTypeFfiProgramStatusUpdate.write(update, into: &buf)
             FfiConverterTypeFfiProgramStatusSnapshot.write(snapshot, into: &buf)
+
+
+        case let .sizeRequest(rows,cols):
+            writeInt(&buf, Int32(19))
+            FfiConverterUInt16.write(rows, into: &buf)
+            FfiConverterUInt16.write(cols, into: &buf)
 
         }
     }

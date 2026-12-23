@@ -13,7 +13,7 @@ use crate::parser::Perform;
 use crate::terminal::events::TerminalEvent;
 use crate::terminal::response;
 use crate::terminal::state::Terminal;
-use crate::terminal::types::ProtectedMode;
+use crate::terminal::types::{MAX_SCREEN_CELLS, ProtectedMode};
 
 use super::csi_private::handle_csi_private;
 use super::cursor_left::cursor_left;
@@ -222,8 +222,18 @@ pub(crate) fn perform_csi_dispatch(
             }
         }
         't' => {
-            // XTWINOPS: only the title push/pop operations are implemented.
+            // XTWINOPS: another size, size reports, and the stack of titles.
             match param_or_default(params, 0, 0) {
+                8 => {
+                    let grid = terminal.active_grid();
+                    let present = |side| u16::try_from(side).unwrap_or(u16::MAX);
+                    let rows = param_nonzero_or(params, 1, present(grid.rows()));
+                    let cols = param_nonzero_or(params, 2, present(grid.cols()));
+                    if usize::from(rows) * usize::from(cols) <= MAX_SCREEN_CELLS {
+                        let request = TerminalEvent::SizeRequest { rows, cols };
+                        terminal.events.push(request);
+                    }
+                }
                 14 => {
                     if terminal.width_px > 0 && terminal.height_px > 0 {
                         let reply = format!("\x1b[4;{};{}t", terminal.height_px, terminal.width_px);

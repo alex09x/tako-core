@@ -349,6 +349,11 @@ mod tests {
             EscapeToken::SyncOutput(true),
             EscapeToken::AsciiText("Sync Frame\n".to_string()),
             EscapeToken::SyncOutput(false),
+            EscapeToken::CsiWindow {
+                op: 0,
+                rows: 30,
+                cols: 100,
+            },
         ];
 
         let input = EscapeStreamInput {

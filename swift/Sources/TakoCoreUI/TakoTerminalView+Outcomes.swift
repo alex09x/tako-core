@@ -129,6 +129,10 @@ extension TakoTerminalView {
                     delegate?.terminalView(self, didRequestClipboardCopy: text)
                 case .pwdChanged(let url):
                     delegate?.terminalView(self, didChangeWorkingDirectory: url)
+                case let .sizeRequest(rows, cols):
+                    if let size = TerminalGridSize(cols: Int(cols), rows: Int(rows)) {
+                        delegate?.terminalView(self, didRequestGridSize: size)
+                    }
                 case .promptMark:
                     delegate?.terminalViewPromptMark(self)
                 case let .statusSet(status, text):

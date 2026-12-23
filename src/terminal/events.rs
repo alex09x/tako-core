@@ -114,4 +114,12 @@ pub enum TerminalEvent {
     ContextClear,
     /// OSC 7501 Program Status Protocol record mutation(s) and point-in-time snapshot.
     ProgramStatusChanged(Box<ProgramStatusChangedEvent>),
+    /// `CSI 8 ; rows ; cols t`: a program wants the screen to have this size,
+    /// of [`MAX_SCREEN_CELLS`](super::MAX_SCREEN_CELLS) at the most. A side
+    /// that it left out or gave as zero is the present one. Nothing has
+    /// changed yet: the size is up to the host.
+    SizeRequest {
+        rows: u16,
+        cols: u16,
+    },
 }

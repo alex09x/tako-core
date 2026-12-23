@@ -258,6 +258,10 @@ extension TakoTerminalNSView {
                     let path = URL(string: url)?.path ?? url
                     self.workingDirectory = path
                     delegate?.terminalView(self, didChangeWorkingDirectory: path)
+                case let .sizeRequest(rows, cols):
+                    if let size = TerminalGridSize(cols: Int(cols), rows: Int(rows)) {
+                        delegate?.terminalView(self, didRequestGridSize: size)
+                    }
                 case .promptMark:
                     delegate?.terminalViewPromptMark(self)
                 case let .statusSet(status, text):

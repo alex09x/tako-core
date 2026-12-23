@@ -113,6 +113,11 @@ pub enum EscapeToken {
     ApcStream(Vec<u8>),
     SwitchScreen(bool),
     SyncOutput(bool),
+    CsiWindow {
+        op: u8,
+        rows: u16,
+        cols: u16,
+    },
 }
 
 /// Input structure for the escape sequences and stream stress fuzz target.
@@ -376,6 +381,10 @@ pub fn build_escape_stream(input: &EscapeStreamInput) -> (usize, usize, Vec<u8>)
                 } else {
                     out.extend_from_slice(b"\x1b[?2026l");
                 }
+            }
+            EscapeToken::CsiWindow { op, rows, cols } => {
+                let op = [8, 14, 16, 18, 21, 22, 23][usize::from(op % 7)];
+                out.extend_from_slice(format!("\x1b[{op};{rows};{cols}t").as_bytes());
             }
         }
     }

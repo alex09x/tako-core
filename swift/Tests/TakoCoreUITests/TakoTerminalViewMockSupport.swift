@@ -102,6 +102,12 @@ final class MockTerminalViewDelegate: TakoTerminalViewDelegate {
     var commandStartCount = 0
     var commandExitCodes: [Int32?] = []
 
+    var gridSizeRequests: [TerminalGridSize] = []
+
+    func terminalView(_ view: TakoTerminalView, didRequestGridSize size: TerminalGridSize) {
+        gridSizeRequests.append(size)
+    }
+
     func terminalView(_ view: TakoTerminalView, didRequestClipboardCopy text: String) {
         clipboardCopies.append(text)
     }

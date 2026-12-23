@@ -189,6 +189,7 @@ fn event_payload_bytes(event: &crate::terminal::TerminalEvent) -> u64 {
         | E::PromptMark
         | E::StatusClear
         | E::ContextPop
-        | E::ContextClear => 0,
+        | E::ContextClear
+        | E::SizeRequest { .. } => 0,
     }
 }
