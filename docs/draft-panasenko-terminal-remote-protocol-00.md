@@ -496,25 +496,40 @@ A full restore is written for a terminal in its initial state that has the
 size given in the response. A client that has shown anything else in the
 emulator resets it first. After the restore, the emulator MUST react to
 the next output byte and the next key as if it had received the whole
-output of the session. This includes:
+output of the session, as far as control sequences can bring it there.
+This includes:
 
-* the characters of the screen with their attributes, and the cursor's
-  position, shape and visibility, including a pending wrap at the last
-  column;
-* the attributes and character sets that apply to the next character;
+* the characters of the screen with their attributes and hyperlinks, and
+  which of them are protected from erasing;
+* the cursor's position, shape and visibility, including a pending wrap at
+  the last column, and the cursor the program has saved;
+* the attributes, character sets and hyperlink that apply to the next
+  character;
+* the margins and the tab stops;
 * the modes that change how output is drawn or how keys and mouse actions
   are encoded, such as origin mode, application cursor keys, bracketed
   paste, mouse reporting and keyboard protocols;
-* the primary screen behind an active alternate screen, so that leaving
-  the alternate screen shows it;
+* the primary screen behind an active alternate screen, with its saved
+  cursor and its keyboard flags, so that leaving the alternate screen
+  brings them back;
 * colors the program has set;
-* the title and the working directory the program has reported;
+* the title and the working directory the program has reported, and the
+  titles it has put aside;
 * the beginning of a control sequence or a character that the program has
   printed only in part. The restore ends with these bytes, and the rest of
   them arrives as live output.
 
+Some emulators have a mode in which they join characters to grapheme
+clusters, which changes how many cells such text takes, and they differ in
+its default. A restore sets this mode even if the program has not changed
+it, so that the emulator places later text as the terminal model does.
+
 The restore contains as much scrollback as the server keeps. It MAY leave
-out images.
+out images, the marks by which a shell tells its prompts from the output of
+its commands, and the alternate screen while the primary one is shown. Every
+run of linked characters names the target of its hyperlink again, so a server
+SHOULD limit how much of a restore the targets take, and leave out the
+hyperlinks beyond that. It MUST NOT shorten a target.
 
 A restore MUST NOT repeat an action. It contains no bell, clipboard write,
 notification or query to which the emulator would reply.

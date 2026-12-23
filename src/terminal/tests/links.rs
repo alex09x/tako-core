@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+use crate::parser::MAX_OSC_RAW_BYTES;
 use crate::terminal::Terminal;
 
 /// The link of each cell in the first row, and its target.
@@ -80,4 +81,79 @@ fn an_id_without_a_link_is_left_out() {
     let checkpoint = term.export_checkpoint().unwrap();
     next.import_checkpoint(&checkpoint).unwrap();
     assert!(next.hyperlink_ids.is_empty());
+}
+
+/// The commands of a restore that open a link or close one, from the `8;` to
+/// the end of the target.
+fn link_commands(restore: &[u8]) -> Vec<&[u8]> {
+    let pieces = restore.split(|&byte| byte == 0x1b);
+    pieces
+        .filter_map(|piece| {
+            piece
+                .strip_prefix(b"]")
+                .filter(|raw| raw.starts_with(b"8;"))
+        })
+        .collect()
+}
+
+/// The name and the target are written again for every run of cells. The last
+/// of these are no links any more, or a small file could fill the memory. The
+/// link that the program is in stays open.
+#[test]
+fn the_links_of_a_restore_have_an_end() {
+    const MOST: usize = 64 << 20;
+    // To open a link and to close it.
+    let around = "\x1b]8;;\x1b\\\x1b]8;;\x1b\\".len();
+    let long = |length: usize, rest: &str| "a".repeat(length - around - rest.len());
+    for (length, open, runs) in [(MOST / 4, true, 4), (MOST / 4 + 1, false, 3)] {
+        let long_target = (String::new(), long(length, "id=tako-1:tako=1"));
+        let long_name = (format!("id={}", long(length, "id=b")), "b".to_owned());
+        for (pairs, target) in [long_target, long_name] {
+            let mut term = Terminal::new(20, 2);
+            term.osc8_hyperlink(&[b"8", pairs.as_bytes(), target.as_bytes()]);
+            term.feed(b"x\x1b[Cx\x1b[Cx\x1b[Cx\x1b[Cx\x1b[Cx");
+            if !open {
+                term.feed(b"\x1b]8;;\x07");
+            }
+            let restore = term.replay_state();
+            let most = MOST + usize::from(open) * MOST / 4;
+            assert!(restore.len() < most + 1000, "{}", restore.len());
+            let is_open = |raw: &[u8]| raw != b"8;;";
+            let is: Vec<_> = link_commands(&restore).into_iter().map(is_open).collect();
+            let mut should = [true, false].repeat(runs);
+            should.extend(open.then_some(true));
+            assert_eq!(is, should, "{runs} runs, a target of {}", target.len());
+        }
+    }
+}
+
+/// A command has a longest length, and the destination cuts what is longer. A
+/// link that has no room for a made-up name comes back without one, and one
+/// that has no room for all of its target does not come back.
+#[test]
+fn a_restore_shortens_no_target() {
+    let name = "id=tako-1:tako=1;".len();
+    let longest = MAX_OSC_RAW_BYTES - "8;;".len();
+    let with_name = MAX_OSC_RAW_BYTES - "8;".len() - name;
+    for (length, named) in [(longest, false), (with_name + 1, false), (with_name, true)] {
+        let mut term = Terminal::new(10, 2);
+        let target = format!("{}b", "a".repeat(length - 1));
+        term.osc8_hyperlink(&[b"8", b"", target.as_bytes()]);
+        term.feed(b"A");
+        let restore = term.replay_state();
+        let mut commands = link_commands(&restore);
+        commands.retain(|raw| *raw != b"8;;");
+        // For the character, and for the next one.
+        assert_eq!(commands.len(), 2);
+        for raw in commands {
+            assert!(raw.len() <= MAX_OSC_RAW_BYTES && raw.ends_with(target.as_bytes()));
+            assert_eq!(raw.len() == "8;".len() + name + length, named);
+        }
+    }
+
+    // Each of these bytes becomes a character of three.
+    let mut term = Terminal::new(10, 2);
+    term.osc8_hyperlink(&[b"8", b"", &vec![0xff; longest / 3 + 1]]);
+    term.feed(b"A");
+    assert!(link_commands(&term.replay_state()).is_empty());
 }

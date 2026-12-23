@@ -10,8 +10,10 @@
 
 //! Rows of cells as text. Every character takes the cells it has here.
 
+use super::pen::Marks;
 use super::style::{is_blank, sgr_into, style_of};
 use crate::grid::{Cell, Color, Grid, continues_cluster, unicode_cluster_is_wide};
+use crate::terminal::Terminal;
 use std::ops::Range;
 
 /// The character a cell shows.
@@ -35,17 +37,22 @@ struct Place<'a> {
 }
 
 /// What is written so far, and how the destination takes the next character.
-pub(super) struct Drawing {
+pub(super) struct Drawing<'t> {
     pub(super) out: Vec<u8>,
     /// Mode 2027 there: characters join by the rules of Unicode. It is not
     /// known at first, since every host has its own default.
     clusters: Option<bool>,
+    pub(super) marks: Marks<'t>,
 }
 
-impl Drawing {
-    pub(super) fn new(out: Vec<u8>) -> Self {
-        let clusters = None;
-        Self { out, clusters }
+impl<'t> Drawing<'t> {
+    /// For a destination that has just begun.
+    pub(super) fn new(term: &'t Terminal, out: Vec<u8>) -> Self {
+        Self {
+            out,
+            clusters: None,
+            marks: Marks::new(term),
+        }
     }
 
     pub(super) fn set_clusters(&mut self, on: bool) {
@@ -150,6 +157,7 @@ impl Drawing {
                 sgr_into(&mut self.out, style);
                 last = Some(style);
             }
+            self.mark(cell.hyperlink, cell.protected);
             if has_room {
                 self.character(grid, cell, before);
             } else {
@@ -166,7 +174,7 @@ impl Drawing {
                 self.push("\x1b[A");
                 self.move_to_edge(grid, above);
                 self.push("\x1b[B\r");
-                sgr_into(&mut self.out, style);
+                self.pen(cell);
                 self.character(grid, cell, None);
                 last = Some(style);
             }
@@ -201,12 +209,12 @@ impl Drawing {
         let mut before = last_character(&rest[..start]);
         let first_before = before;
         for cell in narrowed {
-            sgr_into(&mut self.out, style_of(cell));
+            self.pen(cell);
             self.character(grid, cell, before);
             before = Some(cell);
         }
         self.push(&format!("\x1b[{count}D\x1b[{width}@"));
-        sgr_into(&mut self.out, style_of(first));
+        self.pen(first);
         self.character(grid, first, first_before);
         self.push("\x1b[0m");
     }
@@ -247,6 +255,7 @@ impl Drawing {
         let last = last.max(cursor_row.min(grid.rows().saturating_sub(1)));
         let first = grid.scrollback_len();
         self.rows(grid, first..first + last + 1);
+        self.mark(None, false);
     }
 
     /// A screen's history then its rows, as a fresh destination screen

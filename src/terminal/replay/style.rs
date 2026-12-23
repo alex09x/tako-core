@@ -122,8 +122,13 @@ pub(super) fn style_of(cell: &Cell) -> Style {
     )
 }
 
+/// Whether a cell is like one of an empty screen.
 pub(super) fn is_blank(cell: &Cell) -> bool {
-    cell.is_space() && cell.attrs.is_empty() && cell.bg == Color::Default
+    cell.is_space()
+        && cell.attrs.is_empty()
+        && cell.bg == Color::Default
+        && cell.hyperlink.is_none()
+        && !cell.protected
 }
 
 #[cfg(test)]

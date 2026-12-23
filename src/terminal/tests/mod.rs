@@ -17,5 +17,6 @@ mod links;
 mod osc_iterm;
 mod osc_protocols;
 mod selection;
+mod state;
 mod text;
 mod viewport;
