@@ -124,7 +124,7 @@ fn csi_intermediate_control_and_transitions() {
     assert_eq!(parser.state, State::Ground);
 }
 
-/// DcsEntry handles direct colon/semicolon params and non-ASCII fallback.
+/// DcsEntry handles direct colon/semicolon params and refuses non-ASCII bytes.
 #[test]
 fn dcs_entry_colon_semicolon_and_fallback() {
     let mut parser = Parser::new();
@@ -154,12 +154,13 @@ fn dcs_entry_colon_semicolon_and_fallback() {
     );
 
     performer.actions.clear();
-    // Non-ASCII byte in DcsEntry transitions to Ground
-    parser.advance_bytes(&mut performer, b"\x1bP\x80");
-    assert_eq!(parser.state, State::Ground);
+    // Non-ASCII byte in DcsEntry: nobody gets the string
+    parser.advance_bytes(&mut performer, b"\x1bP\x80p");
+    assert_eq!(parser.state, State::DcsIgnore);
+    assert_eq!(performer.actions, vec![]);
 }
 
-/// DcsParam handles control ignore, CAN/SUB cancel, intermediates, colons, markers, and actions.
+/// DcsParam handles control ignore, CAN/SUB cancel, intermediates, colons and refused bytes.
 #[test]
 fn dcs_param_comprehensive() {
     let mut parser = Parser::new();
@@ -169,18 +170,18 @@ fn dcs_param_comprehensive() {
     parser.advance_bytes(&mut performer, b"\x1bP1\x05");
     assert_eq!(parser.state, State::DcsParam);
 
-    // CAN cancels to Escape
+    // CAN cancels to Ground: what follows is text
     parser.advance(&mut performer, 0x18);
-    assert_eq!(parser.state, State::Escape);
-    parser.advance(&mut performer, b'c');
     assert_eq!(parser.state, State::Ground);
+    parser.advance(&mut performer, b'c');
+    assert_eq!(performer.actions, vec![Action::Print('c')]);
 
     performer.actions.clear();
-    // SUB cancels to Escape
+    // SUB cancels to Ground
     parser.advance_bytes(&mut performer, b"\x1bP1\x1a");
-    assert_eq!(parser.state, State::Escape);
-    parser.advance(&mut performer, b'c');
     assert_eq!(parser.state, State::Ground);
+    parser.advance(&mut performer, b'c');
+    assert_eq!(performer.actions, vec![Action::Print('c')]);
 
     performer.actions.clear();
     // Intermediate transition in DcsParam
@@ -207,55 +208,45 @@ fn dcs_param_comprehensive() {
     );
 
     performer.actions.clear();
-    // Private marker in DcsParam sets ignore flag
+    // Private marker behind a parameter: nobody gets the string
     parser.advance_bytes(&mut performer, b"\x1bP1?p\x1b\\");
     assert_eq!(
         performer.actions,
-        vec![
-            Action::Hook(vec![1], 0, vec![], true, 'p'),
-            Action::Unhook,
-            Action::EscDispatch(vec![], false, b'\\'),
-        ]
+        vec![Action::EscDispatch(vec![], false, b'\\')]
     );
 
-    performer.actions.clear();
-    // Non-ASCII byte in DcsParam transitions to Ground
+    // Non-ASCII byte in DcsParam: the same
     parser.advance_bytes(&mut performer, b"\x1bP1\x80");
-    assert_eq!(parser.state, State::Ground);
+    assert_eq!(parser.state, State::DcsIgnore);
 }
 
-/// DcsIntermediate handles CAN/SUB, ESC restart, digits setting ignore, and non-ASCII fallback.
+/// DcsIntermediate handles CAN/SUB and ESC restart, and refuses digits and non-ASCII bytes.
 #[test]
 fn dcs_intermediate_control_and_transitions() {
     let mut parser = Parser::new();
     let mut performer = TestPerformer::default();
 
-    // CAN in DcsIntermediate transitions to Escape
+    // CAN in DcsIntermediate transitions to Ground
     parser.advance_bytes(&mut performer, b"\x1bP $\x18");
-    assert_eq!(parser.state, State::Escape);
+    assert_eq!(parser.state, State::Ground);
 
-    // SUB in DcsIntermediate transitions to Escape
+    // SUB in DcsIntermediate transitions to Ground
     parser.advance_bytes(&mut performer, b"c\x1bP $\x1a");
-    assert_eq!(parser.state, State::Escape);
+    assert_eq!(parser.state, State::Ground);
 
     // ESC in DcsIntermediate transitions to Escape
     parser.advance_bytes(&mut performer, b"c\x1bP $\x1b[H");
     assert_eq!(parser.state, State::Ground);
 
     performer.actions.clear();
-    // Digit in DcsIntermediate sets ignore flag
+    // Digit in DcsIntermediate: nobody gets the string
     parser.advance_bytes(&mut performer, b"\x1bP $1p\x1b\\");
     assert_eq!(
         performer.actions,
-        vec![
-            Action::Hook(vec![], 0, vec![b' ', b'$'], true, 'p'),
-            Action::Unhook,
-            Action::EscDispatch(vec![], false, b'\\'),
-        ]
+        vec![Action::EscDispatch(vec![], false, b'\\')]
     );
 
-    performer.actions.clear();
-    // Non-ASCII byte in DcsIntermediate transitions to Ground
+    // Non-ASCII byte in DcsIntermediate: the same
     parser.advance_bytes(&mut performer, b"\x1bP $\x80");
-    assert_eq!(parser.state, State::Ground);
+    assert_eq!(parser.state, State::DcsIgnore);
 }

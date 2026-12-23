@@ -10,7 +10,7 @@
 
 use super::common::*;
 
-/// DcsPassthrough routes control bytes to put and unhooks on CAN/SUB or non-ASCII.
+/// DcsPassthrough routes control and non-ASCII bytes to put and unhooks on CAN/SUB or ST.
 #[test]
 fn dcs_passthrough_control_put_and_cancel() {
     let mut parser = Parser::new();
@@ -54,12 +54,16 @@ fn dcs_passthrough_control_put_and_cancel() {
     );
 
     performer.actions.clear();
-    // Non-ASCII byte during passthrough unhooks and returns to Ground
-    parser.advance_bytes(&mut performer, b"\x1bP0p\x80");
+    // Non-ASCII byte during passthrough is data, and 8-bit ST (0x9C) ends it
+    parser.advance_bytes(&mut performer, b"\x1bP0p\x80\x9c");
     assert_eq!(parser.state, State::Ground);
     assert_eq!(
         performer.actions,
-        vec![Action::Hook(vec![0], 0, vec![], false, 'p'), Action::Unhook,]
+        vec![
+            Action::Hook(vec![0], 0, vec![], false, 'p'),
+            Action::Put(0x80),
+            Action::Unhook,
+        ]
     );
 }
 

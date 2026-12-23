@@ -180,10 +180,9 @@ impl Parser {
             },
             State::DcsEntry => {
                 match byte {
-                    0x00..=0x17 | 0x19 | 0x1C..=0x1F => transition = None, // ignore
-                    0x18 | 0x1A | 0x1B => {
-                        transition = Some(State::Escape);
-                    }
+                    0x00..=0x17 | 0x19 | 0x1C..=0x1F | 0x7F => {} // ignore
+                    0x18 | 0x1A => transition = Some(State::Ground),
+                    0x1B => transition = Some(State::Escape),
                     0x20..=0x2F => {
                         self.push_intermediate(byte);
                         transition = Some(State::DcsIntermediate);
@@ -210,12 +209,13 @@ impl Parser {
                         );
                         transition = Some(State::DcsPassthrough);
                     }
-                    _ => transition = Some(State::Ground),
+                    0x80.. => transition = Some(self.refuse_header(byte)),
                 }
             }
             State::DcsParam => match byte {
-                0x00..=0x17 | 0x19 | 0x1C..=0x1F => transition = None,
-                0x18 | 0x1A | 0x1B => transition = Some(State::Escape),
+                0x00..=0x17 | 0x19 | 0x1C..=0x1F | 0x7F => {}
+                0x18 | 0x1A => transition = Some(State::Ground),
+                0x1B => transition = Some(State::Escape),
                 0x20..=0x2F => {
                     self.push_intermediate(byte);
                     transition = Some(State::DcsIntermediate);
@@ -223,7 +223,7 @@ impl Parser {
                 0x30..=0x39 => self.push_param(byte),
                 0x3A => self.new_param(true),
                 0x3B => self.new_param(false),
-                0x3C..=0x3F => self.ignore = true,
+                0x3C..=0x3F | 0x80.. => transition = Some(self.refuse_header(byte)),
                 0x40..=0x7E => {
                     performer.hook(
                         self.params(),
@@ -234,13 +234,13 @@ impl Parser {
                     );
                     transition = Some(State::DcsPassthrough);
                 }
-                _ => transition = Some(State::Ground),
             },
             State::DcsIntermediate => match byte {
-                0x00..=0x17 | 0x19 | 0x1C..=0x1F => transition = None,
-                0x18 | 0x1A | 0x1B => transition = Some(State::Escape),
+                0x00..=0x17 | 0x19 | 0x1C..=0x1F | 0x7F => {}
+                0x18 | 0x1A => transition = Some(State::Ground),
+                0x1B => transition = Some(State::Escape),
                 0x20..=0x2F => self.push_intermediate(byte),
-                0x30..=0x3F => self.ignore = true,
+                0x30..=0x3F | 0x80.. => transition = Some(self.refuse_header(byte)),
                 0x40..=0x7E => {
                     performer.hook(
                         self.params(),
@@ -251,20 +251,18 @@ impl Parser {
                     );
                     transition = Some(State::DcsPassthrough);
                 }
-                _ => transition = Some(State::Ground),
             },
-            State::DcsPassthrough => match byte {
-                0x00..=0x17 | 0x19 | 0x1C..=0x1F => performer.put(byte),
-                0x18 | 0x1A => transition = Some(State::Ground),
-                0x1B => transition = Some(State::Escape),
-                0x20..=0x7E => performer.put(byte),
-                _ => transition = Some(State::Ground),
-            },
-            State::DcsIgnore => match byte {
-                0x18 | 0x1A => transition = Some(State::Ground),
-                0x1B => transition = Some(State::Escape),
-                _ => transition = None,
-            },
+            State::DcsPassthrough | State::DcsIgnore => {
+                let end = self.is_string_end(byte);
+                match byte {
+                    0x18 | 0x1A => transition = Some(State::Ground),
+                    0x1B => transition = Some(State::Escape),
+                    0x7F => {}
+                    _ if end => transition = Some(State::Ground),
+                    _ if self.state == State::DcsIgnore => {}
+                    _ => performer.put(byte),
+                }
+            }
             State::OscString => {
                 transition = self.advance_osc(performer, byte);
             }

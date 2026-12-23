@@ -98,11 +98,15 @@ impl Perform for MockPerformer {
 }
 
 pub(crate) fn parse_str(s: &str) -> MockPerformer {
+    parse(s.as_bytes())
+}
+
+pub(crate) fn parse(bytes: &[u8]) -> MockPerformer {
     let mut parser = Parser::new();
     let mut performer = MockPerformer {
         actions: Vec::new(),
     };
-    for b in s.bytes() {
+    for &b in bytes {
         parser.advance(&mut performer, b);
     }
     performer
