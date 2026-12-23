@@ -26,6 +26,16 @@ else `$XDG_STATE_HOME/zmx/logs`, else `$HOME/.local/state/zmx/logs`, else the
 socket directory. `ZMX_DIR_MODE` and `ZMX_LOG_MODE` set the octal modes the
 directories and log files are created with; Tako uses `0700` and `0600`.
 
+With `TAKO_GRAPHEME_WIDTH=legacy` a new session starts with mode 2027 off, as
+the terminal around it does: characters do not join to grapheme clusters until
+a program sets the mode. Later clients get the mode with the screen, also
+before the program has printed anything. The first client is the one that the
+session was started for: it gets no output before the program's.
+
+A full reset (`ESC c`) takes every terminal back to its own default. The daemon
+adds the session's mode behind each one, `CSI ? 2027 h` or `CSI ? 2027 l`, to
+the output that it sends, keeps and counts.
+
 ## Frames
 
 Every message is one frame: an 8-byte header and a payload.
@@ -52,7 +62,7 @@ reserved, not reused.
 | Tag | Name | Direction | Payload |
 |----:|------|-----------|---------|
 | 0 | Input | client → daemon | bytes for the PTY, from an attached client |
-| 1 | Output | daemon → client | bytes the PTY produced |
+| 1 | Output | daemon → client | bytes the PTY produced, with `redraw=0` in the prompt marks and mode 2027 behind a full reset |
 | 2 | Resize | both | client: a size (below); daemon: empty, after `Init` |
 | 3 | Detach | client → daemon | empty: detach this client |
 | 4 | DetachAll | client → daemon | empty: detach every client |

@@ -191,6 +191,12 @@ pub fn create_inner(
         return Err(invalid("empty executable"));
     }
     let retain = retain(&params["retain"])?;
+    let clusters = match &params["graphemeClusters"] {
+        Value::Null => true,
+        v => v
+            .as_bool()
+            .ok_or_else(|| invalid("expected graphemeClusters as a boolean"))?,
+    };
     let mut cmd = Command::new(executable()?);
     let _creation = lock(&directory()?.join(format!("create-{name}")))?;
     reclaim_refused_socket(name)?;
@@ -228,6 +234,9 @@ pub fn create_inner(
     .args(["attach", "--create-only", "--labels", "tako=remote"]);
     if let Some(retain) = retain {
         cmd.args(["--retain", &retain]);
+    }
+    if !clusters {
+        cmd.env("TAKO_GRAPHEME_WIDTH", "legacy");
     }
     cmd.arg(name);
     if let Some(gate) = gate {

@@ -16,6 +16,7 @@ mod common;
 use common::p4::{attach, end, join, ready, request, start, status};
 use common::{Dir, Peer, process_gone, wait_until};
 use std::time::{Duration, Instant};
+use tako_core::terminal::{GraphemeWidthMethod, Terminal};
 use tako_session::ipc::{
     Attached, End, Exit, Info, Tag, Verdict, attach_flags as flag, decode_offset,
 };
@@ -138,6 +139,61 @@ fn queries_get_one_reply_whoever_is_attached() {
     writer.output.clear();
     writer.send(Tag::INPUT, b"x");
     writer.wait_output("{}");
+}
+
+/// The default of mode 2027 is another one in their terminals. The program is
+/// silent when they come. It resets the terminal later, and then a client does.
+#[test]
+fn every_client_places_characters_like_the_session() {
+    // Two characters that take two cells together, and one without the mode.
+    let heart = "printf '\\342\\235\\244\\357\\270\\217X'";
+    let script = format!("stty -echo; read x; {heart}; read x; printf '\\033c'; {heart}; read x");
+    let handed_back = "\x1bc\u{2764}\u{fe0f}X";
+    let dir = Dir::new("p4width");
+    for (name, width, other, column) in [
+        ("a", "legacy", GraphemeWidthMethod::Unicode, 1),
+        ("b", "unicode", GraphemeWidthMethod::Legacy, 2),
+    ] {
+        let mut create = dir.command(&dir.bin, &["attach", "--create-only", name]);
+        create.args(["/bin/sh", "-c", &script]);
+        let created = create.env("TAKO_GRAPHEME_WIDTH", width).output().unwrap();
+        assert!(created.status.success(), "{created:?}");
+
+        let (early, _, _) = join(&dir, name, &request(1, 1, flag::VIEW));
+        // What the client that a session was started for gets may go to a file.
+        let (first, _, offset) = join(&dir, name, &request(24, 80, 0));
+        assert_eq!((first.output.as_slice(), offset), (&b""[..], 0));
+        drop(first);
+        wait_until(Duration::from_secs(5), || !status(&dir, name).writer);
+
+        let (writer, _, _) = join(&dir, name, &request(24, 80, 0));
+        let (viewer, _, _) = join(&dir, name, &request(1, 1, flag::VIEW));
+        let mut old = Peer::connect(&dir.socket(name));
+        old.init(24, 80);
+        let mut clients = [writer, viewer, old, early].map(|peer| {
+            let mut terminal = Terminal::new(80, 24);
+            terminal.set_grapheme_width_method(other);
+            (peer, terminal)
+        });
+        for (step, (tag, data)) in [
+            (Tag::INPUT, "\r"),
+            (Tag::INPUT, "\r"),
+            (Tag::OUTPUT, handed_back),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            clients[0].0.send(tag, data.as_bytes());
+            for (peer, terminal) in &mut clients {
+                peer.wait_output("X");
+                terminal.feed(&std::mem::take(&mut peer.output));
+                let (row, _) = terminal.cursor();
+                let x = |col| terminal.active_grid().get(row, col).unwrap().char == 'X';
+                let at = (0..80).position(x);
+                assert_eq!(at, Some(column), "{width}, step {step}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -288,6 +344,7 @@ fn an_ended_session_keeps_its_status_only_when_asked() {
             let (mut p, _, _) = join(&dir, name, &req);
             let text = String::from_utf8_lossy(&p.output).into_owned();
             assert_eq!(text.contains("last-words"), shows, "{text}");
+            assert_eq!(text.is_empty(), !shows, "{text}");
             assert_eq!(end(&mut p), End::Exited(5));
         }
     }

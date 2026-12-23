@@ -159,6 +159,8 @@ pub struct Terminal {
     pub(crate) notification_timestamps: VecDeque<Instant>,
     /// Structured Program Status records and bounded update drain (`OSC 7501`).
     pub(crate) program_status: ProgramStatusTable,
+    /// Set by a full reset, for [`Self::feed_to_reset`].
+    pub(crate) was_reset: bool,
 }
 
 impl Terminal {
@@ -271,6 +273,7 @@ impl Terminal {
             clipboard_policy: ClipboardPolicy::WriteOnly,
             notification_timestamps: VecDeque::new(),
             program_status: ProgramStatusTable::new(),
+            was_reset: false,
         }
     }
 
@@ -282,6 +285,32 @@ impl Terminal {
         let mut parser = std::mem::take(&mut self.parser);
         parser.advance_bytes(self, bytes);
         self.parser = parser;
+    }
+
+    /// [`Self::feed`] up to the end of the first full reset (`ESC c`) in
+    /// `bytes`: returns how many bytes that were, or None if there is no reset
+    /// and all of them were fed. A reset brings back the defaults of the host,
+    /// and a host that passes the output on to a terminal with other defaults
+    /// can say there what differs.
+    pub fn feed_to_reset(&mut self, bytes: &[u8]) -> Option<usize> {
+        self.was_reset = false;
+        let mut fed = 0;
+        // The escape may have been the last byte before these.
+        let mut in_sequence = true;
+        for (at, &byte) in bytes.iter().enumerate() {
+            // Between the escape and the `c` there can be control characters.
+            // Whether this was a reset is for the parser to say.
+            if byte == b'c' && in_sequence {
+                self.feed(&bytes[fed..=at]);
+                fed = at + 1;
+                if self.was_reset {
+                    return Some(fed);
+                }
+            }
+            in_sequence = byte < b' ';
+        }
+        self.feed(&bytes[fed..]);
+        None
     }
 
     /// Whether the output so far ended between sequences. When it did not,

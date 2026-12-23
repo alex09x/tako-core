@@ -172,14 +172,20 @@ strings in `argv`, with the executable first. No shell quoting is applied.
 | `hello` | `version` equal to 1 | Host information above |
 | `session.list` | `{}` | Array of readable managed sessions, sorted by name. Unreachable entries may be omitted |
 | `session.info` | `name` | One session record |
-| `session.create` | `name`, `argv`, optional `cwd` | Detached session record. Empty argv selects the default shell |
+| `session.create` | `name`, `argv`, optional `cwd`, optional boolean `graphemeClusters` | Detached session record. Empty argv selects the default shell |
 | `session.attach` | `name`, `size`, optional `identity` | `attached` name and `signal` object |
-| `session.run` | `name`, `size`, nonempty `argv`, optional `cwd`, optional boolean `pipe_input` | Same as attach, then output and exit |
+| `session.run` | `name`, `size`, nonempty `argv`, optional `cwd`, optional booleans `graphemeClusters` and `pipe_input` | Same as attach, then output and exit |
 | `session.snapshot` | `name` | `{"text":"…"}` with plain screen and scrollback, up to 174,762 UTF-8 bytes. Larger histories fail |
 | `session.signal` | `name` and signal fields below | `{"queued":true}` or `{"queued":false}` |
 | `session.close` | `name` | `{"closed":"NAME"}`. Ends the managed session by name |
 | `session.closeAll` | `sessions`, a nonempty array of confirmed `{name,pid,created}` records on stream 0 | `{"closed":N}` once all confirmed identities are gone |
 | `server.stop` | `{}` on a separate idle control connection | `{"stopping":true}`, when another broker can be started. Disconnects broker clients. PTYs live separately |
+
+`graphemeClusters:false` says that the terminal of the client does not join
+characters to grapheme clusters until a program sets mode 2027. The session
+starts the same way, so both give a text the same width. Without it the mode
+is on. A client that attaches later gets the mode with the screen, and behind
+every full reset (`ESC c`) in the output.
 
 A session record has string `name`, integer `pid`, integer `created` (Unix
 seconds), integer `clients`, string `cwd` and an object `signal`. Treat cwd as

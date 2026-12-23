@@ -14,7 +14,7 @@
 use super::handlers::Flow;
 use super::input_queue::Source;
 use super::{Client, Daemon};
-use crate::ipc::{End, Tag, expected_length};
+use crate::ipc::{End, expected_length};
 use crate::pty_text::{find_task_exit_marker, rewrite_prompt_redraw};
 use crate::{log, signal};
 use std::io;
@@ -93,10 +93,10 @@ pub(super) fn write_fd(fd: i32, buf: &[u8]) -> io::Result<usize> {
 impl Daemon {
     /// Program output: to the screen, the task tracker, and every client.
     fn on_pty_output(&mut self, data: &[u8], carry: &mut Vec<u8>) {
-        let replies = self.feed(data);
-        let answered = !replies.is_empty()
+        let fed = self.feed(data);
+        let answered = !fed.replies.is_empty()
             && self.answers_queries()
-            && self.queue_pty_input(&replies, Source::Session);
+            && self.queue_pty_input(&fed.replies, Source::Session);
         // The marker can straddle two reads; search with the previous tail.
         if self.task_mode && self.task_exit_code.is_none() {
             let mut scan = std::mem::take(carry);
@@ -107,13 +107,12 @@ impl Daemon {
             let keep = scan.len().min(32);
             *carry = scan[scan.len() - keep..].to_vec();
         }
-        let rewritten = rewrite_prompt_redraw(data);
-        let out = rewritten.as_deref().unwrap_or(data);
-        self.output.push(out);
+        let rewritten = rewrite_prompt_redraw(&fed.shown);
+        let out = rewritten.as_deref().unwrap_or(&fed.shown);
+        self.show(out);
         if answered {
             self.output.mark_answered();
         }
-        self.broadcast(Tag::OUTPUT, out);
     }
 
     /// Runs until the program exits, a client kills the session, or SIGTERM.

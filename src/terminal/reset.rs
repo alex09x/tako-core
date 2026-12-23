@@ -253,6 +253,7 @@ impl Terminal {
         self.last_prompt_line = None;
         self.context_stack.clear();
         self.evicted_elevated = 0;
+        self.was_reset = true;
         self.on_program_status_hard_reset();
     }
 

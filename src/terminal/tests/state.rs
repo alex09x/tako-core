@@ -144,6 +144,7 @@ fn state(t: &Terminal) -> Vec<(&'static str, String)> {
         grapheme_width_method: _,
         clipboard_policy: _,
         notification_timestamps: _,
+        was_reset: _,
     } = t;
     let mut links = Links {
         term: t,

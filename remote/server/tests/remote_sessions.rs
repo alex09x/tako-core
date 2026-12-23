@@ -53,6 +53,9 @@ mod chaos;
 #[path = "common/restart.rs"]
 mod restart;
 
+#[path = "common/width.rs"]
+mod width;
+
 #[path = "common/files.rs"]
 mod files;
 
@@ -429,6 +432,17 @@ fn first_attach_and_reattach_replay_the_saved_screen_once() {
         }
         assert_eq!(out.matches("before-attach").count(), 1, "{out:?}");
         drop(s);
-        std::thread::sleep(Duration::from_millis(50));
+        // The next one can attach when the session has seen this one go.
+        let used = || {
+            f.ok(&["session", "info-live", "one"])
+                .contains("\"clients\":1")
+        };
+        for _ in 0..250 {
+            if !used() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!used());
     }
 }

@@ -74,6 +74,33 @@ fn bad_clients_are_dropped_and_the_session_carries_on() {
     p.wait_output("alive-7");
 }
 
+/// Mode 2027, also after a program has reset the terminal.
+#[test]
+fn a_session_joins_characters_like_the_terminal_that_started_it() {
+    let dir = Dir::new("width");
+    for (name, width, mode) in [("w1", "legacy", 'l'), ("w2", "unicode", 'h')] {
+        let mut create = dir.command(&dir.bin, &["attach", "--create-only", name]);
+        let created = create.env("TAKO_GRAPHEME_WIDTH", width).output().unwrap();
+        assert!(created.status.success(), "{created:?}");
+        let mut p = Peer::connect(&dir.socket(name));
+        p.send(Tag::INPUT, b"printf '\\033cdone-%d' 7\r");
+        p.wait_output("done-7");
+        // The first terminal of a session gets no screen, so the only mode in
+        // its output is the one behind the reset.
+        p.init(24, 80);
+        p.send(Tag::INFO, b"");
+        p.expect(Tag::INFO);
+        let output = String::from_utf8_lossy(&p.output);
+        assert_eq!(output.matches("\x1b[?2027").count(), 1, "{output:?}");
+        let mut next = Peer::connect(&dir.socket(name));
+        next.init(24, 80);
+        next.send(Tag::INFO, b"");
+        next.expect(Tag::INFO);
+        let screen = String::from_utf8_lossy(&next.output);
+        assert!(screen.contains(&format!("\x1b[?2027{mode}")), "{screen:?}");
+    }
+}
+
 #[test]
 fn a_session_goes_on_when_it_has_no_file_for_another_client() {
     use std::os::unix::process::CommandExt;

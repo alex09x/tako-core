@@ -27,6 +27,15 @@ pub const FEATURES: [&str; 10] = [
     "metadata.v1",
 ];
 
+/// The parameters of a new session, with what it has to know about the terminal
+/// that this program runs in.
+pub(crate) fn like_here(mut params: Value) -> Value {
+    if std::env::var_os("TAKO_GRAPHEME_WIDTH").is_some_and(|width| width == "legacy") {
+        params["graphemeClusters"] = json!(false);
+    }
+    params
+}
+
 pub(super) const REPLY_LIMIT: Option<Duration> = Some(Duration::from_secs(60));
 
 pub struct Client {
@@ -105,7 +114,8 @@ impl Client {
         self.call("session.close", json!({"name":name}))
     }
     pub fn create(&mut self, name: &str, argv: &[&str], cwd: Option<&str>) -> Result<Value> {
-        self.call("session.create", json!({"name":name,"argv":argv,"cwd":cwd}))
+        let params = json!({"name":name,"argv":argv,"cwd":cwd});
+        self.call("session.create", like_here(params))
     }
 
     /// A connection with the original TRP 1 behaviour.

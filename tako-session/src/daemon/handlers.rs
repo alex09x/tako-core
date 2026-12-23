@@ -168,9 +168,8 @@ impl Daemon {
     /// Output a client hands back (a restored screen): shown to everyone,
     /// and the program is told to redraw over it.
     fn handle_output(&mut self, payload: &[u8]) {
-        let _ = self.feed(payload);
-        self.output.push(payload);
-        self.broadcast(Tag::OUTPUT, payload);
+        let shown = self.feed(payload).shown;
+        self.show(&shown);
         if !self.clients.is_empty() && self.exit.is_none() {
             // SAFETY: signalling the session's own child.
             unsafe { libc::kill(self.pid, libc::SIGWINCH) };
@@ -209,9 +208,9 @@ impl Daemon {
         if leader {
             self.resize_screen(size);
         }
-        let reattach = self.has_pty_output && self.has_had_client;
+        let reattach = self.has_had_client;
         if reattach {
-            let data = self.screen();
+            let data = self.opening();
             self.send_output(i, &data);
         }
         if leader {

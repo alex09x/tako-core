@@ -235,6 +235,61 @@ fn test_ris_hard_reset_clears_screen_and_state() {
     );
 }
 
+/// Wherever the output is cut. Not every `c` behind an ESC is a reset.
+#[test]
+fn a_host_can_stop_behind_each_full_reset() {
+    let parts = [
+        "a\x1bc",
+        "b\x1b\r\x1bc",
+        "\x1b#c\x1b]2;c\x1bc",
+        "\x1b[1\x1b\nc",
+        "end c",
+    ];
+    let text = parts.concat();
+    let mut end = 0;
+    let ends = parts[..4].iter().map(|part| {
+        end += part.len();
+        end
+    });
+    let ends: Vec<_> = ends.collect();
+    for at in 0..=text.len() {
+        let mut t = Terminal::new(10, 3);
+        let mut stops = Vec::new();
+        for (mut from, to) in [(0, at), (at, text.len())] {
+            while let Some(fed) = t.feed_to_reset(&text.as_bytes()[from..to]) {
+                assert_eq!((t.cursor(), t.title()), ((0, 0), ""));
+                from += fed;
+                stops.push(from);
+            }
+        }
+        assert_eq!(stops, ends, "cut at {at}");
+        assert_eq!(t.plain_string(), "end c", "cut at {at}");
+    }
+    let mut t = Terminal::new(10, 3);
+    t.feed(b"\x1bc");
+    assert_eq!(t.feed_to_reset(b"text"), None);
+}
+
+/// Four bytes in every order: the host stops where a terminal that gets them
+/// one at a time was reset.
+#[test]
+fn the_stop_is_right_behind_the_byte_that_resets() {
+    let bytes = b"\x1bc\n\x18[]Pa";
+    let mut resets = 0;
+    for order in 0..bytes.len().pow(4) {
+        let text = [0, 1, 2, 3].map(|place| bytes[order / bytes.len().pow(place) % bytes.len()]);
+        let mut slow = Terminal::new(4, 2);
+        let reset = text.iter().position(|&byte| {
+            slow.feed(&[byte]);
+            slow.was_reset
+        });
+        let mut t = Terminal::new(4, 2);
+        assert_eq!(t.feed_to_reset(&text), reset.map(|at| at + 1), "{text:?}");
+        resets += usize::from(reset.is_some());
+    }
+    assert!(resets > 150, "{resets} of the texts have a reset");
+}
+
 #[test]
 fn test_osc4_set_and_query_palette() {
     let mut term = Terminal::new(10, 3);

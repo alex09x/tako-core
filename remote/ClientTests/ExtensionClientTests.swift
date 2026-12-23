@@ -183,6 +183,32 @@ final class ExtensionClientTests: XCTestCase {
         XCTAssertEqual(try client.attach("one", size: wide, options: options).columns, 300)
     }
 
+    /// The size of a text can only be the same on both sides if the session
+    /// joins characters like the terminal of whoever creates it. The programs
+    /// print nothing: who comes later hears of it all the same.
+    func testASessionJoinsCharactersLikeTheTerminalOfItsCreator() throws {
+        let server = try LiveServer()
+        defer { server.stop(sessions: ["one", "two", "three", "four"]) }
+        let client = try server.client(features: TRPClient.features)
+        let program = ["/bin/sleep", "60"]
+        _ = try client.create("one", argv: program)
+        _ = try client.create("two", argv: program, graphemeClusters: false)
+        for (name, clusters) in [("three", true), ("four", false)] {
+            _ = try client.run(name, argv: program, size: size, graphemeClusters: clusters)
+            try client.detach()
+            while client.attached { _ = try client.receive() }
+        }
+        for (name, mode) in [("one", "h"), ("two", "l"), ("three", "h"), ("four", "l")] {
+            let viewer = try server.client(features: TRPClient.features)
+            let id = try XCTUnwrap(try viewer.info(name).sessionId)
+            _ = try viewer.view(name, sessionId: id)
+            let restore = String(decoding: try read(viewer) { note, _ in
+                if case .ready = note { return true } else { return false }
+            }, as: UTF8.self)
+            XCTAssertTrue(restore.contains("\u{1b}[?2027\(mode)"), "\(name): \(restore)")
+        }
+    }
+
     func testMetadata() throws {
         let server = try LiveServer()
         defer { server.stop() }

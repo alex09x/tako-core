@@ -117,7 +117,6 @@ impl Daemon {
         c.wants_ack = req.has(flag::ACK);
         let fd = c.fd();
         self.leader = Some(fd);
-        self.has_had_client = true;
         log::info(&format!("writer attached fd={fd}"));
         self.apply_persona(&persona);
         let resized = self.resize_screen(size);
@@ -192,14 +191,17 @@ impl Daemon {
         self.send(i, Tag::ATTACHED, &attached.encode());
         let data = match missed {
             Some(data) => data,
-            None if self.has_pty_output => self.screen(),
-            None => Vec::new(),
+            // The client a session was started for has the session's modes,
+            // and what it gets may go to a file.
+            None if writes && !self.has_had_client && !self.has_pty_output => Vec::new(),
+            None => self.opening(),
         };
         self.send_output(i, &data);
         let offset = self.output.offset();
         self.send(i, Tag::READY, &offset.to_le_bytes());
         if writes {
             self.output.mark_shown();
+            self.has_had_client = true;
         }
         // The restore itself is not a backlog, however long the history is.
         self.clients[i].backlog_limit = self.clients[i].write_buf.len() + CLIENT_BACKLOG;

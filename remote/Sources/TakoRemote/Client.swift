@@ -100,9 +100,13 @@ public final class TRPClient {
         try need(["session.id"])
         return try request("session.close", ["name": name, "sessionId": sessionId])
     }
-    public func create(_ name: String, argv: [String] = [], cwd: String? = nil) throws -> RemoteSession {
+    /// `graphemeClusters` is false for a terminal that does not join characters
+    /// to grapheme clusters by default.
+    public func create(_ name: String, argv: [String] = [], cwd: String? = nil,
+                       graphemeClusters: Bool = true) throws -> RemoteSession {
         var p: [String: Any] = ["name":name,"argv":argv]
         p["cwd"] = cwd
+        if !graphemeClusters { p["graphemeClusters"] = false }
         return try request("session.create", p)
     }
 
@@ -129,9 +133,12 @@ public final class TRPClient {
         return try open("session.view", ["name": name, "sessionId": sessionId])
     }
 
-    public func run(_ name: String, argv: [String], size: TerminalSize) throws -> RemoteAttachment {
+    public func run(_ name: String, argv: [String], size: TerminalSize,
+                    graphemeClusters: Bool = true) throws -> RemoteAttachment {
         guard !argv.isEmpty else { throw TRPError.invalidPayload }
-        return try open("session.run", ["name":name,"argv":argv,"size":json(size)])
+        var p: [String: Any] = ["name":name,"argv":argv,"size":json(size)]
+        if !graphemeClusters { p["graphemeClusters"] = false }
+        return try open("session.run", p)
     }
 
     private func json(_ size: TerminalSize) -> Any {

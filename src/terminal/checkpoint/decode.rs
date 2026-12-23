@@ -251,6 +251,7 @@ pub fn import_traced_reserving(
         clipboard_policy: ClipboardPolicy::WriteOnly,
         notification_timestamps: VecDeque::new(),
         program_status,
+        was_reset: false,
     };
     offsets.allocated = r.alloc - reserved;
     // Lines held for a viewer reading back stay held while they still read.

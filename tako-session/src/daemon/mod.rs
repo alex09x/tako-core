@@ -23,6 +23,7 @@ mod labels;
 mod offsets;
 mod persona;
 mod run;
+mod screen;
 pub mod spawn;
 mod unfinished;
 
@@ -30,20 +31,19 @@ pub use client::{Client, Role};
 pub use run::{Started, create_only, ensure_session};
 
 use crate::ipc::{End, Exit, SessionId, Tag, append_frame};
-use crate::pty_text::{rewrite_prompt_redraw, without_titles};
 use crate::{log, osc7};
 use input_queue::{InputQueue, Source};
 use offsets::OutputLog;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use tako_core::terminal::Terminal;
+use tako_core::terminal::{GraphemeWidthMethod, Terminal};
 use unfinished::Unfinished;
 
 /// Most bytes queued for the program's input; more is dropped, newest first.
 pub const PTY_WRITE_BUF_MAX: usize = 256 * 1024;
 
-/// The largest output frame of a restore. A broker refuses frames over
-/// 32 MiB, and a screen inside an unfinished image can be larger.
+/// The largest output frame. A broker refuses frames over 32 MiB, and a
+/// screen inside an unfinished image or what a client hands back can be larger.
 const MAX_OUTPUT: usize = 1024 * 1024;
 
 /// How a daemon is set up before it starts.
@@ -62,6 +62,9 @@ pub struct Options {
     /// Where the program starts: an OSC 7 URI or an absolute path.
     pub cwd: Option<Vec<u8>>,
     pub max_scrollback_lines: usize,
+    /// The terminal of whoever starts the session does not join characters to
+    /// grapheme clusters until a program asks for that (mode 2027).
+    pub legacy_width: bool,
     /// Stay reachable after the program ends, to say how it ended.
     pub retain: Option<Retain>,
 }
@@ -162,6 +165,10 @@ impl Daemon {
             term: Terminal::with_scrollback(80, 24, opts.max_scrollback_lines),
             opts,
         };
+        if d.opts.legacy_width {
+            d.term
+                .set_grapheme_width_method(GraphemeWidthMethod::Legacy);
+        }
         if let Some(cwd) = d.opts.cwd.clone() {
             d.set_cwd(&cwd);
         }
@@ -199,29 +206,6 @@ impl Daemon {
         if pwd != self.cwd {
             self.set_cwd(&pwd);
         }
-    }
-
-    /// Feeds program output to the screen and returns the replies to the
-    /// queries in it, for the caller to send or to leave to a client's
-    /// terminal (see `answers_queries`). The parser keeps its state between
-    /// calls: a query split between two reads still gets its answer.
-    pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
-        self.term.feed(bytes);
-        self.unfinished.follow(bytes, self.term.is_at_rest());
-        let replies = without_titles(self.term.take_output());
-        let _ = self.term.take_events();
-        self.set_pwd();
-        self.has_pty_output = true;
-        replies
-    }
-
-    /// The bytes that draw the current screen on a reset terminal and leave
-    /// it where the live output goes on, inside a sequence if need be.
-    fn screen(&mut self) -> Vec<u8> {
-        let state = self.term.replay_state();
-        let mut out = rewrite_prompt_redraw(&state).unwrap_or(state);
-        out.extend_from_slice(&self.unfinished.tail());
-        out
     }
 
     /// Queues input that is not the protocol 4 writer's, which has a limit
@@ -263,6 +247,15 @@ impl Daemon {
     pub fn send_output(&mut self, i: usize, data: &[u8]) {
         for part in data.chunks(MAX_OUTPUT) {
             self.send(i, Tag::OUTPUT, part);
+        }
+    }
+
+    /// Shows output of any size to every client, and later to those that
+    /// come back.
+    pub fn show(&mut self, data: &[u8]) {
+        self.output.push(data);
+        for part in data.chunks(MAX_OUTPUT) {
+            self.broadcast(Tag::OUTPUT, part);
         }
     }
 
@@ -325,34 +318,60 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::{Client, Daemon, MAX_OUTPUT, Options};
-    use crate::ipc::FrameBuffer;
+    use crate::ipc::{Exit, FrameBuffer, Tag};
 
-    #[test]
-    fn a_large_restore_goes_out_in_small_frames() {
-        let (ours, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    fn with_client() -> Daemon {
+        let (ours, _) = std::os::unix::net::UnixStream::pair().unwrap();
         let mut d = Daemon::new(Options::default());
         d.clients.push(Client::new(ours));
-        let data: Vec<u8> = (0..MAX_OUTPUT * 2 + 5).map(|n| n as u8).collect();
-        d.send_output(0, &data);
+        d
+    }
+
+    /// The output that waits for the client, whose frames have to be small.
+    fn sent(d: &Daemon) -> Vec<u8> {
         let mut frames = FrameBuffer::new();
         frames.push(&d.clients[0].write_buf);
         let mut got = Vec::new();
         while let Some(frame) = frames.next_frame() {
+            assert_eq!(frame.header.tag, Tag::OUTPUT);
             assert!(frame.payload.len() <= MAX_OUTPUT);
             got.extend_from_slice(frame.payload);
         }
-        assert!(got == data);
+        got
+    }
+
+    #[test]
+    fn a_large_restore_goes_out_in_small_frames() {
+        let mut d = with_client();
+        let data: Vec<u8> = (0..MAX_OUTPUT * 2 + 5).map(|n| n as u8).collect();
+        d.send_output(0, &data);
+        assert!(sent(&d) == data);
+    }
+
+    /// It gets longer on the way: the mode is added behind each reset.
+    #[test]
+    fn what_a_client_hands_back_goes_out_in_small_frames() {
+        let mut d = with_client();
+        // There is no program to tell about it.
+        d.exit = Some(Exit::Code(0));
+        let mut data = vec![0; MAX_OUTPUT - 2];
+        data.extend_from_slice(b"\x1bc");
+        d.dispatch(0, Tag::OUTPUT, &data);
+        d.dispatch(0, Tag::OUTPUT, b"later");
+        data.extend_from_slice(b"\x1b[?2027hlater");
+        assert!(sent(&d) == data);
+        assert_eq!(d.output.offset(), data.len() as u64);
     }
 
     #[test]
     fn a_query_split_anywhere_gets_exactly_one_reply() {
         let asked = b"\x1b[c text \x1b[>0c\x1b[6n";
-        let whole = Daemon::new(Options::default()).feed(asked);
+        let whole = Daemon::new(Options::default()).feed(asked).replies;
         assert!(whole.starts_with(b"\x1b[?62;22c\x1b[>1;"), "{whole:?}");
         for at in 0..=asked.len() {
             let mut d = Daemon::new(Options::default());
-            let mut got = d.feed(&asked[..at]);
-            got.extend(d.feed(&asked[at..]));
+            let mut got = d.feed(&asked[..at]).replies;
+            got.extend(d.feed(&asked[at..]).replies);
             assert_eq!(got, whole, "split at {at}");
         }
     }
@@ -360,7 +379,7 @@ mod tests {
     #[test]
     fn a_title_query_never_types_the_title() {
         let mut d = Daemon::new(Options::default());
-        let got = d.feed(b"\x1b]2;rm -rf x\x07\x1b[21t\x1b[c\x1b[21t");
+        let got = d.feed(b"\x1b]2;rm -rf x\x07\x1b[21t\x1b[c\x1b[21t").replies;
         let expected = b"\x1b]l\x1b\\\x1b[?62;22c\x1b]l\x1b\\";
         assert_eq!(got, expected, "{:?}", String::from_utf8_lossy(&got));
     }
@@ -373,7 +392,7 @@ mod tests {
             b"\x1bP1$r\x1b\\",
             b"\x1b[?62;22c",
         ] {
-            assert_eq!(d.feed(text), b"", "{text:?}");
+            assert_eq!(d.feed(text).replies, b"", "{text:?}");
         }
     }
 }

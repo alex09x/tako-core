@@ -87,6 +87,7 @@ pub fn session_options(
         shell: env_str(env, "SHELL").unwrap_or_else(|| "/bin/sh".into()),
         cwd,
         max_scrollback_lines: MAX_SCROLLBACK_LINES,
+        legacy_width: env_str(env, "TAKO_GRAPHEME_WIDTH").as_deref() == Some("legacy"),
         ..Options::default()
     })
 }

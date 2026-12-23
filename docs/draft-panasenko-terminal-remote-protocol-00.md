@@ -378,7 +378,7 @@ A `sessionId` identifies a session and grants no access to it.
 | --- | --- | --- |
 | `session.list` | | an array of session records |
 | `session.info` | `name` | one record |
-| `session.create` | `name`, `argv`, `cwd`?, `retain`? | the record |
+| `session.create` | `name`, `argv`, `cwd`?, `retain`?, `graphemeClusters`? | the record |
 | `session.close` | `name`, `sessionId`? | `closed`: the name |
 | `session.snapshot` | `name` | `text`: screen and history as plain text |
 | `session.attach` | see {{attach}} | opens a stream |
@@ -388,6 +388,8 @@ A `sessionId` identifies a session and grants no access to it.
 
 `argv` is the program and its arguments, passed without a shell. An empty
 array means the account's default shell. `cwd` is an absolute path.
+`graphemeClusters` tells how the client's emulator places characters
+({{restore}}).
 
 A record has `name`, `pid`, `created` (seconds since the Unix epoch),
 `cwd`, and the number of attached `clients`. It also has `sessionId`,
@@ -427,8 +429,9 @@ A client opens a stream by sending `session.attach`, `session.run` or
 `session.run` takes the parameters of `session.create`, and `size`,
 `accepted`, `lease`, `replies` and `terminal` from the list above. It
 starts the program after the client is attached, so that the first
-output is not lost, and ends the stream with the program. Its final END
-frame then carries the exit status as one byte. If the stream ends for
+output is not lost, and ends the stream with the program. Its restore is
+empty: a client whose standard output is a file can store what it gets. The
+final END frame carries the exit status as one byte. If the stream ends for
 another reason, such as a takeover, END is empty.
 
 The server makes all its checks first. A refused request MUST leave the
@@ -521,8 +524,14 @@ This includes:
 
 Some emulators have a mode in which they join characters to grapheme
 clusters, which changes how many cells such text takes, and they differ in
-its default. A restore sets this mode even if the program has not changed
-it, so that the emulator places later text as the terminal model does.
+its default. A client says in `graphemeClusters` when it creates a session
+whether its emulator starts with this mode on, and the terminal model of the
+session starts the same way. A restore sets the mode even if the program has
+not changed it or has printed nothing yet, so that every emulator places
+later text as the model does. A full reset (`ESC c`) in the output takes each
+emulator back to its own default. The server therefore adds the sequence
+that sets the mode of the model right behind every reset. The added bytes
+are part of the session's output, and offsets count them.
 
 The restore contains as much scrollback as the server keeps. It MAY leave
 out images, the marks by which a shell tells its prompts from the output of

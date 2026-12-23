@@ -6,7 +6,9 @@
 // SPDX-License-Identifier: MIT
 
 use super::{
-    Client, FEATURES, Options, agent, bench, metadata,
+    Client, FEATURES, Options, agent, bench,
+    client::like_here,
+    metadata,
     wire::{self, Result, error},
 };
 use serde_json::{Value, json};
@@ -264,7 +266,7 @@ fn dispatch_inner(args: &[&str], callback: fn(&Value)) -> Result<Option<Value>> 
                 ["--", rest @ ..] if !rest.is_empty() => rest,
                 _ => return Err("expected -- PROGRAM [ARG...]".into()),
             };
-            let mut p = json!({"name":name,"argv":argv,"cwd":cwd});
+            let mut p = like_here(json!({"name":name,"argv":argv,"cwd":cwd}));
             if !retain.is_null() {
                 cli.need("session.retain")?;
                 p["retain"] = retain;

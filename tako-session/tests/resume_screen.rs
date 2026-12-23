@@ -15,7 +15,7 @@
 
 mod common;
 
-use common::p4::{join, request, start, status};
+use common::p4::{join, request, status};
 use common::{Dir, Peer, wait_until};
 use std::time::Duration;
 use tako_core::terminal::Terminal;
@@ -39,7 +39,7 @@ impl Dice {
     fn drawing(&mut self) -> String {
         let (row, column) = (1 + self.roll(30), 1 + self.roll(100));
         let color = 31 + self.roll(7);
-        match self.roll(7) {
+        match self.roll(9) {
             0 => format!("\\0033[{row};{column}Hplace"),
             1 => format!("\\nline\\n\\0033[{color}mcolor\\0033[m"),
             2 => "wide ".repeat(8 + self.roll(40)),
@@ -47,6 +47,9 @@ impl Dice {
             4 => format!("\\0033[1;{color}m"),
             // The next character goes to the next row.
             5 => format!("\\0033[{row};200H|"),
+            // Two characters that share cells in one mode and not in the other.
+            6 => "\\0342\\0235\\0244\\0357\\0270\\0217|".repeat(1 + self.roll(9)),
+            7 => "\\0033creset".into(),
             _ => format!("\\0033[2;{}r\\0033[3;1Hregion", 4 + self.roll(6)),
         }
     }
@@ -136,12 +139,18 @@ fn draw(p: &mut Peer, what: &str, number: &mut u32) {
     }
 }
 
-fn check(name: &str, prologue: &str) {
+fn check(name: &str, prologue: &str, width: &str) {
     let seed = setting("TAKO_CHAOS_SEED").unwrap_or_else(|| std::process::id().into());
     println!("TAKO_CHAOS_SEED={seed}");
     let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let dir = Dir::new(name);
-    start(&dir, "s", &[], &format!("printf '{prologue}'; {DRAW}"));
+    let mut create = dir.command(&dir.bin, &["attach", "--create-only", "s", "/bin/sh"]);
+    create.args(["-c", &format!("printf '{prologue}'; {DRAW}")]);
+    let created = create.env("TAKO_GRAPHEME_WIDTH", width).output().unwrap();
+    assert!(created.status.success(), "{created:?}");
+    // The one it was started for. This client has never seen the session.
+    drop(join(&dir, "s", &request(24, 80, 0)));
+    wait_until(Duration::from_secs(5), || !status(&dir, "s").writer);
     let mut me = Client {
         screen: terminal(SIZES[0]),
         size: SIZES[0],
@@ -228,10 +237,16 @@ fn check(name: &str, prologue: &str) {
 
 #[test]
 fn a_returning_terminal_has_the_sessions_screen() {
-    check("p4same", "");
+    check("p4same", "", "unicode");
 }
 
 #[test]
 fn a_returning_terminal_has_the_sessions_alternate_screen() {
-    check("p4alt", "\\033[?1049h");
+    check("p4alt", "\\033[?1049h", "unicode");
+}
+
+/// Its own default of mode 2027 is the other one.
+#[test]
+fn a_returning_terminal_places_characters_like_the_session() {
+    check("p4width", "", "legacy");
 }
