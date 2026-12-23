@@ -150,26 +150,32 @@ fn csi_entry_colon_and_semicolon_empty_params() {
     );
 }
 
-/// parameters beyond 16 are ignored without overflowing SmallVec.
+/// 32 parameters are read. What comes after them is no part of the last one.
 #[test]
-fn csi_param_max_capacity_bound() {
+fn parameters_past_the_limit_are_dropped() {
     let mut parser = Parser::new();
-    let mut performer = TestPerformer::default();
-    parser.advance_bytes(
-        &mut performer,
-        b"\x1b[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20m",
-    );
-    assert_eq!(performer.actions.len(), 1);
-    if let Action::CsiDispatch(params, _sep, _inter, _ignore, action) = &performer.actions[0] {
-        assert_eq!(*action, 'm');
-        assert_eq!(params.len(), 16);
-        // Parameters up to slot 15 are exact; subsequent digits accumulate into slot 16 saturating at u16::MAX
-        assert_eq!(
-            params,
-            &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 65535]
-        );
-    } else {
-        panic!("expected CsiDispatch");
+    for (separator, bits) in [(";", 0), (":", u32::MAX)] {
+        for count in [20, 32, 33, 34, 100] {
+            let all: Vec<u16> = (1..=count).collect();
+            let digits: Vec<String> = all.iter().map(u16::to_string).collect();
+            let text = digits.join(separator);
+            let read = all[..all.len().min(32)].to_vec();
+            let bits = if count > 32 {
+                bits
+            } else {
+                bits & ((1 << (count - 1)) - 1)
+            };
+            let mut performer = TestPerformer::default();
+            parser.advance_bytes(&mut performer, format!("\x1b[{text}m").as_bytes());
+            let read_too = read.clone();
+            let style = Action::CsiDispatch(read, bits, vec![], false, 'm');
+            assert_eq!(performer.actions, [style], "{text}");
+            performer.actions.clear();
+            parser.advance_bytes(&mut performer, format!("\x1bP{text}q").as_bytes());
+            let hook = Action::Hook(read_too, bits, vec![], false, 'q');
+            assert_eq!(performer.actions, [hook], "{text}");
+            parser.advance_bytes(&mut performer, b"\x1b\\");
+        }
     }
 }
 

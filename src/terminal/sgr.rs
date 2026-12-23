@@ -30,7 +30,8 @@ impl Terminal {
         let mut groups: Vec<&[u16]> = Vec::new();
         let mut start = 0;
         for k in 0..params.len() {
-            let colon_next = k < 15 && (params_sep >> k) & 1 == 1;
+            let bits = params_sep.checked_shr(k as u32);
+            let colon_next = bits.is_some_and(|bits| bits & 1 == 1);
             if !colon_next || k + 1 == params.len() {
                 groups.push(&params[start..=k]);
                 start = k + 1;

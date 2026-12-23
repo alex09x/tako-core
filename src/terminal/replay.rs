@@ -16,102 +16,14 @@
 use super::{GraphemeWidthMethod, ScreenBuffer, Terminal};
 use crate::charset::Charset;
 use crate::cursor_style::CursorShape;
-use crate::grid::{Cell, CellAttrs, Color, CursorAt, Grid};
+use crate::grid::{Cell, CursorAt, Grid};
 use crate::modes::MouseTracking;
 use saved::save_cursor;
 use std::ops::Range;
+use style::{is_blank, sgr_into, style_of};
 
 mod saved;
-
-type Style = (Color, Color, CellAttrs, u8, Color);
-
-/// `;<params>` for a colour: the short 30-37/90-97 forms for the 16 basic
-/// colours (when `base` has them), else `<extended>;5;n` or `;2;r;g;b`.
-fn color_params(out: &mut Vec<u8>, color: Color, base: Option<u16>, extended: u16) {
-    match (color, base) {
-        (Color::Default, _) => {}
-        (Color::Indexed(n), Some(b)) if n < 8 => param(out, b + u16::from(n)),
-        (Color::Indexed(n), Some(b)) if n < 16 => param(out, b + 60 + u16::from(n) - 8),
-        (Color::Indexed(n), _) => {
-            param(out, extended);
-            param(out, 5);
-            param(out, u16::from(n));
-        }
-        (Color::Rgb(r, g, b), _) => {
-            param(out, extended);
-            param(out, 2);
-            for c in [r, g, b] {
-                param(out, u16::from(c));
-            }
-        }
-    }
-}
-
-/// `;n` in decimal, without the formatting machinery (a replay writes one
-/// SGR per style run, and `write!` was a fifth of its time).
-fn param(out: &mut Vec<u8>, n: u16) {
-    out.push(b';');
-    let mut digits = [0u8; 5];
-    let mut len = 0;
-    let mut v = n;
-    loop {
-        digits[len] = b'0' + (v % 10) as u8;
-        len += 1;
-        v /= 10;
-        if v == 0 {
-            break;
-        }
-    }
-    out.extend(digits[..len].iter().rev());
-}
-
-fn sgr(style: Style) -> Vec<u8> {
-    let mut out = Vec::with_capacity(24);
-    sgr_into(&mut out, style);
-    out
-}
-
-/// One SGR sequence that resets the pen and sets `style`, appended to
-/// `out` without intermediate strings: a replay writes one per style run.
-fn sgr_into(out: &mut Vec<u8>, (fg, bg, attrs, ul_style, ul_color): Style) {
-    out.extend_from_slice(b"\x1b[0");
-    for (flag, code) in [
-        (CellAttrs::BOLD, &b";1"[..]),
-        (CellAttrs::DIM, b";2"),
-        (CellAttrs::ITALIC, b";3"),
-        (CellAttrs::BLINK, b";5"),
-        (CellAttrs::REVERSE, b";7"),
-        (CellAttrs::HIDDEN, b";8"),
-        (CellAttrs::STRIKETHROUGH, b";9"),
-        (CellAttrs::OVERLINE, b";53"),
-    ] {
-        if attrs.contains(flag) {
-            out.extend_from_slice(code);
-        }
-    }
-    if attrs.contains(CellAttrs::UNDERLINE) {
-        out.extend_from_slice(b";4");
-        if ul_style > 1 {
-            out.push(b':');
-            out.push(b'0' + ul_style.min(9));
-        }
-    }
-    color_params(out, fg, Some(30), 38);
-    color_params(out, bg, Some(40), 48);
-    // No short form for underline colours: every index is `58;5;n`.
-    color_params(out, ul_color, None, 58);
-    out.push(b'm');
-}
-
-fn style_of(cell: &Cell) -> Style {
-    (
-        cell.fg,
-        cell.bg,
-        cell.attrs,
-        cell.underline_style,
-        cell.underline_color,
-    )
-}
+mod style;
 
 /// The glyph to print again so a wrap is pending at (`row`, `col`), with its
 /// column: a wide glyph's lead when the cursor sits on its spacer.
@@ -140,10 +52,6 @@ fn designator(charset: Charset) -> Option<u8> {
         Charset::DecSpecialGraphics => Some(b'0'),
         Charset::British => Some(b'A'),
     }
-}
-
-fn is_blank(cell: &Cell) -> bool {
-    (cell.char == '\0' || cell.char == ' ') && cell.attrs.is_empty() && cell.bg == Color::Default
 }
 
 impl Terminal {
@@ -329,13 +237,8 @@ impl Terminal {
             out.extend_from_slice(b"\x1b[?7l");
         }
         let c = &self.cursor;
-        out.extend_from_slice(&sgr((
-            c.fg,
-            c.bg,
-            c.attrs,
-            c.underline_style,
-            c.underline_color,
-        )));
+        let (underline, its_color) = (c.underline_style, c.underline_color);
+        sgr_into(out, (c.fg, c.bg, c.attrs, underline, its_color));
         if self.cursor_style_overridden {
             let base = match self.cursor_style.shape {
                 CursorShape::Block => 1,

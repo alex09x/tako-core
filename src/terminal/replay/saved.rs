@@ -8,7 +8,8 @@
  * SPDX-License-Identifier: MIT
  */
 
-use super::{designator, is_blank, pending_wrap_cell, reprint_cell, sgr_into};
+use super::style::{is_blank, sgr_into};
+use super::{designator, pending_wrap_cell, reprint_cell};
 use crate::grid::{CursorAt, Grid};
 use crate::terminal::{SavedCursor, Terminal};
 

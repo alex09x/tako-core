@@ -14,6 +14,9 @@ pub const MAX_OSC_RAW_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_APC_RAW_BYTES: usize = 68 * 1024 * 1024;
 /// Maximum number of parameters permitted in an OSC sequence (1024).
 pub const MAX_OSC_PARAMS: usize = 1024;
+/// How many parameters of a CSI or DCS sequence are read. One that sets every
+/// attribute and three colours has 29 of them.
+pub(super) const MAX_PARAMS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {

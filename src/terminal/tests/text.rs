@@ -66,6 +66,24 @@ fn test_sgr_extended_truecolor_fg() {
     assert_eq!(cell.fg, Color::Rgb(10, 20, 30));
 }
 
+/// A library can put a whole style into one sequence.
+#[test]
+fn a_sequence_of_all_attributes_and_three_colors_is_read_whole() {
+    for colors in [
+        "38;2;1;2;3;48;2;4;5;6;58;2;7;8;9",
+        "38:2::1:2:3;48:2::4:5:6;58:2::7:8:9",
+    ] {
+        let mut term = Terminal::new(10, 5);
+        term.feed(format!("\x1b[0;1;2;3;4:3;5;7;8;9;53;{colors}mX").as_bytes());
+        let cell = term.active_grid().get(0, 0).unwrap();
+        assert_eq!(cell.attrs, CellAttrs::all(), "{colors}");
+        assert_eq!(cell.underline_style, 3, "{colors}");
+        let all = [cell.fg, cell.bg, cell.underline_color];
+        let [fg, bg, line] = [(1, 2, 3), (4, 5, 6), (7, 8, 9)].map(|(r, g, b)| Color::Rgb(r, g, b));
+        assert_eq!(all, [fg, bg, line], "{colors}");
+    }
+}
+
 #[test]
 fn test_cup_cursor_positioning() {
     let mut term = Terminal::new(20, 10);

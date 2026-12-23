@@ -120,7 +120,7 @@ impl Parser {
                 }
                 0x40..=0x7E => {
                     performer.csi_dispatch(
-                        &self.params,
+                        self.params(),
                         self.params_sep,
                         &self.intermediates,
                         self.ignore,
@@ -147,7 +147,7 @@ impl Parser {
                 0x3C..=0x3F => self.ignore = true,
                 0x40..=0x7E => {
                     performer.csi_dispatch(
-                        &self.params,
+                        self.params(),
                         self.params_sep,
                         &self.intermediates,
                         self.ignore,
@@ -168,7 +168,7 @@ impl Parser {
                 0x30..=0x3F => self.ignore = true,
                 0x40..=0x7E => {
                     performer.csi_dispatch(
-                        &self.params,
+                        self.params(),
                         self.params_sep,
                         &self.intermediates,
                         self.ignore,
@@ -202,7 +202,7 @@ impl Parser {
                     }
                     0x40..=0x7E => {
                         performer.hook(
-                            &self.params,
+                            self.params(),
                             self.params_sep,
                             &self.intermediates,
                             self.ignore,
@@ -226,7 +226,7 @@ impl Parser {
                 0x3C..=0x3F => self.ignore = true,
                 0x40..=0x7E => {
                     performer.hook(
-                        &self.params,
+                        self.params(),
                         self.params_sep,
                         &self.intermediates,
                         self.ignore,
@@ -243,7 +243,7 @@ impl Parser {
                 0x30..=0x3F => self.ignore = true,
                 0x40..=0x7E => {
                     performer.hook(
-                        &self.params,
+                        self.params(),
                         self.params_sep,
                         &self.intermediates,
                         self.ignore,

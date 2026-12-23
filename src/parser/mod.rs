@@ -13,6 +13,7 @@ mod strings;
 mod types;
 
 use ascii::scan_printable_ascii_run;
+use types::MAX_PARAMS;
 pub use types::{
     MAX_APC_RAW_BYTES, MAX_OSC_PARAMS, MAX_OSC_RAW_BYTES, ParserSnapshot, ParserView, Perform,
     State,
@@ -155,12 +156,17 @@ impl Parser {
         if self.params.is_empty() {
             self.params.push(0);
         }
-        if self.params.len() < 16 {
+        // All that are too many go into one more, which nobody is told of.
+        if self.params.len() <= MAX_PARAMS {
             if is_colon {
                 self.params_sep |= 1 << (self.params.len() - 1);
             }
             self.params.push(0);
         }
+    }
+
+    pub(super) fn params(&self) -> &[u16] {
+        &self.params[..self.params.len().min(MAX_PARAMS)]
     }
 
     pub(super) fn push_intermediate(&mut self, byte: u8) {

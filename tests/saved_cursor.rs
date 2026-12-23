@@ -178,6 +178,10 @@ fn a_restore_brings_it_back() {
             "\x1b[1;4:3;31;44m\x1b(0\x1b)A\x0e\x1b7\x1b[m\x1b(B\x0f",
         ),
         (
+            "a pen of three colours",
+            "\x1b[4;38;2;1;2;3m\x1b[48;2;4;5;6m\x1b[58;2;7;8;9m\x1b7\x1b[m",
+        ),
+        (
             "the origin mode",
             "\x1b[2;4r\x1b[?6h\x1b[2;3H\x1b7\x1b[?6l\x1b[H",
         ),
