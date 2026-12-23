@@ -72,16 +72,7 @@ impl Grid {
     ) -> Moved {
         let new_cols = new_cols.max(1);
         let new_rows = new_rows.max(1);
-        let on_screen = |at: CursorAt| CursorAt {
-            row: at.row.min(self.rows - 1),
-            col: at.col.min(self.cols - 1),
-            ..at
-        };
-        let marks = Marks {
-            cursor: marks.cursor.map(on_screen),
-            saved: marks.saved.map(on_screen),
-            ..marks
-        };
+        let marks = marks.on_screen(self);
 
         // Upstream grows the active area into adjacent history when the cursor
         // is at the bottom, so rows archived by a transient one-row

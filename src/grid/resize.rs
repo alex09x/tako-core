@@ -12,75 +12,10 @@ use super::marks::{CursorAt, Marks, Moved};
 use super::types::{Cell, Grid, RowOwner, ScrollbackRow, SemanticPrompt};
 
 impl Grid {
-    /// Resize without reflow: each row is truncated or padded to the new
-    /// width, rows are truncated/padded to the new height. Used when
-    /// wraparound is off (rows can't be soft-wrapped continuations).
+    /// Resize while wraparound is off: no line is wrapped again. The rows of
+    /// the screen are cut or filled to the new width.
     pub fn resize_no_reflow(&mut self, new_cols: usize, new_rows: usize) {
-        let new_cols = new_cols.max(1);
-        let new_rows = new_rows.max(1);
-
-        let old_cols = self.cols;
-        let old_rows = self.rows;
-        let min_rows = old_rows.min(new_rows);
-        let min_cols = old_cols.min(new_cols);
-
-        // Snapshot the retained rows in *logical* order before the physical
-        // layout (and `row_offset`) is thrown away.
-        let kept: Vec<(Vec<Cell>, bool, SemanticPrompt, RowOwner)> = (0..min_rows)
-            .map(|r| {
-                (
-                    self.row_slice(r).to_vec(),
-                    self.is_line_wrapped(r),
-                    self.row_semantic_prompt(r),
-                    self.row_owner(r),
-                )
-            })
-            .collect();
-
-        self.cols = new_cols;
-        self.rows = new_rows;
-        self.row_offset = 0;
-        self.row_slots = (0..new_rows).collect();
-        self.cells = vec![vec![Cell::default(); new_cols]; new_rows];
-        self.line_wrapped = vec![false; new_rows];
-        self.row_semantic = vec![SemanticPrompt::Unset; new_rows];
-        self.row_owner = vec![RowOwner::Empty; new_rows];
-        self.dirty = vec![true; new_rows];
-        self.row_may_have_wide = vec![false; new_rows];
-
-        for (r, (old_row, wrapped, semantic, owner)) in kept.into_iter().enumerate() {
-            self.line_wrapped[r] = wrapped;
-            self.row_semantic[r] = semantic;
-            self.row_owner[r] = owner;
-
-            self.cells[r][..min_cols].copy_from_slice(&old_row[..min_cols]);
-            if new_cols > old_cols
-                && let Some(last) = self.cells[r][..old_cols].last_mut()
-            {
-                // Away from the edge this is a blank.
-                last.clear_spacer_head();
-            }
-            // A wide character had no second cell in a row of one.
-            if let [wide] = old_row[..]
-                && new_cols > 1
-                && self.cell_is_wide(&wide)
-            {
-                self.cells[r][1] = wide.wide_spacer();
-            }
-
-            if new_cols < old_cols && min_cols > 0 {
-                // The truncation would leave a wide cell whose spacer fell
-                // off the right edge: blank the orphan.
-                if !old_row[min_cols - 1].is_wide_spacer
-                    && matches!(old_row.get(min_cols), Some(c) if c.is_wide_spacer)
-                {
-                    self.cells[r][min_cols - 1] = Cell::default();
-                }
-            }
-            self.row_may_have_wide[r] = self.cells[r]
-                .iter()
-                .any(|cell| cell.is_wide_spacer || cell.is_wide_spacer_head);
-        }
+        self.resize_cut(new_cols, new_rows, Marks::default());
     }
 
     /// [`Self::resize_no_reflow`] with the cursors at their places.
@@ -90,8 +25,46 @@ impl Grid {
         new_rows: usize,
         marks: Marks<'_>,
     ) -> Moved {
-        self.resize_no_reflow(new_cols, new_rows);
-        self.settle(marks.into(), 0)
+        let marks = marks.on_screen(self);
+        // Rows that go to the history take all of their text with them.
+        let shorter = new_rows < self.rows;
+        if !shorter {
+            self.cut_rows(new_cols.max(1));
+        }
+        let moved = self.resize_rows_only(new_rows.max(1), marks);
+        if shorter {
+            self.cut_rows(new_cols.max(1));
+        }
+        self.settle(moved, 0)
+    }
+
+    fn cut_rows(&mut self, new_cols: usize) {
+        let old_cols = std::mem::replace(&mut self.cols, new_cols);
+        for row in 0..self.rows {
+            let slot = self.phys(row);
+            let mut cells = std::mem::take(&mut self.cells[slot]);
+            if new_cols > old_cols {
+                if let Some(last) = cells.last_mut() {
+                    // Away from the edge this is a blank.
+                    last.clear_spacer_head();
+                }
+                // A wide character had no second cell in a row of one.
+                if let [wide] = cells[..]
+                    && self.cell_is_wide(&wide)
+                {
+                    cells.push(wide.wide_spacer());
+                }
+            } else if cells.get(new_cols).is_some_and(|cell| cell.is_wide_spacer) {
+                // The cut would leave a wide character without its second cell.
+                cells[new_cols - 1] = Cell::default();
+            }
+            cells.resize(new_cols, Cell::default());
+            let mut wide = cells.iter();
+            self.row_may_have_wide[slot] =
+                wide.any(|cell| cell.is_wide_spacer || cell.is_wide_spacer_head);
+            self.cells[slot] = cells;
+        }
+        self.mark_all_dirty();
     }
 
     /// Resize the grid to `new_cols` x `new_rows`.
@@ -117,8 +90,8 @@ impl Grid {
         moved.cursor.map(|at| (at.row, at.col))
     }
 
-    /// Resize at the same width. Rows that come back from the history have to
-    /// have it too.
+    /// Resize at the same width. Rows of the history that have another one
+    /// stay there.
     pub(super) fn resize_rows_only(&mut self, new_rows: usize, marks: Marks<'_>) -> Moved {
         use std::cmp::Ordering;
         let mut moved = Moved::from(marks);
@@ -132,7 +105,9 @@ impl Grid {
                 let extra = new_rows - self.rows;
                 let at_bottom = marks.cursor.is_some_and(|at| at.row + 1 >= self.rows);
                 let restored_count = if at_bottom {
-                    extra.min(self.scrollback.len())
+                    let newest = self.scrollback.iter().rev().take(extra);
+                    let fits = |row: &&ScrollbackRow| row.cells.len() == self.cols;
+                    newest.take_while(fits).count()
                 } else {
                     0
                 };

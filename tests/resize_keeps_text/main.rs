@@ -16,6 +16,7 @@
 //! width and has to be rewrapped rather than dropped.
 
 mod cursor;
+mod no_wrap;
 mod random;
 mod saved;
 

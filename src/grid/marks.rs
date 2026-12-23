@@ -44,6 +44,22 @@ pub(crate) struct Marks<'a> {
     pub(crate) anchors: &'a [(u64, usize)],
 }
 
+impl Marks<'_> {
+    /// Cursors from outside can be anywhere.
+    pub(super) fn on_screen(self, grid: &Grid) -> Self {
+        let clamp = |at: CursorAt| CursorAt {
+            row: at.row.min(grid.rows - 1),
+            col: at.col.min(grid.cols - 1),
+            ..at
+        };
+        Self {
+            cursor: self.cursor.map(clamp),
+            saved: self.saved.map(clamp),
+            ..self
+        }
+    }
+}
+
 /// Where a resize has put them.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Moved {

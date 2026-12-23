@@ -224,18 +224,28 @@ fn test_resize_no_reflow_after_wraparound() {
     g.set_line_wrapped(1, true);
     g.set_row_semantic_prompt(1, SemanticPrompt::PromptContinuation);
 
+    let history = g.scrollback_len();
     g.resize_no_reflow(2, 2);
     assert_eq!(g.cols(), 2);
     assert_eq!(g.rows(), 2);
-    assert_eq!(row_chars(&g, 0), "aa");
-    assert_eq!(row_chars(&g, 1), "bb");
-    assert!(!g.is_line_wrapped(0));
-    assert!(g.is_line_wrapped(1));
-    assert_eq!(g.row_semantic_prompt(0), SemanticPrompt::Unset);
-    assert_eq!(g.row_semantic_prompt(1), SemanticPrompt::PromptContinuation);
+    assert_eq!(row_chars(&g, 0), "bb");
+    assert_eq!(row_chars(&g, 1), "cc");
+    assert!(g.is_line_wrapped(0));
+    assert!(!g.is_line_wrapped(1));
+    assert_eq!(g.row_semantic_prompt(0), SemanticPrompt::PromptContinuation);
+    assert_eq!(g.row_semantic_prompt(1), SemanticPrompt::Unset);
+    // The first row is in the history, as wide as it was.
+    assert_eq!(g.scrollback_len(), history + 1);
+    let row: String = g
+        .scrollback_line(0)
+        .unwrap()
+        .iter()
+        .map(|c| c.char)
+        .collect();
+    assert_eq!(row, "aaaa");
 
     g.scroll_up(1);
-    assert_eq!(row_chars(&g, 0), "bb");
+    assert_eq!(row_chars(&g, 0), "cc");
     assert_eq!(row_chars(&g, 1), "\0\0");
 }
 
