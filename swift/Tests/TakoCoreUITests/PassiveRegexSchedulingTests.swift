@@ -101,6 +101,27 @@ final class PassiveRegexSchedulingTests: XCTestCase {
         XCTAssertEqual(view.triggerHighlightsLayer.sublayers?.count, 3)
     }
 
+    func testALineWaitsForAHostThatCanBeToldOfIt() throws {
+        let view = TakoTerminalNSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        view.triggerBudget = TerminalTriggerBudget(now: { 0 })
+        view.feed(data: Data("xyz\r\nxyz".utf8))
+        view.regexTriggers = [try XCTUnwrap(TerminalRegexTrigger(pattern: "xyz", action: .both))]
+
+        // The first host leaves as soon as it is told of a line.
+        var rows: [Int] = []
+        view.onTriggerMatched = { [unowned view] _, _, row in
+            rows.append(row)
+            view.onTriggerMatched = nil
+        }
+        view.updateRegexTriggerHighlights()
+        XCTAssertEqual(rows, [0])
+        view.updateRegexTriggerHighlights()
+
+        view.onTriggerMatched = { _, _, row in rows.append(row) }
+        view.updateRegexTriggerHighlights()
+        XCTAssertEqual(rows, [0, 1])
+    }
+
     func testASlowMatchTakesAHighlightAwayOnlyIfItIsNoAccident() throws {
         let view = TakoTerminalNSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         view.feed(data: Data("xyz".utf8))

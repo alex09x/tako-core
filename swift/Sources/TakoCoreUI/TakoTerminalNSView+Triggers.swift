@@ -22,8 +22,10 @@ extension TakoTerminalNSView {
         let news = highlightMatches()
         let update = triggerUpdates
         for match in news where update == triggerUpdates {
+            // Without anybody to tell, the line waits.
+            guard let tell = onTriggerMatched else { return }
             if notifiedTriggerMatches[match.trigger.id, default: []].insert(match.line).inserted {
-                onTriggerMatched?(match.trigger, match.text, match.row)
+                tell(match.trigger, match.text, match.row)
             }
         }
     }
