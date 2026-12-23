@@ -172,7 +172,7 @@ strings in `argv`, with the executable first. No shell quoting is applied.
 | `hello` | `version` equal to 1 | Host information above |
 | `session.list` | `{}` | Array of readable managed sessions, sorted by name. Unreachable entries may be omitted |
 | `session.info` | `name` | One session record |
-| `session.create` | `name`, `argv`, optional `cwd`, optional boolean `graphemeClusters` | Detached session record. Empty argv selects the default shell |
+| `session.create` | `name`, `argv`, optional `cwd`, optional boolean `graphemeClusters` | Detached session record. Empty argv selects the default shell. The terminal has 24 rows and 80 columns until a client attaches |
 | `session.attach` | `name`, `size`, optional `identity` | `attached` name and `signal` object |
 | `session.run` | `name`, `size`, nonempty `argv`, optional `cwd`, optional booleans `graphemeClusters` and `pipe_input` | Same as attach, then output and exit |
 | `session.snapshot` | `name` | `{"text":"…"}` with plain screen and scrollback, up to 174,762 UTF-8 bytes. Larger histories fail |

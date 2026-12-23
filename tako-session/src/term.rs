@@ -32,7 +32,8 @@ fn winsize(fd: i32) -> Option<Resize> {
 }
 
 /// The size of the terminal on `fd`, else on stdout, stdin, stderr (other
-/// than `fd`), else `/dev/tty`, else 24x120.
+/// than `fd`), else `/dev/tty`, else 24x80: what a server gives a session
+/// that has no client yet.
 pub fn terminal_size(fd: i32) -> Resize {
     if let Some(size) = winsize(fd) {
         return size;
@@ -56,7 +57,7 @@ pub fn terminal_size(fd: i32) -> Resize {
     }
     Resize {
         rows: 24,
-        cols: 120,
+        cols: 80,
         xpixel: 0,
         ypixel: 0,
     }

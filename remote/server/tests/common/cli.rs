@@ -276,6 +276,17 @@ fn a_takeover_ends_the_first_client_and_a_view_types_nothing() {
     assert!(!text.contains("<typed>"), "{text}");
 }
 
+/// What a program draws first is for the size its terminal keeps.
+#[test]
+#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
+fn a_new_session_starts_with_the_size_it_has_without_a_client() {
+    let f = Fixture::new();
+    let script = "stty size; read x";
+    f.ok(&["session", "create", "one", "--", "/bin/sh", "-c", script]);
+    wait("the size", || !screen(&f, "one").trim().is_empty());
+    assert_eq!(screen(&f, "one").trim(), "24 80");
+}
+
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn a_large_piped_input_arrives_whole() {

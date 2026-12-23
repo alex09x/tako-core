@@ -387,7 +387,8 @@ A `sessionId` identifies a session and grants no access to it.
 {: title="Session methods"}
 
 `argv` is the program and its arguments, passed without a shell. An empty
-array means the account's default shell. `cwd` is an absolute path.
+array means the account's default shell. `cwd` is an absolute path. The
+terminal has 24 rows and 80 columns until a client attaches.
 `graphemeClusters` tells how the client's emulator places characters
 ({{restore}}).
 
