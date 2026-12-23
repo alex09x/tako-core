@@ -16,8 +16,9 @@ pub(crate) fn row_ansi(term: &Terminal, row: usize, out: &mut Vec<u8>) {
     let cols = term.active_grid().cols();
     let cells = term.viewport_row(row);
     let mut last: Option<(Color, Color, CellAttrs)> = None;
-    let mut trailing_blanks = 0usize;
     let mut line: Vec<u8> = Vec::with_capacity(cols * 2);
+    // Where the line ends without its trailing blanks.
+    let mut end = 0;
     for cell in cells.iter() {
         if cell.is_wide_spacer {
             continue;
@@ -28,18 +29,17 @@ pub(crate) fn row_ansi(term: &Terminal, row: usize, out: &mut Vec<u8>) {
             line.extend_from_slice(sgr_for(style).as_bytes());
             last = Some(style);
         }
-        if ch == ' ' && cell.attrs.is_empty() && cell.bg == Color::Default {
-            trailing_blanks += 1;
-        } else {
-            trailing_blanks = 0;
-        }
         let mut buf = [0u8; 4];
         line.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
         line.extend_from_slice(term.active_grid().grapheme(cell).as_bytes());
+        let is_blank = cell.is_space() && cell.attrs.is_empty() && cell.bg == Color::Default;
+        if !is_blank {
+            end = line.len();
+        }
     }
     // Trim trailing default-styled blanks; they carry no information and
     // bloat every frame the Go side ships to its UI.
-    line.truncate(line.len() - trailing_blanks.min(line.len()));
+    line.truncate(end);
     out.extend_from_slice(&line);
     if last.is_some() {
         out.extend_from_slice(b"\x1b[0m");

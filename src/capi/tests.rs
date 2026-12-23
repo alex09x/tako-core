@@ -194,6 +194,31 @@ fn ansi_render_carries_styles() {
     prod_vt_free(vt);
 }
 
+/// A space can have a combining mark. It is no blank then.
+#[test]
+fn ansi_render_keeps_an_accent_on_a_space() {
+    let vt = prod_vt_new(20, 5, 100);
+    let data = "a\r\n \u{301}\x1b[H".as_bytes();
+    prod_vt_write(vt, data.as_ptr(), data.len());
+    for render in [prod_vt_viewport_ansi, prod_vt_snapshot_ansi_v2] {
+        let ansi = unsafe { take(|o, l| render(vt, o, l)) }.unwrap();
+        let text = String::from_utf8(ansi).unwrap();
+        assert!(text.contains(" \u{301}\x1b[0m"), "{text:?}");
+    }
+    prod_vt_free(vt);
+}
+
+/// Blanks at the end of a row are left out with the colours they have.
+#[test]
+fn ansi_render_leaves_out_blanks_of_any_colour() {
+    let vt = prod_vt_new(20, 1, 100);
+    let data = b"x\x1b[31m \x1b[32m ";
+    prod_vt_write(vt, data.as_ptr(), data.len());
+    let ansi = unsafe { take(|o, l| prod_vt_viewport_ansi(vt, o, l)) }.unwrap();
+    assert_eq!(String::from_utf8(ansi).unwrap(), "\x1b[0mx\x1b[0m");
+    prod_vt_free(vt);
+}
+
 #[test]
 fn title_and_responses_drain() {
     let vt = prod_vt_new(10, 2, 100);

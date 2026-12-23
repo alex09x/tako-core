@@ -86,7 +86,7 @@ impl<'t> Rows<'t> {
         for cell in cells.iter().filter(|c| !c.is_wide_spacer) {
             let style = HistoryStyle::of(cell);
             let written = self.styled() && (cell.char != '\0' || !style.is_default());
-            if !written && (cell.char == '\0' || cell.char == ' ') {
+            if !written && cell.is_space() {
                 self.blank_cells += 1;
                 continue;
             }

@@ -144,9 +144,9 @@ pub extern "C" fn prod_vt_snapshot_ansi_v2(
         let mut last_active_row = cursor_row.min(rows.saturating_sub(1));
         for r in (0..rows).rev() {
             let cells = t.viewport_row(r);
-            let has_content = cells.iter().any(|c| {
-                (c.char != '\0' && c.char != ' ') || !c.attrs.is_empty() || c.bg != Color::Default
-            });
+            let has_content = cells
+                .iter()
+                .any(|c| !c.is_space() || !c.attrs.is_empty() || c.bg != Color::Default);
             if has_content {
                 last_active_row = last_active_row.max(r);
                 break;

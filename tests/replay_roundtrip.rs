@@ -101,6 +101,16 @@ fn a_blank_row_that_continues_another_keeps_its_place() {
     assert_eq!(text(&replayed(&src)), text(&src));
 }
 
+/// A space can have a combining mark. It is no blank then.
+#[test]
+fn an_accent_on_a_space_comes_back() {
+    let text = "a \u{301}b \u{301}\r\n \u{301}";
+    let src = source(10, 3, text.as_bytes());
+    assert_eq!(replayed(&src).dump_text(), src.dump_text());
+    let plain = String::from_utf8(src.history(HistoryFormat::Plain)).unwrap();
+    assert_eq!(plain, text.replace('\r', ""));
+}
+
 /// Rows of one line in the history and on the screen stay one line. If the
 /// history has some of it at another width, at least the screen is the same.
 #[test]

@@ -123,7 +123,7 @@ pub(super) fn style_of(cell: &Cell) -> Style {
 }
 
 pub(super) fn is_blank(cell: &Cell) -> bool {
-    (cell.char == '\0' || cell.char == ' ') && cell.attrs.is_empty() && cell.bg == Color::Default
+    cell.is_space() && cell.attrs.is_empty() && cell.bg == Color::Default
 }
 
 #[cfg(test)]

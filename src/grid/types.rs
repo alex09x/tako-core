@@ -75,10 +75,7 @@ impl RowOwner {
     /// The owner a row of `cells` gets when nothing better is known: clean
     /// when it shows nothing, otherwise of unknown origin.
     pub fn of_cells(cells: &[Cell]) -> RowOwner {
-        if cells
-            .iter()
-            .all(|c| (c.char == '\0' || c.char == ' ') && c.grapheme == 0)
-        {
+        if cells.iter().all(Cell::is_space) {
             RowOwner::Empty
         } else {
             RowOwner::Unowned
@@ -154,6 +151,11 @@ impl Cell {
             grapheme: 0,
             ..*self
         }
+    }
+
+    /// Nothing is written here, or a space that has no combining mark.
+    pub(crate) fn is_space(&self) -> bool {
+        (self.char == '\0' || self.char == ' ') && self.grapheme == 0
     }
 
     /// Turn a spacer head into a blank like any other, with its background.
