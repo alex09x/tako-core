@@ -4659,7 +4659,7 @@ dependencies = [
 
 [[package]]
 name = "tako-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64",
  "bitflags 2.13.1",
@@ -4680,7 +4680,7 @@ dependencies = [
 
 [[package]]
 name = "tako-session"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "tako-core",

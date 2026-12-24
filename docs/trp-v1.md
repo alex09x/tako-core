@@ -1,6 +1,6 @@
 # Tako Remote Protocol 1
 
-**Draft 3 · 2026-12-22 · wire version 1**
+**Draft 3 · 2026-12-22 · tako-core 0.4.0 · wire version 1**
 
 TRP connects a terminal to a user account that can run programs on another
 machine. It carries an interactive PTY and control messages over one ordered
@@ -323,7 +323,7 @@ There is no TRP permission grant, prompt forwarding or file transfer method.
 | 925–926 | Separate broker and SDKs, then per-stream output buffering. Same wire format |
 | tako-core 0.2.0 | First tagged draft. Detaching a run returns an empty END without waiting for the program to exit |
 | tako-core 0.2.2 | Adds revisioned layouts and confirmed session shutdown. The frame format is unchanged. |
-| after 0.3.0 | Adds the extensions, which a client has to offer in hello, and `data` in errors |
+| tako-core 0.4.0 | Adds the extensions, which a client has to offer in hello, and `data` in errors |
 
 When present, consult the feature strings before using extensions.
 `attach.identity` means the server checks the supplied pair. `agent.event`

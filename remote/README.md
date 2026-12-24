@@ -7,12 +7,12 @@ process owns each PTY. Its private protocol is separate from TRP.
 
 ## Install the host tools
 
-The [0.3.0 release](https://github.com/alex09x/tako-core/releases/tag/v0.3.0)
+The [0.4.0 release](https://github.com/alex09x/tako-core/releases/tag/v0.4.0)
 includes a pair of executables for each platform. Choose macOS arm64,
-Linux x86_64 or Linux arm64. The Linux programs need glibc 2.34 or later, but
-`tako` for arm64 needs 2.39 before 0.4. Check the archive against `SHA256SUMS`
-before extracting it. Keep both files in the same directory. The SSH bridge
-expects `~/.local/bin/tako` and `~/.local/bin/tako-session` on the host.
+Linux x86_64 or Linux arm64. The Linux programs need glibc 2.34 or later. Check
+the archive against `SHA256SUMS` before extracting it. Keep both files in the
+same directory. The SSH bridge expects `~/.local/bin/tako` and
+`~/.local/bin/tako-session` on the host.
 Check for existing commands before installing. `tako --version` tells the
 version of the one that is there; before 0.4 it prints nothing. Start with
 `tako server status` to check for a running broker or `tako server start` to
@@ -48,7 +48,7 @@ silent, as after a change of the network, counts as lost after about 15 seconds.
 ssh cannot ask for a password in these tries, so a login that needs one ends
 them. Keys that had not reached the program are reported at the end. With
 `--resend` they are typed again, together with what you type or begin to paste
-until that line appears, unless somebody else has typed into the session in the
+until that line appears, unless another client has had the session in the
 meantime. A session or host with an older version comes back too, but its whole
 screen is drawn again, lost keys are not reported, and it can take a minute until
 a silent connection counts as lost.

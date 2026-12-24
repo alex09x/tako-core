@@ -283,11 +283,12 @@ member of an extension on such a connection, except for new members in
 session records, which a client ignores as described above.
 
 A client MUST NOT use a method or a parameter of an extension listed in
-{{features}} that is not in `enabled`. A server that knows the feature refuses such a request with
-`not_enabled`. An older server ignores the parameter and carries out the
-rest: a close that names a `sessionId` would then close any session of that
-name. A client checks `enabled` again on each new connection, because the
-server can have been replaced by an older one in the meantime.
+{{features}} that is not in `enabled`. A server that knows the feature
+refuses such a request with `not_enabled`. An older server ignores the
+parameter and carries out the rest: a close that names a `sessionId` would
+then close any session of that name. A client checks `enabled` again on each
+new connection, because the server can have been replaced by an older one in
+the meantime.
 
 A client MUST NOT assume from `enabled` that every session supports an
 extension. A session may have been started by an older version of the
@@ -910,8 +911,8 @@ Before the first `layout.set` the revision is 0 and the layout is null.
 and increases the revision by one. Both `base` and `revision` are unsigned
 JSON integers here. If `base` is not current, the error is `conflict`, and the
 client reads the layout again before it decides what to write. The server
-MUST store the document durably before it answers. The server does not announce a change: a client reads the
-layout when it connects.
+MUST store the document durably before it answers. The server does not
+announce a change: a client reads the layout when it connects.
 
 ~~~ json
 {"version":1,
@@ -932,10 +933,10 @@ layout when it connects.
 ~~~
 
 A window has its `frame` (x, y, width and height), the index `selectedTab`,
-and at least one entry in `tabs`; `key` is true for the window that had the keyboard. A tab has an
-`id`, the tree `root`, `panes` and `tiled`, and may have a `title`, a
-`color` and the pane in `focus`. The ids of tabs and of panes are unique in
-the document.
+and at least one entry in `tabs`; `key` is true for the window that had the
+keyboard. A tab has an `id`, the tree `root`, `panes` and `tiled`, and may
+have a `title`, a `color` and the pane in `focus`. The ids of tabs and of
+panes are unique in the document.
 
 A node of the tree is a `view`, which shows a session in a pane, or a
 `split` with a `left` and a `right` node. The `direction` of a split is
@@ -1039,10 +1040,10 @@ stored values and unread output. A server needs a limit for each of them.
 The limits of the streams and of metadata are part of the protocol.
 
 Metadata and the layout are readable by every client of the account and are
-stored on disk. They are unsuitable for passwords and keys. A client MUST NOT execute a value
-or use it as a path or a command without the user's consent, since any
-program of the account can set it. The same applies to retained screens,
-which is why they are kept only on request.
+stored on disk. They are unsuitable for passwords and keys. A client MUST NOT
+execute a value or use it as a path or a command without the user's consent,
+since any program of the account can set it. The same applies to retained
+screens, which is why they are kept only on request.
 
 The security considerations of SSH {{RFC4251}} apply where it is the
 transport.
@@ -1118,11 +1119,14 @@ an RFC.
 
 tako-core {{TAKOCORE}} has a server, a command line client and a Rust
 library, and a client library in Swift, under the MIT license. They
-implement everything this document describes, on Linux and macOS, and are
-used by the Tako terminal emulator for the base protocol, which includes
-the shared layout. The repository
-contains test vectors for the framing and tests that run the extensions
-against real pseudo-terminals. No independent implementation is known.
+implement everything this document describes, on Linux and macOS. The
+repository contains test vectors for the framing and tests that run the
+extensions against real pseudo-terminals.
 
-The server stores `appearance` ({{layout}}) as it does every member of a
-layout. The Tako application does not use it yet.
+The Tako terminal emulator runs its local and remote terminals on this
+server. Since version 0.4.0 it returns to a session after a lost connection,
+lets the user watch a session or take it over, and keeps the `appearance` of
+workspaces, tabs and panes in the shared layout. It does not use metadata
+and retained sessions yet.
+
+No independent implementation is known.

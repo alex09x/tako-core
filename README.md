@@ -31,7 +31,7 @@ Details, limits and the versioning rules are in [docs/takocore.md](docs/takocore
 
 ## Tako Web
 
-Download [Tako Web v0.3.0](https://github.com/alex09x/tako-core/releases/download/v0.3.0/tako-web-v0.3.0.tar.gz)
+Download [Tako Web v0.4.0](https://github.com/alex09x/tako-core/releases/download/v0.4.0/tako-web-v0.4.0.tar.gz)
 and verify it against `SHA256SUMS`. Serve the extracted files over HTTP and open
 `example.html` to try local echo. The browser runs the Rust terminal engine
 through WebAssembly and redraws changed rows. No npm install or CDN is required.
@@ -41,7 +41,7 @@ keystrokes and device replies, and reconnect by replaying a session.
 
 ## Tako Remote
 
-Download the [host tools](https://github.com/alex09x/tako-core/releases/tag/v0.3.0) for macOS arm64, Linux x86_64 or Linux arm64. Verify the archive against `SHA256SUMS`. On the host, put the matching `tako` and `tako-session` executables together in `~/.local/bin`. On the client, use the `tako` command from the archive for your platform. Check for an existing command before installing.
+Download the [host tools](https://github.com/alex09x/tako-core/releases/tag/v0.4.0) for macOS arm64, Linux x86_64 or Linux arm64. Verify the archive against `SHA256SUMS`. On the host, put the matching `tako` and `tako-session` executables together in `~/.local/bin`. On the client, use the `tako` command from the archive for your platform. Check for an existing command before installing.
 
 If `ssh build-mac` already works, try a persistent shell.
 
@@ -76,7 +76,7 @@ Client authors can start with the [Rust and Swift examples](remote/README.md), [
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/alex09x/tako-core", exact: "0.3.0"),
+    .package(url: "https://github.com/alex09x/tako-core", exact: "0.4.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -91,7 +91,7 @@ SwiftPM downloads `TakoCore.xcframework` from the release and checks it against 
 
 ```toml
 [dependencies]
-tako-core = { git = "https://github.com/alex09x/tako-core", tag = "v0.3.0" }
+tako-core = { git = "https://github.com/alex09x/tako-core", tag = "v0.4.0" }
 ```
 
 ```rust
@@ -110,12 +110,12 @@ println!("{}", term.dump());
 
 ### tako-session
 
-The [current host archives](https://github.com/alex09x/tako-core/releases/tag/v0.3.0) include `tako-session` for macOS arm64, Linux x86_64 and Linux arm64. On an Apple silicon Mac, run the following in a new directory. The example verifies the archive and runs the bundled tool without replacing an existing installation.
+The [current host archives](https://github.com/alex09x/tako-core/releases/tag/v0.4.0) include `tako-session` for macOS arm64, Linux x86_64 and Linux arm64. On an Apple silicon Mac, run the following in a new directory. The example verifies the archive and runs the bundled tool without replacing an existing installation.
 
 ```sh
 set -e
-release=https://github.com/alex09x/tako-core/releases/download/v0.3.0
-archive=tako-remote-0.3.0-macos-arm64.zip
+release=https://github.com/alex09x/tako-core/releases/download/v0.4.0
+archive=tako-remote-0.4.0-macos-arm64.zip
 curl -fLO "$release/$archive"
 curl -fLO "$release/SHA256SUMS"
 awk -v name="$archive" '$2 == name' SHA256SUMS | shasum -a 256 -c -
