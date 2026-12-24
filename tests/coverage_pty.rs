@@ -15,6 +15,10 @@ use std::os::unix::io::AsRawFd;
 use std::time::{Duration, Instant};
 use tako_core::pty::Pty;
 
+/// The first line for a shell that a test types into. `/bin/sh` is bash on
+/// macOS and would keep the lines in the history of whoever runs the tests.
+const NO_HISTORY: &[u8] = b"unset HISTFILE\n";
+
 /// Reads and discards the master's output until the child side closes, then
 /// reaps the child. On macOS a process exiting on a pty blocks in close until
 /// its pending output has been read, so waiting without draining can hang
@@ -153,6 +157,7 @@ fn test_spawn_command_basic_and_pid() {
 fn test_spawn_shell_convenience_and_io() {
     let mut pty = Pty::spawn("/bin/sh", 24, 80);
     assert!(pty.pid() > 0);
+    pty.master.write_all(NO_HISTORY).unwrap();
     pty.master.write_all(b"echo hello_from_shell\n").unwrap();
     pty.master.flush().unwrap();
     let out = read_until(&mut pty, "hello_from_shell", Duration::from_secs(5))
@@ -218,6 +223,7 @@ fn test_resize_stty_size_interactive() {
     let mut pty = Pty::spawn("/bin/sh", 24, 80);
     assert!(pty.pid() > 0);
 
+    pty.master.write_all(NO_HISTORY).unwrap();
     pty.master.write_all(b"stty size\n").unwrap();
     pty.master.flush().unwrap();
     let out1 =
@@ -321,6 +327,7 @@ fn test_master_clone_and_bidirectional_flow() {
     let mut pty = Pty::spawn("/bin/sh", 24, 80);
     let mut sink = pty.master.try_clone().expect("try_clone pty master");
 
+    sink.write_all(NO_HISTORY).unwrap();
     sink.write_all(b"printf 'clone_stream_test\\n'\n").unwrap();
     sink.flush().unwrap();
 
