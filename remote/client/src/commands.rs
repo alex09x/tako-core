@@ -31,6 +31,7 @@ pub fn from_session(args: &[&str]) -> Option<Result<Value>> {
 pub const HELP: &str = r#"Tako Remote · TRP 1
 
   tako server start|status|stop|serve|connect
+  tako server stop --pid PID    only if the server has this pid
   tako server layout get|set BASE    tako remote layout HOST get|set BASE
   set reads the layout document from stdin
   tako server bench [SAMPLES]    tako remote bench HOST [SAMPLES]
@@ -39,8 +40,9 @@ pub const HELP: &str = r#"Tako Remote · TRP 1
   tako server metadata [--session NAME] delete KEY [--base REVISION]
   VALUE - reads stdin. The same with: tako remote metadata HOST ...
   tako session list|info-live NAME|snapshot NAME|close NAME
-  tako session attach NAME [--takeover] [--reconnect [--resend]] [--no-detach-key]
-  tako session view NAME [--no-detach-key]    watch without typing
+  tako session attach NAME [--only PID@CREATED] [--takeover] [--reconnect [--resend]] [--no-detach-key]
+  tako session view NAME [--only PID@CREATED] [--no-detach-key]    watch without typing
+  --only refuses a later session with the same name. The JSON list of sessions has both numbers.
   tako session create NAME [--cwd /path] [--retain SECONDS[,screen]] [-- PROGRAM ARG...]
   --retain keeps the exit status, and with ,screen the last screen, after the program ends
   tako session run NAME [--cwd /path] [--no-detach-key] -- PROGRAM ARG...
@@ -49,8 +51,8 @@ pub const HELP: &str = r#"Tako Remote · TRP 1
   tako remote list HOST
   tako remote create HOST NAME [--cwd /path] [--retain SECONDS[,screen]] [-- PROGRAM ARG...]
   tako remote run HOST [NAME] [--cwd /path] [--no-detach-key] -- PROGRAM ARG...
-  tako remote attach HOST NAME [--takeover] [--reconnect [--resend]] [--no-detach-key]
-  tako remote view HOST NAME [--no-detach-key]
+  tako remote attach HOST NAME [--only PID@CREATED] [--takeover] [--reconnect [--resend]] [--no-detach-key]
+  tako remote view HOST NAME [--only PID@CREATED] [--no-detach-key]
   tako remote snapshot HOST NAME
   tako remote close HOST NAME
   tako remote close-all HOST --confirmed    reads confirmed session list from stdin
@@ -118,10 +120,16 @@ pub fn dispatch(argv: &[String], callbacks: Callbacks) -> Option<ExitCode> {
     Some(ExitCode::SUCCESS)
 }
 
-fn attach_options(flags: &[&str]) -> Result<Options> {
+fn attach_options(mut flags: &[&str]) -> Result<Options> {
     let mut options = Options::default();
-    for flag in flags {
+    while let [flag, rest @ ..] = flags {
+        flags = rest;
         match *flag {
+            "--only" => {
+                let (identity, rest) = flags.split_first().ok_or(HELP)?;
+                options.only = Some(identity.parse()?);
+                flags = rest;
+            }
             "--takeover" => options.takeover = true,
             "--reconnect" => options.reconnect = true,
             "--resend" => options.resend = true,
@@ -151,12 +159,22 @@ fn dispatch_inner(args: &[&str], callbacks: Callbacks) -> Result<Option<Value>> 
     let (host, action, params) = match args {
         ["agent", "hooks", provider] => return agent::hooks(provider).map(Some),
         ["agent", "event", _] => return Err("agent events require a managed session".into()),
-        ["server", op @ ("start" | "status" | "stop")] => {
-            let mut c = Client::open(None, *op == "start")?;
-            if *op == "stop" {
-                return c.call("server.stop", json!({})).map(Some);
-            }
+        ["server", op @ ("start" | "status")] => {
+            let c = Client::open(None, *op == "start")?;
             return Ok(Some(c.hello.clone()));
+        }
+        ["server", "stop", only @ ..] => {
+            let pid = match only {
+                [] => None,
+                ["--pid", pid] => Some(pid.parse::<u64>().map_err(error)?),
+                _ => return Err(HELP.into()),
+            };
+            let mut c = Client::open(None, false)?;
+            // The answer to `hello` and the request go over one connection.
+            if pid.is_some_and(|pid| c.hello["pid"] != pid) {
+                return Err(format!("another server runs, with pid {}", c.hello["pid"]));
+            }
+            return c.call("server.stop", json!({})).map(Some);
         }
         ["server", "bench", args @ ..] => (None, "bench", args),
         ["server", "list"] => (None, "list", &[][..]),

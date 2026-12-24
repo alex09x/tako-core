@@ -15,6 +15,38 @@ use super::terminal::Raw;
 use super::wire::*;
 use serde_json::{Value, json};
 
+/// What tells a session from a later one with its name. Every record of
+/// `session.list` has both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Identity {
+    pub pid: u64,
+    /// The seconds from 1970 to its start.
+    pub created: u64,
+}
+
+impl Identity {
+    fn is_of(self, record: &Value) -> bool {
+        record["pid"] == self.pid && record["created"] == self.created
+    }
+}
+
+impl std::str::FromStr for Identity {
+    type Err = String;
+
+    /// `PID@CREATED`.
+    fn from_str(text: &str) -> Result<Self> {
+        let numbers = text.split_once('@');
+        numbers
+            .and_then(|(pid, created)| {
+                Some(Self {
+                    pid: pid.parse().ok()?,
+                    created: created.parse().ok()?,
+                })
+            })
+            .ok_or("expected --only PID@CREATED".into())
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Options {
     /// Only watch: nothing typed reaches the session.
@@ -28,6 +60,8 @@ pub struct Options {
     /// Ctrl+\ is for the session like any other key. The host that shows the
     /// terminal has its own way to leave.
     pub no_detach_key: bool,
+    /// Join this session, and no later one that has got its name.
+    pub only: Option<Identity>,
 }
 
 impl Options {
@@ -61,6 +95,10 @@ impl Client {
             self.need("session.view")?;
         }
         let info = self.info(name)?;
+        if options.only.is_some_and(|only| !only.is_of(&info)) {
+            return Err(format!("{name} is another session now"));
+        }
+        // From here on the server tells the two apart.
         let able = options.needs().iter().all(|f| self.enabled(f));
         let older = !able || info["sessionId"].is_null();
         if older && (options.view || options.takeover || options.resend) {
@@ -138,6 +176,12 @@ impl Client {
 
     fn join_once(&mut self, name: &str, place: &mut Place, options: Options) -> Result<u8> {
         if place.session.is_object() {
+            // A server that does not know the parameter would ignore it.
+            let listed = self.hello["features"].as_array();
+            let listed = listed.is_some_and(|all| all.iter().any(|f| f == "attach.identity"));
+            if options.only.is_some() && !listed {
+                return Err("the server does not offer attach.identity; update it".into());
+            }
             let params = json!({"name":name,"identity":place.session});
             return self.interact("session.attach", params, place, options);
         }

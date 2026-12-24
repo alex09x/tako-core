@@ -57,6 +57,11 @@ and Ctrl+C still stop it. It then ends with an error.
 While a session is shown, messages of ssh do not get into the picture. If the
 connection fails for good, the last one is part of the error.
 
+A name can go to a later session. `attach` and `view` with `--only PID@CREATED`
+join only the session that has this pid and start time, as the JSON list tells
+them. In the same way `tako server stop --pid PID` stops a server only if it is
+still the one you have looked at.
+
 `--retain` keeps the exit status for that many seconds after the program
 ends, and with `,screen` also the last screen. `tako session info-live NAME`
 on the host shows it.

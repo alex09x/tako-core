@@ -23,7 +23,7 @@ mod ssh;
 mod terminal;
 mod traces;
 pub use client::{Callbacks, Client, Event, FEATURES};
-pub use interactive::Options;
+pub use interactive::{Identity, Options};
 pub use ssh::{host_ok, ssh};
 pub mod agent;
 pub mod bench;

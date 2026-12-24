@@ -74,6 +74,9 @@ mod stalled;
 #[path = "common/silent.rs"]
 mod silent;
 
+#[path = "common/identity.rs"]
+mod identity;
+
 #[path = "common/tool.rs"]
 mod tool;
 
