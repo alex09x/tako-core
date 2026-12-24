@@ -210,12 +210,16 @@ fn a_script_does_not_go_on_after_somebody_else() {
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn a_script_without_a_hole_goes_on() {
     for resend in ["", " --resend"] {
-        let (_fixtures, server, _p, mut script) = script_with_a_break(resend);
+        let (_fixtures, server, mut p, mut script) = script_with_a_break(resend);
         // The client reads no more of it as soon as it knows of the break.
         std::thread::sleep(Duration::from_millis(300));
         script.write_all(b"the rest").unwrap();
+        drop(script);
         let mut s = joining(connecting(&server, &peer::ALL, 1 << 20), true);
         assert_eq!(typed(&mut s, 8), b"the rest");
+        accepted(&mut s, "8");
+        assert_eq!(receive(&mut s).1, 4);
+        p.output(1, "code=0");
     }
 }
 

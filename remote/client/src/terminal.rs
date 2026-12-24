@@ -130,6 +130,7 @@ pub(crate) fn readable(fds: [i32; 2], time: i32) -> Result<[bool; 2]> {
 
 /// The same for somebody who has `more` for the second one: the wait also ends
 /// when that takes something.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn readable_or_free(fds: [i32; 2], more: bool, time: i32) -> Result<[bool; 2]> {
     let mut poll = fds.map(|fd| libc::pollfd {
         fd,
@@ -141,19 +142,16 @@ pub(crate) fn readable_or_free(fds: [i32; 2], more: bool, time: i32) -> Result<[
     }
     // SAFETY: two initialized descriptors.
     let count = unsafe { libc::poll(poll.as_mut_ptr(), 2, time) };
-    #[cfg(target_os = "macos")]
-    if poll[0].revents & libc::POLLNVAL != 0 {
-        return select(fds, more, time);
-    }
     if interrupted(count)? && time > 0 {
         return readable_or_free(fds, more, 0);
     }
     Ok(poll.map(|fd| count > 0 && fd.revents & !libc::POLLOUT != 0))
 }
 
-/// macOS cannot poll the keyboard if it was opened as `/dev/tty`.
+/// The same with `select`. On macOS `poll` cannot listen to a keyboard that was
+/// opened as `/dev/tty`, and does not notice the end of a named pipe.
 #[cfg(target_os = "macos")]
-pub(crate) fn select(fds: [i32; 2], more: bool, time: i32) -> Result<[bool; 2]> {
+pub(crate) fn readable_or_free(fds: [i32; 2], more: bool, time: i32) -> Result<[bool; 2]> {
     unsafe extern "C" {
         /// The one that programs in C get. It takes a set of any length.
         #[link_name = "select$DARWIN_EXTSN"]
@@ -185,7 +183,7 @@ pub(crate) fn select(fds: [i32; 2], more: bool, time: i32) -> Result<[bool; 2]> 
     // SAFETY: the sets have a bit for every descriptor up to the last one.
     let count = unsafe { select(last + 1, from, to, none, &mut limit) };
     if interrupted(count)? && time > 0 {
-        return self::select(fds, more, 0);
+        return readable_or_free(fds, more, 0);
     }
     let has = |fd: i32| read[fd as usize / 32] & 1 << (fd % 32) != 0;
     Ok(fds.map(|fd| count > 0 && fd >= 0 && has(fd)))
