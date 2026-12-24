@@ -42,7 +42,7 @@ pub fn asks(s: &mut UnixStream, same: bool) -> Vec<u8> {
     asked(s, "session.attach", attached)
 }
 
-fn shows(s: &mut UnixStream, answer: &[u8]) {
+pub fn shows(s: &mut UnixStream, answer: &[u8]) {
     s.write_all(answer).unwrap();
     ready(s);
     frame(s, 1, 2, b"shown");
@@ -214,7 +214,7 @@ fn a_long_break_keeps_what_was_typed_before_the_user_was_told() {
     let mut types = || {
         p.input(1, b"dropped");
         p.event(1, "session.accepted");
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(500));
     };
     types();
     s.write_all(&hello).unwrap();
@@ -260,39 +260,6 @@ fn a_text_goes_out_as_a_whole_or_not_at_all() {
     p.output(1, "code=0");
     let screen = screen(&desk, "two");
     let lost = "tako: 20 typed bytes were lost with the connection\n";
-    assert!(screen.contains(lost), "{screen}");
-}
-
-/// A part of it has not even been read when the server answers.
-#[cfg(target_os = "linux")]
-#[test]
-#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
-fn a_long_text_goes_out_as_a_whole_or_not_at_all() {
-    let (desk, f) = (Fixture::new(), Fixture::new());
-    let server = listen(&f);
-    let args = format!("{START}session attach one --reconnect --resend ; :");
-    let (mut p, signal) = client(&desk, &f, &args, "go");
-    let mut s = small(&server, true);
-    p.output(1, "shown");
-    p.input(1, b"0123456789");
-    assert_eq!(typed(&mut s, 10), b"0123456789");
-    drop(s);
-    let (mut s, hello) = connecting(&server, &peer::ALL, 16);
-    s.write_all(&hello).unwrap();
-    let answer = asks(&mut s, false);
-    signal(libc::SIGSTOP);
-    // More than one read takes, and less than a terminal holds.
-    p.input(1, &[b'x'; 10_000]);
-    while number(&p.event(1, "session.accepted")["offset"]) < 10_011 {}
-    shows(&mut s, &answer);
-    signal(libc::SIGCONT);
-    p.output(1, "shown");
-    p.input(1, b"after");
-    assert_eq!(typed(&mut s, 5), b"after");
-    p.input(1, b"\x1c");
-    p.output(1, "code=0");
-    let screen = screen(&desk, "two");
-    let lost = "tako: 10010 typed bytes were lost with the connection\n";
     assert!(screen.contains(lost), "{screen}");
 }
 

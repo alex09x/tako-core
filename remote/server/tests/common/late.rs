@@ -66,7 +66,7 @@ fn a_late_answer_does_not_take_ctrl_c_away() {
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn a_late_answer_stops_a_script_after_somebody_else() {
-    let ([desk, _f], server, mut p, mut script) = script_with_a_break();
+    let ([desk, _f], server, mut p, mut script) = script_with_a_break(" --resend");
     let (mut s, hello) = connecting(&server, &peer::ALL, 16);
     s.write_all(&hello).unwrap();
     let (n, answer, _) = asks_for(&mut s, "delta", false);

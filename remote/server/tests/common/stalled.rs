@@ -116,14 +116,15 @@ fn silent(s: &mut UnixStream) {
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
 }
 
-/// Nothing of an answer, a part of its header, and a part of the rest.
+/// Nothing of an answer, a part of its header, and a part of the rest. What the
+/// user has typed first changes nothing.
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn the_user_can_leave_before_there_is_an_answer() {
-    for (command, method, sent) in [
-        ("attach", "session.attach", 0),
-        ("attach", "session.attach", 5),
-        ("view", "session.view", 40),
+    for (command, method, sent, keys) in [
+        ("attach", "session.attach", 0, ""),
+        ("attach", "session.attach", 5, "ls"),
+        ("view", "session.view", 40, ""),
     ] {
         let (desk, f) = (Fixture::new(), Fixture::new());
         let server = listen(&f);
@@ -131,9 +132,12 @@ fn the_user_can_leave_before_there_is_an_answer() {
         let (mut p, _) = client(&desk, &f, &args, "go");
         let (mut s, answer) = joining(&server, &peer::ALL, method);
         s.write_all(&answer[..sent]).unwrap();
+        p.input(1, keys.as_bytes());
+        std::thread::sleep(Duration::from_millis(100));
         p.input(1, b"\x1c");
-        let end = p.output(1, "code=0");
-        assert!(!String::from_utf8_lossy(&end).contains("tako:"));
+        let end = String::from_utf8(p.output(1, "code=0")).unwrap();
+        let told = end.contains("tako: 2 typed bytes were not sent");
+        assert_eq!((told, end.contains("tako:")), (!keys.is_empty(), told));
     }
 }
 

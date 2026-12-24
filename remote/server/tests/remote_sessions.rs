@@ -74,6 +74,9 @@ mod stalled;
 #[path = "common/stuck.rs"]
 mod stuck;
 
+#[path = "common/pasted.rs"]
+mod pasted;
+
 #[path = "common/late.rs"]
 mod late;
 

@@ -5,12 +5,9 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
-use super::keys::{BACKSLASH, C, is_ctrl};
 use super::wire::{Result, error, valid_size};
-use std::io::{self, IsTerminal};
-use std::os::{fd::AsRawFd, unix::net::UnixStream};
+use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
 /// How often the terminal has changed its size while a `Raw` was in place.
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
@@ -213,80 +210,4 @@ pub(crate) fn read_keyboard(buf: &mut [u8]) -> io::Result<usize> {
         return Err(io::Error::last_os_error());
     }
     Ok(n as usize)
-}
-
-/// Takes from the keyboard what is there now.
-pub(crate) fn typed_by_now() -> Result<Vec<u8>> {
-    let mut all = Vec::new();
-    let mut keys = [0; 8192];
-    while readable([0, -1], 0)?[0] {
-        match read_keyboard(&mut keys).map_err(error)? {
-            0 => break,
-            count => all.extend(&keys[..count]),
-        }
-    }
-    Ok(all)
-}
-
-/// What has ended a `pause`.
-pub(crate) enum Pause {
-    /// The time is over.
-    Over,
-    /// There is something to read.
-    Ready,
-    /// The user does not want to wait.
-    Left,
-}
-
-/// Keys for a session that cannot take them yet.
-#[derive(Default)]
-pub(crate) struct Early {
-    pub keys: Vec<u8>,
-    /// Not more than that.
-    pub room: usize,
-    /// Also Ctrl+\.
-    pub all: bool,
-}
-
-/// Waits `until` then for something to read from `ready`, if there is any.
-/// Ctrl+\ gives up. Other keys are for the session if there is an `early`
-/// place for them, which can be for `all`. Without a session they are dropped,
-/// and Ctrl+C gives up, too, also among others.
-pub(crate) fn pause(
-    ready: Option<&UnixStream>,
-    until: Instant,
-    mut early: Option<&mut Early>,
-) -> Result<Pause> {
-    let keyboard = if io::stdin().is_terminal() { 0 } else { -1 };
-    let ready = ready.map_or(-1, AsRawFd::as_raw_fd);
-    loop {
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Ok(Pause::Over);
-        }
-        let mut keys = [0; 8192];
-        let room = (early.as_ref()).map_or(keys.len(), |e| e.room.saturating_sub(e.keys.len()));
-        let keys = &mut keys[..room.min(8192)];
-        let listen = if keys.is_empty() { -1 } else { keyboard };
-        let [typed, ready] = readable([listen, ready], left.as_millis() as i32 + 1)?;
-        if typed {
-            let count = read_keyboard(keys).map_err(error)?;
-            let keys = &keys[..count];
-            let among = |key| early.is_none() && keys.contains(&(key & 0x1f));
-            let gives_up = |key| is_ctrl(key, keys) || among(key);
-            let left = match &early {
-                Some(early) => !early.all && gives_up(BACKSLASH),
-                None => gives_up(BACKSLASH) || gives_up(C),
-            };
-            if count == 0 || left {
-                return Ok(Pause::Left);
-            }
-            if let Some(early) = &mut early {
-                early.keys.extend(keys);
-            }
-        }
-        if ready {
-            return Ok(Pause::Ready);
-        }
-    }
 }

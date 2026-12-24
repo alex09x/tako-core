@@ -41,6 +41,19 @@ fn the_last_failure_ends_the_tries() {
     }
 }
 
+/// Somebody who waits for the rest of an answer asks again with the same end.
+#[test]
+fn an_answer_in_parts_has_no_more_time() {
+    let (stream, mut server) = UnixStream::pair().unwrap();
+    server.write_all(b"a part").unwrap();
+    let now = Instant::now();
+    let (mut place, options) = (Place::default(), Options::default());
+    let mut wait = |until| wait(&mut place, &options, true, Some(&stream), until);
+    assert!(matches!(wait(now), Ok(Pause::Over)));
+    let later = now + Duration::from_secs(60);
+    assert!(matches!(wait(later), Ok(Pause::Ready)));
+}
+
 /// Goes on as soon as there is an answer, and waits for none longer than any
 /// other request does.
 #[test]

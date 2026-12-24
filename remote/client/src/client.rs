@@ -7,8 +7,8 @@
 
 use super::fit::Grid;
 use super::open::Carrier;
+use super::retry::Pause;
 use super::send::Unsent;
-use super::terminal::Pause;
 use super::wire::*;
 use serde_json::{Value, json};
 use std::collections::VecDeque;

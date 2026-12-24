@@ -22,6 +22,7 @@ mod retry;
 mod send;
 mod ssh;
 mod terminal;
+mod text;
 mod traces;
 pub use client::{Callbacks, Client, Event, FEATURES};
 pub use interactive::{Identity, Options};

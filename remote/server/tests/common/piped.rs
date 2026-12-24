@@ -198,11 +198,25 @@ fn a_session_that_ends_before_the_script_is_no_success() {
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn a_script_does_not_go_on_after_somebody_else() {
-    let ([desk, _f], server, mut p, _script) = script_with_a_break();
+    let ([desk, _f], server, mut p, _script) = script_with_a_break(" --resend");
     let _s = answered(&server, false);
     p.output(1, "code=1");
     let screen = screen(&desk, "two");
     assert!(screen.contains(UNSURE), "{screen}");
+}
+
+/// The break fell between two parts of it.
+#[test]
+#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
+fn a_script_without_a_hole_goes_on() {
+    for resend in ["", " --resend"] {
+        let (_fixtures, server, _p, mut script) = script_with_a_break(resend);
+        // The client reads no more of it as soon as it knows of the break.
+        std::thread::sleep(Duration::from_millis(300));
+        script.write_all(b"the rest").unwrap();
+        let mut s = joining(connecting(&server, &peer::ALL, 1 << 20), true);
+        assert_eq!(typed(&mut s, 8), b"the rest");
+    }
 }
 
 pub const UNSURE: &str =
@@ -210,16 +224,15 @@ pub const UNSURE: &str =
 
 /// The session has all that a script has said so far, and there is more to come.
 /// Then the connection is lost.
-pub fn script_with_a_break() -> ([Fixture; 2], UnixListener, Peer, fs::File) {
+pub fn script_with_a_break(resend: &str) -> ([Fixture; 2], UnixListener, Peer, fs::File) {
     let (desk, f) = (Fixture::new(), Fixture::new());
     let server = listen(&f);
     let keys = f.0.join("keys");
     let name = std::ffi::CString::new(keys.to_str().unwrap()).unwrap();
     // SAFETY: a new file with a name that ends with a zero.
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-    let options = "--reconnect --resend";
     let args = format!(
-        "{START}session attach one {options} < {} ; :",
+        "{START}session attach one --reconnect{resend} < {} ; :",
         keys.display()
     );
     let (p, _) = client(&desk, &f, &args, "go");
@@ -228,7 +241,6 @@ pub fn script_with_a_break() -> ([Fixture; 2], UnixListener, Peer, fs::File) {
     script.write_all(b"0123456789").unwrap();
     assert_eq!(typed(&mut s, 10), b"0123456789");
     accepted(&mut s, "10");
-    std::thread::sleep(Duration::from_millis(100));
     drop(s);
     ([desk, f], server, p, script)
 }

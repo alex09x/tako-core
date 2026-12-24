@@ -37,7 +37,7 @@ fn typing() -> Place {
     p.shown(5000);
     p.start(&json!({"offset":"100"}));
     p.shown(10);
-    p.typed(b"abcde");
+    p.input(b"abcde");
     assert_eq!(due(&mut p), "abcde");
     p.accept(&json!({"offset":"43"}));
     p
@@ -93,7 +93,7 @@ fn a_picture_with_more_in_it_is_not_continued() {
     let mut p = typing();
     p.connect(true);
     assert_eq!(p.resume()["outputOffset"], "110");
-    p.tell(true);
+    p.tell();
     p.disturb("lost");
     assert_eq!(p.begin(&reply("delta", "2", true, "43")), Start::Again);
     let whole = json!({"epoch":"2","outputOffset":u64::MAX.to_string()});
@@ -120,7 +120,7 @@ fn a_terminal_that_changed_its_size_asks_for_a_whole_screen() {
         // Neither more output nor accepted input makes it exact again, and
         // nor does a try to connect that fails.
         p.shown(5);
-        p.typed(b"f");
+        p.input(b"f");
         p.accept(&json!({"offset":"46"}));
         assert!(!p.look(now, false) && p.resume() == whole, "{now:?}");
         begin(&mut p, &reply("full", "1", true, "46"), false);
@@ -161,14 +161,14 @@ fn what_is_typed_too_early_is_due_at_the_start() {
     ] {
         assert_eq!(p.room(), MOST_HELD);
         p.connect(false);
-        p.typed(b"ear");
+        p.input(b"ear");
         p.begin(&first);
-        p.typed(b"ly");
+        p.input(b"ly");
         assert_eq!(p.room(), MOST_HELD - 5);
         assert_eq!((due(&mut p), p.held()), ("".into(), 5));
         p.start(&json!({"offset":"0"}));
         assert_eq!((due(&mut p), p.held()), ("early".into(), 0));
-        p.typed(b"now, and more");
+        p.input(b"now, and more");
         assert_eq!(due(&mut p), now);
         assert_eq!(p.held(), 13 - now.len());
     }
@@ -186,9 +186,9 @@ fn what_was_never_sent_goes_to_the_next_connection_or_is_lost() {
     ] {
         let mut p = typing();
         p.connect(resend);
-        p.typed(b"fg");
+        p.input(b"fg");
         p.connect(resend);
-        p.typed(b"h");
+        p.input(b"h");
         p.begin(&reply("full", "2", same, "43"));
         p.start(&json!({"offset":"110"}));
         assert_eq!((due(&mut p), p.dropped), (sent.into(), lost));
@@ -198,44 +198,77 @@ fn what_was_never_sent_goes_to_the_next_connection_or_is_lost() {
     for (same, sent, lost) in [(true, "fg", 0), (false, "", 2)] {
         let mut p = typing();
         p.accept(&json!({"offset":"45"}));
-        p.typed(b"fg");
+        p.input(b"fg");
         let next = next(&mut p, &reply("full", "2", same, "45"), true);
         assert_eq!(next, (sent.into(), lost));
     }
 }
 
+/// A part of it was typed when the user had been told of the break already.
 #[test]
 fn a_text_that_is_too_long_is_lost_as_a_whole() {
     let mut p = typing();
     p.connect(true);
-    p.typed(b"fg");
+    p.input(b"fg");
     p.word = Some(Instant::now());
-    p.tell(true);
+    p.tell();
     p.connect(true);
     assert!(p.told && p.word.is_none(), "until there is an answer");
     let sent = next(&mut p, &reply("delta", "2", true, "43"), true);
     assert_eq!((sent, p.told), (("defg".into(), 0), false));
     let much = MOST_HELD - 1;
-    p.typed(&vec![b'x'; much]);
-    // A file keeps what the client has not read.
-    p.tell(false);
+    p.typed(&vec![b'x'; much], Fate::Kept);
     assert_eq!((p.room(), p.dropped), (1, 0));
-    p.tell(true);
+    p.tear();
     assert_eq!((p.room(), p.dropped), (MOST_HELD, much));
+    p.typed(b"y", p.text.fate(Fate::Dropped));
+    let much = much + 1;
     let lost = next(&mut p, &reply("delta", "3", true, "43"), true);
     assert_eq!(lost, ("".into(), much + 4));
     // That was the last one of it.
-    p.typed(b"new");
+    p.input(b"new");
     assert_eq!(due(&mut p), "new");
     let sent = next(&mut p, &reply("delta", "4", true, "43"), true);
     assert_eq!(sent, ("new".into(), much + 4));
+}
+
+/// The connection breaks while it is being pasted, and comes back before it is at
+/// its end.
+#[test]
+fn the_rest_of_a_text_goes_where_its_beginning_has_gone() {
+    for (resend, same, sent, lost) in [
+        (true, true, "defghij", 0),
+        (true, false, "", 7),
+        // The program has had the beginning, and gets no end without a middle.
+        (false, true, "", 7),
+        (false, false, "", 7),
+    ] {
+        let mut p = typing();
+        let part = |p: &mut Place, keys, new| p.typed(keys, p.text.fate(new));
+        part(&mut p, b"f", Fate::Kept);
+        part(&mut p, b"g", Fate::Dropped);
+        p.connect(resend);
+        part(&mut p, b"h", Fate::Kept);
+        p.begin(&reply("full", "2", same, "43"));
+        part(&mut p, b"i", Fate::Kept);
+        p.start(&json!({"offset":"110"}));
+        part(&mut p, b"j", Fate::Kept);
+        assert_eq!((due(&mut p), p.dropped), (sent.into(), lost));
+    }
+    // Nobody has promised anything for this one.
+    let mut p = typing();
+    p.typed(b"f", Fate::Dropped);
+    p.connect(true);
+    p.typed(b"g", p.text.fate(Fate::Kept));
+    let next = next(&mut p, &reply("full", "2", true, "45"), true);
+    assert_eq!(next, ("".into(), 0));
 }
 
 #[test]
 fn unaccepted_input_stays_within_the_window() {
     // Two bytes are on their way.
     let mut p = typing();
-    p.typed(b"123456789");
+    p.input(b"123456789");
     assert_eq!(p.due(4), b"1234");
     assert_eq!(due(&mut p), "56");
     p.accept(&json!({"offset":"45"}));
@@ -247,12 +280,12 @@ fn unaccepted_input_stays_within_the_window() {
     let plain = json!({"attached":"x","ready":false});
     assert_eq!(begin(&mut old, &plain, false), Start::Keep);
     assert!(old.ready && !old.known());
-    old.typed(&[0; 100]);
+    old.input(&[0; 100]);
     assert_eq!((old.due(60).len(), old.due(60).len()), (60, 40));
     assert!(old.held() == 0 && old.waiting.is_empty());
     // After a break nobody knows what has become of it.
     assert!(!old.others);
-    old.typed(b"more");
+    old.input(b"more");
     begin(&mut old, &plain, true);
     assert_eq!((old.others, old.held(), old.dropped), (true, 0, 4));
 }

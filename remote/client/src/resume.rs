@@ -9,6 +9,7 @@
 //! back after a lost connection without a gap and without typing twice.
 use super::fit::Fit;
 use super::terminal::Shape;
+use super::text::{Fate, Text};
 use super::traces::Traces;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -60,6 +61,8 @@ pub(crate) struct Place {
     pub others: bool,
     /// Typed bytes that never reached the program.
     pub dropped: usize,
+    /// What the user types or pastes now.
+    pub text: Text,
     /// The terminal has got output of the session, over this connection or
     /// before.
     pub drawn: bool,
@@ -159,17 +162,18 @@ impl Place {
     fn lose_held(&mut self) {
         self.dropped += self.held.len();
         self.held.clear();
+        self.text.lose();
     }
 
-    /// The user is told of a break, and what a `keyboard` has is dropped from now
-    /// on. If there was no place for all of its input until then, nothing of it
-    /// goes out again: half of a command can be another one.
-    pub fn tell(&mut self, keyboard: bool) {
+    /// The user has been told of a break, and new keys are dropped from now on.
+    pub fn tell(&mut self) {
         (self.word, self.told) = (None, true);
-        if keyboard && self.resend && self.room() < LEAST {
-            self.torn = true;
-            self.lose_held();
-        }
+    }
+
+    /// There is no place for all of a text. Nothing of it goes out again then.
+    pub fn tear(&mut self) {
+        self.torn = true;
+        self.lose_held();
     }
 
     /// Takes over the attach reply.
@@ -256,8 +260,19 @@ impl Place {
         }
     }
 
-    pub fn typed(&mut self, data: &[u8]) {
+    /// For the program, whatever happens to a connection.
+    pub fn input(&mut self, data: &[u8]) {
         self.held.extend(data);
+    }
+
+    /// The same for what a user has typed, if that is its `fate`.
+    pub fn typed(&mut self, keys: &[u8], fate: Fate) {
+        self.text.part(Instant::now(), fate);
+        match fate {
+            Fate::Kept => self.input(keys),
+            Fate::Dropped => {}
+            Fate::Lost => self.dropped += keys.len(),
+        }
     }
 
     /// How much is typed and not sent.

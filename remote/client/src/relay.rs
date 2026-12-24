@@ -11,8 +11,9 @@ use super::interactive::Options;
 use super::keys::{BACKSLASH, is_ctrl};
 use super::pulse::{Beat, Pulse};
 use super::resume::{LEAST, Place, Start};
-use super::retry;
-use super::terminal::{Pause, Raw, Shape, read_keyboard, readable_or_free, typed_by_now};
+use super::retry::{self, Pause};
+use super::terminal::{Raw, Shape, read_keyboard, readable_or_free};
+use super::text::Fate;
 use super::wire::*;
 use serde_json::{Value, json};
 use std::io::{self, IsTerminal, Write};
@@ -101,10 +102,6 @@ impl Client {
                 return Err(why.into());
             }
         }
-        if keyboard && place.others {
-            // It can have the rest of a text that was pasted.
-            place.dropped += typed_by_now()?.len();
-        }
         let first = match start {
             // A new program has nothing to restore.
             Start::Clear if !running => CLEAR,
@@ -167,8 +164,14 @@ impl Client {
                 Some(_) => (-1, 20),
                 None => (self.stream.as_raw_fd(), 250),
             };
-            // Without either the terminal may have a new size.
-            let [typed, sent] = readable_or_free([listen, server], more, wait)?;
+            // Without either the terminal may have a new size, or a text its end.
+            let now = Instant::now();
+            let left = place.text.left(now).as_micros().div_ceil(1000);
+            let wait = if listen == 0 { left.min(wait) } else { wait };
+            let [typed, sent] = readable_or_free([listen, server], more, wait as i32)?;
+            if listen == 0 && !typed {
+                place.text.nothing(now);
+            }
             let mut resize = false;
             if sent {
                 pulse.heard();
@@ -209,7 +212,7 @@ impl Client {
                     // In canonical mode VEOF first flushes pending bytes.
                     // A second VEOF on an empty line ends the reader.
                     let eof: &[u8] = if partial_line { &[4, 4] } else { &[4] };
-                    place.typed(if running { eof } else { b"" });
+                    place.input(if running { eof } else { b"" });
                     continue;
                 }
                 if detaches && is_ctrl(BACKSLASH, &input[..count]) {
@@ -221,7 +224,11 @@ impl Client {
                 }
                 if !options.view {
                     partial_line = !matches!(input[count - 1], b'\n' | b'\r' | 4);
-                    place.typed(&input[..count]);
+                    match keyboard {
+                        // The rest of a text can belong to a break.
+                        true => place.typed(&input[..count], place.text.fate(Fate::Kept)),
+                        false => place.input(&input[..count]),
+                    }
                 }
             }
             if watching && held.is_none() && !leaving && place.fit.lost(Shape::now()) {
