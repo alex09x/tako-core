@@ -8,7 +8,7 @@
 //! The user's own terminal joined to a session: attach, view and run.
 use super::client::Client;
 use super::leave::give_back;
-use super::relay::LEASE;
+use super::pulse::LEASE;
 use super::resume::Place;
 use super::retry::Retry;
 use super::terminal::Raw;

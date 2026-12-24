@@ -125,7 +125,8 @@ impl Drop for Raw {
 }
 
 /// Waits until there is something to read from one of two descriptors, -1 being
-/// none, or until `time` milliseconds are over. A signal ends it, too.
+/// none, or until `time` milliseconds are over. A signal ends the wait, too, and
+/// what is there by then counts all the same.
 pub(crate) fn readable(fds: [i32; 2], time: i32) -> Result<[bool; 2]> {
     let mut poll = fds.map(|fd| libc::pollfd {
         fd,
@@ -138,7 +139,9 @@ pub(crate) fn readable(fds: [i32; 2], time: i32) -> Result<[bool; 2]> {
     if poll[0].revents & libc::POLLNVAL != 0 {
         return select(fds, time);
     }
-    checked(count)?;
+    if interrupted(count)? && time > 0 {
+        return readable(fds, 0);
+    }
     Ok(poll.map(|fd| count > 0 && fd.revents != 0))
 }
 
@@ -156,7 +159,7 @@ pub(crate) fn select(fds: [i32; 2], time: i32) -> Result<[bool; 2]> {
             time: *mut libc::timeval,
         ) -> i32;
     }
-    let mut time = libc::timeval {
+    let mut limit = libc::timeval {
         tv_sec: (time / 1000).into(),
         tv_usec: time % 1000 * 1000,
     };
@@ -169,18 +172,21 @@ pub(crate) fn select(fds: [i32; 2], time: i32) -> Result<[bool; 2]> {
     }
     let none = std::ptr::null_mut();
     // SAFETY: the set has a bit for every descriptor up to the last one.
-    let count = unsafe { select(last + 1, set.as_mut_ptr(), none, none, &mut time) };
-    checked(count)?;
+    let count = unsafe { select(last + 1, set.as_mut_ptr(), none, none, &mut limit) };
+    if interrupted(count)? && time > 0 {
+        return self::select(fds, 0);
+    }
     let has = |fd: i32| set[fd as usize / 32] & 1 << (fd % 32) != 0;
     Ok(fds.map(|fd| count > 0 && fd >= 0 && has(fd)))
 }
 
-/// A signal is no error.
-fn checked(count: i32) -> Result<()> {
+/// Whether a signal has ended the wait. That is no error.
+fn interrupted(count: i32) -> Result<bool> {
     let e = io::Error::last_os_error();
-    match count < 0 && e.kind() != io::ErrorKind::Interrupted {
-        true => Err(error(e)),
-        false => Ok(()),
+    match e.kind() {
+        _ if count >= 0 => Ok(false),
+        io::ErrorKind::Interrupted => Ok(true),
+        _ => Err(error(e)),
     }
 }
 

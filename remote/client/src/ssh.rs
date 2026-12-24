@@ -50,7 +50,8 @@ pub(crate) fn command(host: &str, asks: bool) -> Result<Command> {
     if !asks || std::env::var_os("TAKO_REMOTE_BATCH").is_some() {
         ssh.args(["-o", "BatchMode=yes"]);
     }
-    if std::env::var_os("TAKO_REMOTE_SHARE").as_deref() == Some(OsStr::new("1")) {
+    let shared = std::env::var_os("TAKO_REMOTE_SHARE").as_deref() == Some(OsStr::new("1"));
+    if shared {
         // %C covers resolved user, host and port. Keep distinct SSH aliases
         // separate even if they currently resolve to the same endpoint.
         use sha2::{Digest, Sha256};
@@ -67,6 +68,12 @@ pub(crate) fn command(host: &str, asks: bool) -> Result<Command> {
             &path,
         ]);
     }
+    // As long as a shared connection is not given up, all new clients end up in
+    // it, also those that come back because it is dead.
+    let alive = match shared {
+        true => ["ServerAliveInterval=5", "ServerAliveCountMax=2"],
+        false => ["ServerAliveInterval=15", "ServerAliveCountMax=3"],
+    };
     ssh.args([
         "-T",
         "-a",
@@ -75,9 +82,9 @@ pub(crate) fn command(host: &str, asks: bool) -> Result<Command> {
         "-o",
         "ConnectTimeout=10",
         "-o",
-        "ServerAliveInterval=15",
+        alive[0],
         "-o",
-        "ServerAliveCountMax=3",
+        alive[1],
         "--",
         host,
     ]);

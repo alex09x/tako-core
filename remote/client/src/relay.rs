@@ -9,17 +9,15 @@
 use super::client::{Client, Event, REPLY_LIMIT};
 use super::interactive::Options;
 use super::keys::{BACKSLASH, is_ctrl};
+use super::pulse::{Beat, Pulse};
 use super::resume::{Place, Start};
 use super::terminal::{Early, Pause, Raw, Shape, pause, read_keyboard, readable};
 use super::wire::*;
 use serde_json::{Value, json};
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsRawFd;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-/// Seconds the server keeps the writer's place after hearing nothing.
-pub(crate) const LEASE: u64 = 30;
-const PING: Duration = Duration::from_secs(10);
 /// Makes the terminal forget what was drawn before.
 const RESET: &[u8] = b"\x1bc";
 /// The same for the user's own screen: its history stays.
@@ -119,14 +117,13 @@ impl Client {
         let mut partial_line = false;
         let mut finished = false;
         let mut end = Value::Null;
-        let mut pinged = Instant::now();
-        let mut heard = Instant::now();
+        let mut pulse = Pulse::new(Instant::now());
         let pings = options.reconnect && self.enabled("attach.lease");
         loop {
             if let Some(first) = held {
                 // Until then nobody listens to the server, which can wait.
-                heard = Instant::now();
-                if place.fit.step(&mut stdout, Shape::now(), heard)? {
+                pulse.heard();
+                if place.fit.step(&mut stdout, Shape::now(), Instant::now())? {
                     show(&mut stdout, place, first)?;
                     held = None;
                 }
@@ -150,7 +147,7 @@ impl Client {
             let [typed, sent] = readable([listen, server], wait)?;
             let mut resize = false;
             if sent {
-                heard = Instant::now();
+                pulse.heard();
                 match self.arrived()? {
                     // The rest may take its time.
                     None => {}
@@ -226,13 +223,15 @@ impl Client {
                     self.send(Frame::packet(self.channel, RESIZE, &now.size))?;
                 }
             }
-            if pings && pinged.elapsed() >= PING {
-                if heard.elapsed() > Duration::from_secs(LEASE) {
-                    self.lost = true;
-                    return Err("the server stopped answering".into());
+            if pings {
+                match pulse.beat(Instant::now()) {
+                    Beat::Nothing => {}
+                    Beat::Ask => self.ping()?,
+                    Beat::GiveUp => {
+                        self.lost = true;
+                        return Err("the server stopped answering".into());
+                    }
                 }
-                pinged = Instant::now();
-                self.ping()?;
             }
         }
     }

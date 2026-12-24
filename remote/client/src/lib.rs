@@ -15,6 +15,7 @@ mod leave;
 mod messages;
 mod metadata;
 mod open;
+mod pulse;
 mod relay;
 mod resume;
 mod retry;

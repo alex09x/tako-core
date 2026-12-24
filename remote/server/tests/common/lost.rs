@@ -316,6 +316,23 @@ fn what_ssh_says_before_is_for_the_user() {
     assert_eq!(String::from_utf8(list.stderr).unwrap(), said);
 }
 
+/// New clients end up in a shared connection until ssh has given it up.
+#[test]
+#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
+fn a_dead_connection_that_is_shared_ends_sooner() {
+    let f = host("");
+    f.ok(&["remote", "list", "box"]);
+    // The arguments of the Swift library.
+    f.ok(&["--share-ssh", "--json", "remote", "list", "box"]);
+    let calls = lines(&f, "calls");
+    for (call, shared, alive) in [(&calls[0], false, [15, 3]), (&calls[1], true, [5, 2])] {
+        assert_eq!(call.contains("ControlMaster=auto"), shared, "{call}");
+        let [seconds, count] = alive;
+        let alive = format!("ServerAliveInterval={seconds} -o ServerAliveCountMax={count}");
+        assert!(call.contains(&alive), "{call}");
+    }
+}
+
 /// Errors that go to another terminal are no trouble for the picture.
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]

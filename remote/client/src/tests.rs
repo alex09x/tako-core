@@ -53,6 +53,42 @@ fn the_end_of_a_pipe_is_noticed() {
     assert_eq!(readable(fds, 10_000), Ok([true, false]));
 }
 
+/// Something comes in the moment in which a signal ends the wait.
+#[test]
+fn a_signal_does_not_hide_what_has_come() {
+    use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
+    static WRITER: AtomicI32 = AtomicI32::new(-1);
+    extern "C" fn write(_: i32) {
+        // SAFETY: one byte into a pipe that is open as long as the handler is there.
+        unsafe { libc::write(WRITER.load(SeqCst), b"x".as_ptr().cast(), 1) };
+    }
+    type Wait = fn([i32; 2], i32) -> Result<[bool; 2], String>;
+    let waits: &[Wait] = &[
+        readable,
+        #[cfg(target_os = "macos")]
+        super::terminal::select,
+    ];
+    // SAFETY: no other test uses this signal, and its old handler comes back.
+    unsafe {
+        let mut new: libc::sigaction = std::mem::zeroed();
+        let mut old = std::mem::zeroed();
+        new.sa_sigaction = write as *const () as usize;
+        libc::sigaction(libc::SIGUSR2, &new, &mut old);
+        for wait in waits {
+            let (reader, writer) = std::io::pipe().unwrap();
+            WRITER.store(writer.as_raw_fd(), SeqCst);
+            let me = libc::pthread_self();
+            let other = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                libc::pthread_kill(me, libc::SIGUSR2)
+            });
+            assert_eq!(wait([-1, reader.as_raw_fd()], 10_000), Ok([false, true]));
+            assert_eq!(other.join().unwrap(), 0);
+        }
+        libc::sigaction(libc::SIGUSR2, &old, std::ptr::null_mut());
+    }
+}
+
 /// A program with many open files gives high numbers to its connections.
 #[cfg(target_os = "macos")]
 #[test]

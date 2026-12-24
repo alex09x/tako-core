@@ -698,7 +698,9 @@ connection for that time. Other clients can attach again.
 
 A client with nothing to send calls `connection.ping` on stream 0, which
 has an empty result, well before the lease runs out. A third of the lease
-is a good interval.
+is a good interval. If nothing at all arrives for some time after a ping,
+the client need not wait for the end of the lease: it can take the
+connection for lost and return on a new one ({{resume}}).
 
 ## Viewing {#view}
 
