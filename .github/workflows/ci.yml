@@ -66,6 +66,8 @@ jobs:
       - name: A program for an older glibc
         if: runner.os == 'Linux'
         run: python3 -m unittest discover -s scripts -p test_older_glibc.py
+      - name: The checks of the random remote test
+        run: python3 -m unittest discover -s scripts -p test_soak_remote.py
       - name: Format and lint the engine
         if: runner.os == 'macOS'
         run: |

@@ -204,5 +204,11 @@ A terminal built on TakoCore passes `RemoteAttachOptions.allModes`.
 - For the Swift interoperability test set `TAKO_TEST_SERVER` to the full
   path to the Rust test server binary and keep `TAKO_TEST_SESSION` set.
   Run `swift test --filter ClientTests`. Without a server the live test skips.
+- `python3 ../scripts/soak-remote.py --seconds 300` breaks and freezes real ssh
+  connections at random. It looks for output and input that is lost, comes twice
+  or comes in part. It needs debug builds of `tako-session` and `tako-server` and
+  starts an sshd of its own on the loopback device. With `--resize` a terminal
+  changes its size as well, and with `--takeover` clients take a session from each
+  other. A run prints its seed.
 - The opt-in scale test creates up to 500 PTYs. See the app's operator guide
   for sizing. Never run it on a host without enough spare PTYs and processes.
