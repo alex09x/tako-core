@@ -383,3 +383,13 @@ fn metadata_and_retention_from_the_command_line() {
             .success()
     );
 }
+
+/// It asks no server for that, and starts none.
+#[test]
+#[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
+fn the_tool_tells_its_version() {
+    let f = Fixture::new();
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(f.ok(&["--version"]), format!("tako {version}\n"));
+    assert!(!f.0.join("run").exists());
+}

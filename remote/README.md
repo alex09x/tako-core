@@ -12,8 +12,10 @@ includes a pair of executables for each platform. Choose macOS arm64,
 Linux x86_64 or Linux arm64. Check the archive against `SHA256SUMS` before
 extracting it. Keep both files in the same directory. The SSH bridge
 expects `~/.local/bin/tako` and `~/.local/bin/tako-session` on the host.
-Check for existing commands before installing. Start with `tako server status`
-to check for a running broker or `tako server start` to start one.
+Check for existing commands before installing. `tako --version` tells the
+version of the one that is there; before 0.4 it prints nothing. Start with
+`tako server status` to check for a running broker or `tako server start` to
+start one.
 
 The remote crates use a small Cargo workspace with a separate lockfile. A host
 build does not compile the GUI or the terminal engine when using a released

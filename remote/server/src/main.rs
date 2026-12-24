@@ -36,6 +36,10 @@ fn main() -> ExitCode {
             print!("{}", commands::HELP);
             return ExitCode::SUCCESS;
         }
+        ["--version"] => {
+            println!("tako {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         _ => {
             if let Some(event) = commands::from_session(&words) {
                 event.map(|_| 0)
