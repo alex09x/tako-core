@@ -66,7 +66,7 @@ fn a_signal_does_not_hide_what_has_come() {
     let waits: &[Wait] = &[
         readable,
         #[cfg(target_os = "macos")]
-        super::terminal::select,
+        |fds, time| super::terminal::select(fds, false, time),
     ];
     // SAFETY: no other test uses this signal, and its old handler comes back.
     unsafe {
@@ -89,13 +89,50 @@ fn a_signal_does_not_hide_what_has_come() {
     }
 }
 
+/// Somebody who has more to send does not wait longer than for the room for it.
+#[test]
+fn room_for_more_ends_the_wait() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+    type Wait = fn([i32; 2], bool, i32) -> Result<[bool; 2], String>;
+    let waits: &[Wait] = &[
+        super::terminal::readable_or_free,
+        #[cfg(target_os = "macos")]
+        super::terminal::select,
+    ];
+    for wait in waits {
+        let (mut one, mut other) = UnixStream::pair().unwrap();
+        let fds = [-1, one.as_raw_fd()];
+        let at_once = |more| {
+            let start = Instant::now();
+            let ready = wait(fds, more, 10_000);
+            assert!(start.elapsed() < Duration::from_secs(5));
+            ready
+        };
+        assert_eq!(at_once(true), Ok([false, false]));
+        other.write_all(b"x").unwrap();
+        assert_eq!(at_once(true), Ok([false, true]));
+        one.read_exact(&mut [0]).unwrap();
+        one.set_nonblocking(true).unwrap();
+        while one.write(&[0; 4096]).is_ok() {}
+        let start = Instant::now();
+        assert_eq!(wait(fds, true, 200), Ok([false, false]));
+        assert!(start.elapsed() >= Duration::from_millis(200));
+        drop(other);
+        assert_eq!(at_once(true), Ok([false, true]));
+        assert_eq!(at_once(false), Ok([false, true]));
+        assert_eq!(wait([-1, -1], true, 0), Ok([false, false]));
+    }
+}
+
 /// A program with many open files gives high numbers to its connections.
 #[cfg(target_os = "macos")]
 #[test]
 fn every_descriptor_can_be_selected() {
-    use super::terminal::select;
     use std::io::{Read, Write};
     use std::os::fd::{FromRawFd, OwnedFd};
+    let select = |fds, time| super::terminal::select(fds, false, time);
     // SAFETY: only the soft limit changes, and it only grows.
     unsafe {
         let mut limit: libc::rlimit = std::mem::zeroed();

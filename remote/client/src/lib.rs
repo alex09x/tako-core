@@ -19,6 +19,7 @@ mod pulse;
 mod relay;
 mod resume;
 mod retry;
+mod send;
 mod ssh;
 mod terminal;
 mod traces;

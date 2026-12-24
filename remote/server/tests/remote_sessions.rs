@@ -71,6 +71,15 @@ mod lost;
 #[path = "common/stalled.rs"]
 mod stalled;
 
+#[path = "common/stuck.rs"]
+mod stuck;
+
+#[path = "common/late.rs"]
+mod late;
+
+#[path = "common/piped.rs"]
+mod piped;
+
 #[path = "common/silent.rs"]
 mod silent;
 

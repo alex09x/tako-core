@@ -12,10 +12,12 @@ use super::terminal::Shape;
 use super::traces::Traces;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use std::time::Instant;
 
-/// How much can be typed before a session is ready that says nothing about
-/// what it can hold.
-const MOST_EARLY: usize = 65536;
+/// How much of the input is kept that a session cannot take yet.
+const MOST_HELD: usize = 4 << 20;
+/// Nothing is read with less room: the end of the input can take two bytes.
+pub(crate) const LEAST: usize = 2;
 
 /// What has to happen to the terminal before the output that follows.
 #[derive(Debug, PartialEq)]
@@ -26,6 +28,10 @@ pub(crate) enum Start {
     Clear,
     /// A whole screen comes, over what an earlier connection drew.
     Reset,
+    /// It would go on where it stopped, but the user has been told of the break
+    /// since that was asked for, and the picture has the word in it. Another
+    /// stream has to bring a whole screen.
+    Again,
 }
 
 #[derive(Default)]
@@ -46,6 +52,12 @@ pub(crate) struct Place {
     pub left: bool,
     /// The server could not be told of that.
     pub unheard: bool,
+    /// When the user is to be told that the connection is lost.
+    pub word: Option<Instant>,
+    /// That is done, and nobody keeps what is typed.
+    pub told: bool,
+    /// Somebody else can have typed into the session since this client did.
+    pub others: bool,
     /// Typed bytes that never reached the program.
     pub dropped: usize,
     /// The terminal has got output of the session, over this connection or
@@ -62,14 +74,18 @@ pub(crate) struct Place {
     shape: Shape,
     /// A takeover has been asked for.
     asked: bool,
-    /// Typed and never sent, because no session was ready for it.
-    early: Vec<u8>,
+    /// The session has been ready for this client before.
+    been: bool,
+    /// Typed and not sent: no session is ready for it, or its window is full.
+    held: VecDeque<u8>,
     /// Sent and not reported as accepted; tracked only with a window.
     waiting: VecDeque<u8>,
     accepted: u64,
     window: usize,
     /// After a break, both go out again.
     resend: bool,
+    /// But not if something that was typed after them is lost.
+    torn: bool,
 }
 
 fn number(v: &Value) -> Option<u64> {
@@ -130,14 +146,29 @@ impl Place {
         self.whole = false;
     }
 
-    /// Another stream is asked for. What was typed too early for the last one
-    /// goes to this one, or is lost.
+    /// Another stream is asked for. What the last one did not get goes to this
+    /// one, or is lost.
     pub fn connect(&mut self, resend: bool) {
         self.ready = false;
         self.resend = resend;
         if !resend {
-            self.dropped += self.early.len();
-            self.early.clear();
+            self.lose_held();
+        }
+    }
+
+    fn lose_held(&mut self) {
+        self.dropped += self.held.len();
+        self.held.clear();
+    }
+
+    /// The user is told of a break, and what a `keyboard` has is dropped from now
+    /// on. If there was no place for all of its input until then, nothing of it
+    /// goes out again: half of a command can be another one.
+    pub fn tell(&mut self, keyboard: bool) {
+        (self.word, self.told) = (None, true);
+        if keyboard && self.resend && self.room() < LEAST {
+            self.torn = true;
+            self.lose_held();
         }
     }
 
@@ -151,8 +182,16 @@ impl Place {
             self.window = 0;
             self.joined = true;
         }
-        self.whole = reply["restore"] == "delta";
+        // An older version says nothing about it.
+        self.others = self.been && reply["sameWriter"] != true;
+        self.been |= self.ready;
         self.settle(reply);
+        if reply["restore"] == "delta" && !self.whole {
+            // What the user has been told is still true.
+            return Start::Again;
+        }
+        (self.word, self.told) = (None, false);
+        self.whole = reply["restore"] == "delta";
         match self.drawn {
             _ if self.whole => Start::Keep,
             true => Start::Reset,
@@ -163,7 +202,8 @@ impl Place {
 
     /// Compares what was typed over the previous connection with what the
     /// program got. That is known exactly while nobody else has written;
-    /// what is left then goes out again if the user asked for it.
+    /// what is left then goes out again if the user asked for it. After others
+    /// have, nothing does: the last part of a command can be another one.
     fn settle(&mut self, reply: &Value) {
         let offset = number(&reply["inputOffset"]).unwrap_or(0);
         let same = reply["sameWriter"] == true;
@@ -171,19 +211,32 @@ impl Place {
             self.accept_to(offset);
         }
         self.accepted = offset;
-        if !(same && self.resend) {
-            self.dropped += self.waiting.len();
-            self.waiting.clear();
+        let torn = std::mem::take(&mut self.torn);
+        let mut sent = std::mem::take(&mut self.waiting);
+        if same && self.resend && !torn {
+            sent.append(&mut self.held);
+            self.held = sent;
+            return;
+        }
+        self.dropped += sent.len();
+        if self.others {
+            self.lose_held();
         }
     }
 
-    /// What the session has to get now that it is ready: what `settle` left of
-    /// the previous connection, and what was typed too early.
-    pub fn due(&mut self) -> Vec<u8> {
-        let early = std::mem::take(&mut self.early);
-        let mut due: Vec<u8> = self.waiting.iter().copied().collect();
-        due.extend(&early);
-        self.typed(&early);
+    /// What goes out now of what was typed: no more than the session has agreed
+    /// to hold, and `most` bytes.
+    pub fn due(&mut self, most: usize) -> Vec<u8> {
+        let free = match self.window {
+            _ if !self.ready => 0,
+            0 => usize::MAX,
+            window => window.saturating_sub(self.waiting.len()),
+        };
+        let count = self.held.len().min(free).min(most);
+        let due: Vec<u8> = self.held.drain(..count).collect();
+        if self.window > 0 {
+            self.waiting.extend(&due);
+        }
         due
     }
 
@@ -192,6 +245,7 @@ impl Place {
         self.ready = true;
         self.whole = true;
         self.joined = true;
+        self.been = true;
     }
 
     pub fn shown(&mut self, count: usize) {
@@ -203,27 +257,23 @@ impl Place {
     }
 
     pub fn typed(&mut self, data: &[u8]) {
-        match self.ready {
-            false => self.early.extend(data),
-            true if self.window > 0 => self.waiting.extend(data),
-            true => {}
-        }
+        self.held.extend(data);
     }
 
-    /// How many more bytes can be typed: they have to fit into what the session
-    /// holds, also if they wait here for it to be ready.
+    /// How much is typed and not sent.
+    pub fn held(&self) -> usize {
+        self.held.len()
+    }
+
+    /// How much is typed and not taken by the session's terminal, as far as that
+    /// is known.
+    pub fn open(&self) -> usize {
+        self.held.len() + self.waiting.len()
+    }
+
+    /// How many more can be typed.
     pub fn room(&self) -> usize {
-        let most = match (self.window, self.ready) {
-            (0, true) => return usize::MAX,
-            (0, false) => MOST_EARLY,
-            (window, _) => window,
-        };
-        let taken = match self.ready || self.resend {
-            true => self.waiting.len(),
-            // `settle` forgets it before the session is ready.
-            false => 0,
-        };
-        most.saturating_sub(taken + self.early.len())
+        MOST_HELD.saturating_sub(self.held.len())
     }
 
     pub fn accept(&mut self, params: &Value) {

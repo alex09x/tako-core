@@ -85,14 +85,17 @@ impl Client {
         let result = self.interact("session.attach", params, &mut place, Options::default());
         give_back(&place, result.is_err());
         self.showing(false);
+        tell_unsent(&place);
         result.map(|_| ())
     }
 
     /// Joins the terminal to a session with whatever of `options` the server
     /// can do. A session without the extensions gets the plain attach.
-    pub fn join(mut self, host: Option<&str>, name: &str, options: Options) -> Result<()> {
+    pub fn join(mut self, host: Option<&str>, name: &str, mut options: Options) -> Result<()> {
         if options.view {
             self.need("session.view")?;
+            // A viewer types nothing.
+            options.resend = false;
         }
         let info = self.info(name)?;
         if options.only.is_some_and(|only| !only.is_of(&info)) {
@@ -120,6 +123,7 @@ impl Client {
         if place.unheard {
             eprintln!("tako: detached while the connection was down");
         }
+        tell_unsent(&place);
         if place.dropped > 0 {
             let hint = match options.resend || older {
                 true => "",
@@ -142,13 +146,19 @@ impl Client {
     ) -> Result<()> {
         let callbacks = self.callbacks;
         let mut next = Ok(self);
-        let mut retry = Retry::new(&options);
+        let mut retry = Retry::default();
+        let mut failure = String::new();
         loop {
-            let failure = match next {
+            failure = match next {
                 Ok(mut c) => match c.join_once(name, place, options) {
                     Ok(_) if std::mem::take(&mut place.misfit) => {
                         next = Ok(c);
                         continue;
+                    }
+                    // The host goes on showing the terminal, so it has to hear
+                    // that the session is not there.
+                    Ok(_) if options.no_detach_key && std::mem::take(&mut place.left) => {
+                        return Err(failure);
                     }
                     Ok(_) => return Ok(()),
                     Err(e) if !options.reconnect => return Err(e),
@@ -158,13 +168,11 @@ impl Client {
                 Err(e) => e,
             };
             if std::mem::take(&mut place.joined) {
-                retry = Retry::new(&options);
+                retry = Retry::default();
             }
             let open = || Self::again(host);
-            let Some(opened) = retry.next(place, &failure, open)? else {
+            let Some(opened) = retry.next(place, &options, &failure, open)? else {
                 if options.no_detach_key {
-                    // The host goes on showing the terminal, so it has to hear
-                    // that the session is not there.
                     return Err(failure);
                 }
                 (place.left, place.unheard) = (true, true);
@@ -233,6 +241,14 @@ impl Client {
         let result = self.interact("session.run", params, &mut place, options);
         give_back(&place, result.is_err());
         self.showing(false);
+        tell_unsent(&place);
         result
+    }
+}
+
+/// The user has left, and the session had no room for all of the input.
+fn tell_unsent(place: &Place) {
+    if place.left && place.held() > 0 {
+        eprintln!("tako: {} typed bytes were not sent", place.held());
     }
 }

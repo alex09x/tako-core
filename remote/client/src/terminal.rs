@@ -128,26 +128,35 @@ impl Drop for Raw {
 /// none, or until `time` milliseconds are over. A signal ends the wait, too, and
 /// what is there by then counts all the same.
 pub(crate) fn readable(fds: [i32; 2], time: i32) -> Result<[bool; 2]> {
+    readable_or_free(fds, false, time)
+}
+
+/// The same for somebody who has `more` for the second one: the wait also ends
+/// when that takes something.
+pub(crate) fn readable_or_free(fds: [i32; 2], more: bool, time: i32) -> Result<[bool; 2]> {
     let mut poll = fds.map(|fd| libc::pollfd {
         fd,
         events: libc::POLLIN,
         revents: 0,
     });
+    if more {
+        poll[1].events |= libc::POLLOUT;
+    }
     // SAFETY: two initialized descriptors.
     let count = unsafe { libc::poll(poll.as_mut_ptr(), 2, time) };
     #[cfg(target_os = "macos")]
     if poll[0].revents & libc::POLLNVAL != 0 {
-        return select(fds, time);
+        return select(fds, more, time);
     }
     if interrupted(count)? && time > 0 {
-        return readable(fds, 0);
+        return readable_or_free(fds, more, 0);
     }
-    Ok(poll.map(|fd| count > 0 && fd.revents != 0))
+    Ok(poll.map(|fd| count > 0 && fd.revents & !libc::POLLOUT != 0))
 }
 
 /// macOS cannot poll the keyboard if it was opened as `/dev/tty`.
 #[cfg(target_os = "macos")]
-pub(crate) fn select(fds: [i32; 2], time: i32) -> Result<[bool; 2]> {
+pub(crate) fn select(fds: [i32; 2], more: bool, time: i32) -> Result<[bool; 2]> {
     unsafe extern "C" {
         /// The one that programs in C get. It takes a set of any length.
         #[link_name = "select$DARWIN_EXTSN"]
@@ -166,17 +175,22 @@ pub(crate) fn select(fds: [i32; 2], time: i32) -> Result<[bool; 2]> {
     // A bit for every descriptor. `fd_set` ends at 1024, and the program
     // around this client can have more files open.
     let last = fds[0].max(fds[1]).max(0);
-    let mut set = vec![0_u32; last as usize / 32 + 1];
-    for fd in fds.into_iter().filter(|fd| *fd >= 0) {
-        set[fd as usize / 32] |= 1 << (fd % 32);
-    }
-    let none = std::ptr::null_mut();
-    // SAFETY: the set has a bit for every descriptor up to the last one.
-    let count = unsafe { select(last + 1, set.as_mut_ptr(), none, none, &mut limit) };
+    let set = |fds: &[i32]| {
+        let mut set = vec![0_u32; last as usize / 32 + 1];
+        for fd in fds.iter().filter(|fd| **fd >= 0) {
+            set[*fd as usize / 32] |= 1 << (fd % 32);
+        }
+        set
+    };
+    let mut read = set(&fds);
+    let mut write = set(if more { &fds[1..] } else { &[] });
+    let (from, to, none) = (read.as_mut_ptr(), write.as_mut_ptr(), std::ptr::null_mut());
+    // SAFETY: the sets have a bit for every descriptor up to the last one.
+    let count = unsafe { select(last + 1, from, to, none, &mut limit) };
     if interrupted(count)? && time > 0 {
-        return self::select(fds, 0);
+        return self::select(fds, more, 0);
     }
-    let has = |fd: i32| set[fd as usize / 32] & 1 << (fd % 32) != 0;
+    let has = |fd: i32| read[fd as usize / 32] & 1 << (fd % 32) != 0;
     Ok(fds.map(|fd| count > 0 && fd >= 0 && has(fd)))
 }
 
@@ -199,6 +213,19 @@ pub(crate) fn read_keyboard(buf: &mut [u8]) -> io::Result<usize> {
         return Err(io::Error::last_os_error());
     }
     Ok(n as usize)
+}
+
+/// Takes from the keyboard what is there now.
+pub(crate) fn typed_by_now() -> Result<Vec<u8>> {
+    let mut all = Vec::new();
+    let mut keys = [0; 8192];
+    while readable([0, -1], 0)?[0] {
+        match read_keyboard(&mut keys).map_err(error)? {
+            0 => break,
+            count => all.extend(&keys[..count]),
+        }
+    }
+    Ok(all)
 }
 
 /// What has ended a `pause`.

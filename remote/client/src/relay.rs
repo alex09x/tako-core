@@ -10,18 +10,21 @@ use super::client::{Client, Event, REPLY_LIMIT};
 use super::interactive::Options;
 use super::keys::{BACKSLASH, is_ctrl};
 use super::pulse::{Beat, Pulse};
-use super::resume::{Place, Start};
-use super::terminal::{Early, Pause, Raw, Shape, pause, read_keyboard, readable};
+use super::resume::{LEAST, Place, Start};
+use super::retry;
+use super::terminal::{Pause, Raw, Shape, read_keyboard, readable_or_free, typed_by_now};
 use super::wire::*;
 use serde_json::{Value, json};
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsRawFd;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Makes the terminal forget what was drawn before.
 const RESET: &[u8] = b"\x1bc";
 /// The same for the user's own screen: its history stays.
 const CLEAR: &[u8] = b"\x1b[!p\x1b[2J\x1b[H";
+/// A server that has answered `hello` again answers the rest as soon.
+const AGAIN: Duration = Duration::from_secs(15);
 
 impl Client {
     /// One stream from its request to its end. The connection stays usable.
@@ -63,22 +66,16 @@ impl Client {
             params["pipe_input"] = json!(!keyboard);
         }
         let answer = self.ask(method, params)?;
-        let mut early = Early {
-            room: place.room(),
-            all: options.no_detach_key,
-            ..Early::default()
-        };
+        if place.word.is_some() || place.told {
+            let _ = self.stream.set_read_timeout(Some(AGAIN));
+        }
         let wait = |stream: &_, until| match running {
             // Ctrl+C ends the client as long as the keyboard is not raw.
             true => Ok(Pause::Ready),
-            false => pause(Some(stream), until, Some(&mut early)),
+            // Keys are for the session.
+            false => retry::wait(place, &options, true, Some(stream), until),
         };
-        let answer = self.answer_or_leave(method, answer, wait);
-        if !options.view {
-            // Also for the next connection, if this one does not answer.
-            place.typed(&early.keys);
-        }
-        let Some(attached) = answer? else {
+        let Some(attached) = self.answer_or_leave(method, answer, wait)? else {
             (place.left, place.unheard) = (true, place.known());
             return Ok(0);
         };
@@ -93,15 +90,28 @@ impl Client {
         wait_forever(&self.stream);
         let _guard = if running { Some(Raw::enter()?) } else { None };
         let mut stdout = io::stdout().lock();
-        let first = match place.begin(&attached) {
+        let start = place.begin(&attached);
+        if !keyboard && !options.view {
+            // The rest of a script is another script.
+            if place.dropped > 0 {
+                return Err(format!("{} bytes of the input were lost", place.dropped));
+            }
+            if place.others {
+                let why = "the session can have missed some of the input, or got another one";
+                return Err(why.into());
+            }
+        }
+        if keyboard && place.others {
+            // It can have the rest of a text that was pasted.
+            place.dropped += typed_by_now()?.len();
+        }
+        let first = match start {
             // A new program has nothing to restore.
             Start::Clear if !running => CLEAR,
             Start::Reset => RESET,
+            Start::Again => return self.give_up(place, options),
             _ => b"",
         };
-        if place.ready {
-            self.send_due(place)?;
-        }
         // What a viewer's terminal gets as soon as it has the session's grid.
         let mut held = None;
         let watching = options.view && stdout.is_terminal();
@@ -115,11 +125,28 @@ impl Client {
         let mut leaving = false;
         let mut input = [0; 8192];
         let mut partial_line = false;
-        let mut finished = false;
+        // The input is at its end. If nobody waits for the program, the stream
+        // ends as well, as soon as the session has all of the input.
+        let (mut finished, mut closing) = (false, false);
         let mut end = Value::Null;
-        let mut pulse = Pulse::new(Instant::now());
         let pings = options.reconnect && self.enabled("attach.lease");
+        let mut pulse = Pulse::new(Instant::now(), pings);
         loop {
+            for part in place.due(self.unsent.room()).chunks(8192) {
+                self.put(Frame::packet(self.channel, INPUT, part))?;
+            }
+            if finished && !running && !closing && place.open() == 0 {
+                if !leaving {
+                    self.put(Frame::packet(self.channel, END, &[]))?;
+                }
+                closing = true;
+            }
+            // What the connection could not take at once.
+            let more = self.flush()?;
+            pulse.sent(self.unsent.sent, more);
+            if closing && !more {
+                return Ok(0);
+            }
             if let Some(first) = held {
                 // Until then nobody listens to the server, which can wait.
                 pulse.heard();
@@ -130,21 +157,18 @@ impl Client {
             }
             let room = match options.view {
                 true => input.len(),
-                // A pipe has no key to leave with, and its end would come
-                // before the session has got the rest.
+                // A pipe has no key to leave with.
                 false if !place.ready && !keyboard => 0,
-                // Nothing is read that the session does not agree to hold.
                 false => place.room().min(input.len()),
             };
-            // The end of the input takes up to two bytes.
-            let open = room > 1;
+            let open = room >= LEAST;
             let listen = if open && !finished { 0 } else { -1 };
             let (server, wait) = match held {
                 Some(_) => (-1, 20),
                 None => (self.stream.as_raw_fd(), 250),
             };
             // Without either the terminal may have a new size.
-            let [typed, sent] = readable([listen, server], wait)?;
+            let [typed, sent] = readable_or_free([listen, server], more, wait)?;
             let mut resize = false;
             if sent {
                 pulse.heard();
@@ -159,7 +183,7 @@ impl Client {
                         return Ok(0);
                     }
                     Some(Event::End(code)) if running => return self.exit_code(&code, &end),
-                    Some(Event::End(_)) => return self.ended(&end),
+                    Some(Event::End(_)) => return self.ended(&end, place),
                     _ if leaving => {}
                     Some(Event::Output(data)) => {
                         show(&mut stdout, place, &data)?;
@@ -167,10 +191,7 @@ impl Client {
                     }
                     Some(Event::Resize) => resize = true,
                     Some(Event::Notice(notice)) => match notice["method"].as_str() {
-                        Some("session.ready") => {
-                            place.start(&notice["params"]);
-                            self.send_due(place)?;
-                        }
+                        Some("session.ready") => place.start(&notice["params"]),
                         Some("session.accepted") => place.accept(&notice["params"]),
                         Some("session.restore") if watching => {
                             self.aim(place, &notice["params"]);
@@ -183,73 +204,48 @@ impl Client {
             }
             if typed {
                 let count = read_keyboard(&mut input[..room]).map_err(error)?;
-                if count == 0 && running {
+                if count == 0 {
                     finished = true;
                     // In canonical mode VEOF first flushes pending bytes.
                     // A second VEOF on an empty line ends the reader.
                     let eof: &[u8] = if partial_line { &[4, 4] } else { &[4] };
-                    self.typed(place, eof)?;
+                    place.typed(if running { eof } else { b"" });
                     continue;
                 }
-                let key = detaches && is_ctrl(BACKSLASH, &input[..count]);
-                if count == 0 || key {
-                    // The server may know already that this stream is to end.
-                    let told = match leaving {
-                        true => Ok(()),
-                        false => self.send(Frame::packet(self.channel, END, &[])),
-                    };
+                if detaches && is_ctrl(BACKSLASH, &input[..count]) {
                     // The user is gone, whether the server can hear of it or
-                    // not. What a script has typed may have to go out again.
-                    if key {
-                        place.left = true;
-                        place.unheard = told.is_err();
-                    } else {
-                        told?;
-                    }
+                    // not. It may know already that this stream is to end.
+                    place.left = true;
+                    place.unheard = !leaving && self.leave().is_err();
                     return Ok(0);
                 }
                 if !options.view {
                     partial_line = !matches!(input[count - 1], b'\n' | b'\r' | 4);
-                    self.typed(place, &input[..count])?;
+                    place.typed(&input[..count]);
                 }
             }
             if watching && held.is_none() && !leaving && place.fit.lost(Shape::now()) {
-                self.send(Frame::packet(self.channel, END, &[]))?;
+                self.put(Frame::packet(self.channel, END, &[]))?;
                 leaving = true;
             }
-            if place.ready && !options.view {
+            // Nothing goes out behind the end of the stream.
+            if place.ready && !options.view && !closing {
                 let now = Shape::now();
                 if place.look(now, true) || resize {
-                    self.send(Frame::packet(self.channel, RESIZE, &now.size))?;
+                    self.put(Frame::packet(self.channel, RESIZE, &now.size))?;
                 }
             }
-            if pings {
-                match pulse.beat(Instant::now()) {
-                    Beat::Nothing => {}
-                    Beat::Ask => self.ping()?,
-                    Beat::GiveUp => {
-                        self.lost = true;
-                        return Err("the server stopped answering".into());
-                    }
+            match pulse.beat(Instant::now()) {
+                Beat::Nothing => {}
+                Beat::Ask => {
+                    let ping = self.next_ping();
+                    self.put(ping)?;
+                }
+                Beat::GiveUp => {
+                    self.lost = true;
+                    return Err("the server stopped answering".into());
                 }
             }
-        }
-    }
-
-    /// The session is ready for what it has not got so far.
-    fn send_due(&mut self, place: &mut Place) -> Result<()> {
-        for part in place.due().chunks(8192) {
-            self.input(part)?;
-        }
-        Ok(())
-    }
-
-    /// The user has typed something. It is `due` when the session is ready.
-    fn typed(&mut self, place: &mut Place, keys: &[u8]) -> Result<()> {
-        place.typed(keys);
-        match place.ready {
-            true => self.input(keys),
-            false => Ok(()),
         }
     }
 
@@ -267,15 +263,51 @@ impl Client {
         if let Some(code) = code.first().copied().or(reported) {
             return Ok(code);
         }
-        self.ended(end)?;
+        self.ended(end, &Place::default())?;
         Err("missing remote exit code".into())
+    }
+
+    /// Ends a stream of which nothing can be shown, and waits until the server
+    /// has done so. Another one follows.
+    fn give_up(&mut self, place: &mut Place, options: Options) -> Result<u8> {
+        self.send(Frame::packet(self.channel, END, &[]))?;
+        let until = Instant::now() + AGAIN;
+        let mut end = Value::Null;
+        loop {
+            match retry::wait(place, &options, false, Some(&self.stream), until)? {
+                Pause::Left => {
+                    (place.left, place.unheard) = (true, true);
+                    return Ok(0);
+                }
+                Pause::Over => return Err(self.broken(io::ErrorKind::TimedOut.into())),
+                Pause::Ready => {}
+            }
+            match self.arrived()? {
+                Some(Event::Notice(notice)) if notice["method"] == "session.end" => {
+                    end = notice["params"].clone();
+                }
+                Some(Event::End(_)) if end["reason"] == "detached" => {
+                    place.misfit = true;
+                    return Ok(0);
+                }
+                Some(Event::End(_)) => return self.ended(&end, place),
+                _ => {}
+            }
+        }
     }
 
     /// The end of a stream as the result of the command. A server that gives
     /// no reason is one that never does.
-    fn ended(&mut self, end: &Value) -> Result<u8> {
+    fn ended(&mut self, end: &Value, place: &Place) -> Result<u8> {
         let message = match end["reason"].as_str() {
-            None | Some("exited" | "signaled" | "closed" | "detached") => return Ok(0),
+            None | Some("exited" | "signaled" | "closed" | "detached") => {
+                let rest = place.open();
+                if rest == 0 || io::stdin().is_terminal() {
+                    return Ok(0);
+                }
+                let why = format!("the session ended before it got {rest} bytes of the input");
+                return Err(why);
+            }
             Some("superseded") => "another client took over the session",
             Some("input_overflow") => "the session could not take more input",
             Some("lease_expired") => {

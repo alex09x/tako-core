@@ -7,6 +7,7 @@
 
 use super::fit::Grid;
 use super::open::Carrier;
+use super::send::Unsent;
 use super::terminal::Pause;
 use super::wire::*;
 use serde_json::{Value, json};
@@ -64,6 +65,7 @@ impl Default for Callbacks {
 
 pub struct Client {
     pub(crate) stream: UnixStream,
+    pub(crate) unsent: Unsent,
     partial: Partial,
     pub(crate) carrier: Option<Carrier>,
     id: u64,
@@ -107,6 +109,7 @@ impl Client {
     pub(crate) fn over(stream: UnixStream, carrier: Option<Carrier>) -> Self {
         Self {
             stream,
+            unsent: Unsent::default(),
             partial: Partial::default(),
             carrier,
             id: 0,
@@ -158,10 +161,6 @@ impl Client {
             return Ok(());
         }
         Err(format!("the server does not offer {feature}; update it"))
-    }
-
-    pub(crate) fn send(&mut self, frame: Frame) -> Result<()> {
-        frame.write(&mut self.stream).map_err(|e| self.broken(e))
     }
 
     /// Reads once, and returns a frame if it is whole then. What still comes on
@@ -238,7 +237,7 @@ impl Client {
                     if n != 0 {
                         // The server may be attaching the session. It reads
                         // this after that.
-                        let _ = self.send(Frame::packet(n, END, &[]));
+                        let _ = self.leave();
                         self.left = n;
                     }
                     return Ok(None);
@@ -295,9 +294,14 @@ impl Client {
     /// Tells the server that the client is there, without waiting: the reply
     /// arrives as an ordinary `Event::Notice`.
     pub fn ping(&mut self) -> Result<()> {
+        let ping = self.next_ping();
+        self.send(ping)
+    }
+
+    pub(crate) fn next_ping(&mut self) -> Frame {
         self.id += 1;
         let ping = json!({"jsonrpc":"2.0","id":self.id,"method":"connection.ping","params":{}});
-        self.send(Frame::json(0, ping))
+        Frame::json(0, ping)
     }
 
     pub fn input(&mut self, data: &[u8]) -> Result<()> {

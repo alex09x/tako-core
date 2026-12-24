@@ -46,15 +46,20 @@ break the screen continues where it stopped. After three seconds a line below
 the picture says that the connection is lost. A connection that only goes
 silent, as after a change of the network, counts as lost after about 15 seconds.
 ssh cannot ask for a password in these tries, so a login that needs one ends
-them. Keys that had not reached the program are reported at the end; add
-`--resend` to have them typed again. A session or host with an older version
-comes back too, but its whole screen is drawn again, lost keys are not reported,
-and it can take a minute until a silent connection counts as lost.
+them. Keys that had not reached the program are reported at the end. With
+`--resend` they are typed again, together with what you type until that line
+appears, unless somebody else has typed into the session in the meantime. A
+session or host with an older version comes back too, but its whole screen is
+drawn again, lost keys are not reported, and it can take a minute until a silent
+connection counts as lost.
+
+If the input comes from a file or a pipe, the client leaves when the session has
+taken all of it. It ends with an error as soon as a part of it can be missing.
 
 Ctrl+\ leaves at any time, also while a connection is stuck. As long as there is
-no connection, Ctrl+C gives up, too, and other keys are dropped. After that all
-other keys are for the program. What you type before the session is ready is sent
-when it is.
+no connection, Ctrl+C gives up, too, and other keys are dropped. With `--resend`
+this begins with the line. After the break all other keys are for the program.
+What you type before the session is ready is sent when it is.
 
 A terminal can have its own way to leave, such as closing a tab. With
 `--no-detach-key`, `attach` and `run` give Ctrl+\ to the program as well, and

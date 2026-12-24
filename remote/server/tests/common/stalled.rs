@@ -32,7 +32,7 @@ pub fn listen(f: &Fixture) -> UnixListener {
 
 /// Takes a request for `method`. Returns its answer, not sent yet. The client
 /// may ask about the session first.
-fn asked(s: &mut UnixStream, method: &str, mut result: Value) -> Vec<u8> {
+pub fn asked(s: &mut UnixStream, method: &str, mut result: Value) -> Vec<u8> {
     let (n, _, data) = receive(s);
     let request: Value = serde_json::from_slice(&data).unwrap();
     let info = request["method"] == "session.info";
@@ -54,8 +54,17 @@ fn asked(s: &mut UnixStream, method: &str, mut result: Value) -> Vec<u8> {
     bytes
 }
 
-/// The next connection, and the answer to its `hello`.
 fn connected(server: &UnixListener, features: &[&str]) -> (UnixStream, Vec<u8>) {
+    connecting(server, features, 65_536)
+}
+
+/// The next connection, and the answer to its `hello`. The session holds this
+/// much input that its program has not taken.
+pub fn connecting(
+    server: &UnixListener,
+    features: &[&str],
+    window: usize,
+) -> (UnixStream, Vec<u8>) {
     let mut next = None;
     wait("a connection", || {
         next = match server.accept() {
@@ -68,7 +77,7 @@ fn connected(server: &UnixListener, features: &[&str]) -> (UnixStream, Vec<u8>) 
     let mut s = next.unwrap();
     s.set_nonblocking(false).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-    let hello = json!({"version":1,"enabled":features,"limits":{"inputWindow":65536}});
+    let hello = json!({"version":1,"enabled":features,"limits":{"inputWindow":window}});
     let answer = asked(&mut s, "hello", hello);
     (s, answer)
 }
@@ -78,7 +87,7 @@ pub fn joining(server: &UnixListener, features: &[&str], method: &str) -> (UnixS
     let (mut s, hello) = connected(server, features);
     s.write_all(&hello).unwrap();
     let attached = json!({"attached":"one","epoch":"1","ready":!features.is_empty(),
-        "inputOffset":"0","restore":"screen","rows":24,"columns":80});
+        "inputOffset":"0","restore":"screen","rows":24,"columns":80,"sameWriter":true});
     let answer = asked(&mut s, method, attached);
     (s, answer)
 }
@@ -184,8 +193,10 @@ fn the_user_can_leave_before_the_session_is_ready() {
         std::thread::sleep(Duration::from_millis(100));
         silent(&mut s);
         p.input(1, b"\x1c");
-        let end = p.output(1, "code=0");
-        assert!(!String::from_utf8_lossy(&end).contains("tako:"));
+        let end = String::from_utf8(p.output(1, "code=0")).unwrap();
+        let told = end.contains("tako: 5 typed bytes were not sent");
+        assert_eq!(told, method != "session.view");
+        assert_eq!(end.contains("tako:"), told, "{end}");
         assert_eq!(receive(&mut s).1, END, "{method}");
     }
 }
@@ -213,9 +224,16 @@ fn a_pipe_is_read_when_the_session_is_ready() {
         ready(&mut s);
         assert_eq!(typed(&mut s, sent.len()), sent);
         if method == "session.run" {
+            // The end of the input is told once.
+            silent(&mut s);
             frame(&mut s, 1, END, &[7]);
             p.output(1, "code=7");
         } else {
+            // The client waits until the session's terminal has it.
+            silent(&mut s);
+            let taken =
+                json!({"jsonrpc":"2.0","method":"session.accepted","params":{"offset":"5"}});
+            frame(&mut s, 1, 0, taken.to_string().as_bytes());
             assert_eq!(receive(&mut s).1, END);
             p.output(1, "code=0");
         }
@@ -287,19 +305,15 @@ fn typed_before_two_breaks(options: &str) -> ([Fixture; 2], UnixListener, Peer, 
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn early_keys_are_for_the_next_connection_if_they_shall_be_sent_again() {
-    let ([desk, _f], server, mut p, mut s) = typed_before_two_breaks(" --resend");
+    let (_fixtures, server, _p, mut s) = typed_before_two_breaks(" --resend");
     assert_eq!(typed(&mut s, 10), b"firstafter");
     drop(s);
-    // Now they were sent, and the answer does not tell what has become of them.
+    // Now they were sent, but the program there has not got them.
     let (mut s, answer) = joining(&server, &peer::ALL, "session.attach");
     s.write_all(&answer).unwrap();
     ready(&mut s);
+    assert_eq!(typed(&mut s, 10), b"firstafter");
     silent(&mut s);
-    p.input(1, b"\x1c");
-    p.output(1, "code=0");
-    let lost = "tako: 10 typed bytes were lost with the connection\n";
-    let screen = screen(&desk, "two");
-    assert!(screen.contains(lost), "{screen}");
 }
 
 #[test]

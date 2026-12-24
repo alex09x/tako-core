@@ -32,14 +32,29 @@ fn typing() -> Place {
     // Until something was drawn there is nothing to throw away.
     assert_eq!(begin(&mut p, &first, true), Start::Clear);
     assert_eq!(begin(&mut p, &first, true), Start::Clear);
-    assert!(p.due().is_empty() && !p.ready);
+    assert!(due(&mut p).is_empty() && !p.ready);
     p.drawn = true;
     p.shown(5000);
     p.start(&json!({"offset":"100"}));
     p.shown(10);
     p.typed(b"abcde");
+    assert_eq!(due(&mut p), "abcde");
     p.accept(&json!({"offset":"43"}));
     p
+}
+
+/// What goes out now.
+fn due(p: &mut Place) -> String {
+    String::from_utf8(p.due(usize::MAX)).unwrap()
+}
+
+/// The next connection is ready after this `reply`. Returns what goes out then,
+/// and how much is lost.
+fn next(p: &mut Place, reply: &Value, resend: bool) -> (String, usize) {
+    begin(p, reply, resend);
+    assert!(due(p).is_empty(), "too early");
+    p.start(&json!({"offset":"110"}));
+    (due(p), p.dropped)
 }
 
 #[test]
@@ -70,6 +85,22 @@ fn a_delta_continues_the_screen_and_a_full_restore_replaces_it() {
     assert_eq!(p.resume()["outputOffset"], u64::MAX.to_string());
     p.start(&json!({"offset":"300"}));
     assert_eq!(p.resume(), json!({"epoch":"3","outputOffset":"300"}));
+}
+
+/// The user was told while the server had the question for the exact place.
+#[test]
+fn a_picture_with_more_in_it_is_not_continued() {
+    let mut p = typing();
+    p.connect(true);
+    assert_eq!(p.resume()["outputOffset"], "110");
+    p.tell(true);
+    p.disturb("lost");
+    assert_eq!(p.begin(&reply("delta", "2", true, "43")), Start::Again);
+    let whole = json!({"epoch":"2","outputOffset":u64::MAX.to_string()});
+    assert!(p.resume() == whole && !p.ready && p.told);
+    let sent = next(&mut p, &reply("full", "3", true, "43"), true);
+    assert_eq!((sent, p.told), (("de".into(), 0), false));
+    assert_eq!(p.resume(), json!({"epoch":"3","outputOffset":"110"}));
 }
 
 #[test]
@@ -103,80 +134,125 @@ fn only_input_the_program_did_not_get_is_typed_again() {
     // One more byte went in before the connection broke.
     let mut p = typing();
     begin(&mut p, &reply("delta", "2", true, "44"), true);
-    assert_eq!(p.due(), b"e");
     // Lost before it could be sent: still to be typed, still once.
-    begin(&mut p, &reply("delta", "3", true, "44"), true);
-    assert_eq!((p.due(), p.dropped), (b"e".to_vec(), 0));
+    let again = next(&mut p, &reply("delta", "3", true, "44"), true);
+    assert_eq!(again, ("e".into(), 0));
+    assert!(due(&mut p).is_empty());
     p.accept(&json!({"offset":"45"}));
-    assert!(p.due().is_empty());
+    let again = next(&mut p, &reply("delta", "4", true, "45"), true);
+    assert_eq!(again, ("".into(), 0));
 
     let mut p = typing();
-    begin(&mut p, &reply("delta", "2", true, "44"), false);
-    assert_eq!((p.due(), p.dropped), (vec![], 1));
+    let lost = next(&mut p, &reply("delta", "2", true, "44"), false);
+    assert_eq!(lost, ("".into(), 1));
     // Somebody else typed meanwhile: their offsets say nothing about ours.
     let mut p = typing();
-    begin(&mut p, &reply("full", "9", false, "45"), true);
-    assert_eq!((p.due(), p.dropped), (vec![], 2));
+    let lost = next(&mut p, &reply("full", "9", false, "45"), true);
+    assert_eq!(lost, ("".into(), 2));
 }
 
 #[test]
 fn what_is_typed_too_early_is_due_at_the_start() {
     let first = reply("full", "1", false, "0");
-    for (mut p, most, reported) in [
-        (Place::new(&json!("id"), &json!({"inputWindow":8})), 8, true),
+    for (mut p, now) in [
+        (Place::new(&json!("id"), &json!({"inputWindow":8})), "now"),
         // A session that does not report what it has accepted.
-        (Place::default(), MOST_EARLY, false),
+        (Place::default(), "now, and more"),
     ] {
-        assert_eq!(p.room(), most);
+        assert_eq!(p.room(), MOST_HELD);
         p.connect(false);
         p.typed(b"ear");
         p.begin(&first);
         p.typed(b"ly");
-        assert_eq!(p.room(), most - 5);
+        assert_eq!(p.room(), MOST_HELD - 5);
+        assert_eq!((due(&mut p), p.held()), ("".into(), 5));
         p.start(&json!({"offset":"0"}));
-        assert_eq!(p.due(), b"early");
-        assert_eq!(p.due().is_empty(), !reported);
-        p.typed(b"now");
-        assert_eq!(p.room(), if reported { 0 } else { usize::MAX });
+        assert_eq!((due(&mut p), p.held()), ("early".into(), 0));
+        p.typed(b"now, and more");
+        assert_eq!(due(&mut p), now);
+        assert_eq!(p.held(), 13 - now.len());
     }
 }
 
-/// Nobody can have got it, whoever has typed into the session since.
+/// If somebody else has typed into the session since, it is the end of a text
+/// that nobody knows there.
 #[test]
 fn what_was_never_sent_goes_to_the_next_connection_or_is_lost() {
-    for (resend, same) in [(true, true), (true, false), (false, true)] {
+    for (resend, same, sent, lost) in [
+        (true, true, "defgh", 0),
+        (true, false, "", 5),
+        (false, true, "h", 4),
+        (false, false, "", 5),
+    ] {
         let mut p = typing();
         p.connect(resend);
-        // The two bytes that were sent count only if they will be again.
-        assert_eq!(p.room(), if resend { 6 } else { 8 });
         p.typed(b"fg");
         p.connect(resend);
         p.typed(b"h");
         p.begin(&reply("full", "2", same, "43"));
-        let (due, lost) = match (resend, same) {
-            (true, true) => (&b"defgh"[..], 0),
-            (true, false) => (&b"fgh"[..], 2),
-            (false, _) => (&b"h"[..], 4),
-        };
         p.start(&json!({"offset":"110"}));
-        assert_eq!((&p.due()[..], p.dropped), (due, lost));
-        assert_eq!(p.room(), 8 - due.len());
+        assert_eq!((due(&mut p), p.dropped), (sent.into(), lost));
+        assert_eq!(p.held(), 0);
+    }
+    // Everything before it has arrived.
+    for (same, sent, lost) in [(true, "fg", 0), (false, "", 2)] {
+        let mut p = typing();
+        p.accept(&json!({"offset":"45"}));
+        p.typed(b"fg");
+        let next = next(&mut p, &reply("full", "2", same, "45"), true);
+        assert_eq!(next, (sent.into(), lost));
     }
 }
 
 #[test]
-fn unaccepted_input_stays_within_the_window() {
+fn a_text_that_is_too_long_is_lost_as_a_whole() {
     let mut p = typing();
-    assert_eq!(p.room(), 6);
+    p.connect(true);
+    p.typed(b"fg");
+    p.word = Some(Instant::now());
+    p.tell(true);
+    p.connect(true);
+    assert!(p.told && p.word.is_none(), "until there is an answer");
+    let sent = next(&mut p, &reply("delta", "2", true, "43"), true);
+    assert_eq!((sent, p.told), (("defg".into(), 0), false));
+    let much = MOST_HELD - 1;
+    p.typed(&vec![b'x'; much]);
+    // A file keeps what the client has not read.
+    p.tell(false);
+    assert_eq!((p.room(), p.dropped), (1, 0));
+    p.tell(true);
+    assert_eq!((p.room(), p.dropped), (MOST_HELD, much));
+    let lost = next(&mut p, &reply("delta", "3", true, "43"), true);
+    assert_eq!(lost, ("".into(), much + 4));
+    // That was the last one of it.
+    p.typed(b"new");
+    assert_eq!(due(&mut p), "new");
+    let sent = next(&mut p, &reply("delta", "4", true, "43"), true);
+    assert_eq!(sent, ("new".into(), much + 4));
+}
+
+#[test]
+fn unaccepted_input_stays_within_the_window() {
+    // Two bytes are on their way.
+    let mut p = typing();
+    p.typed(b"123456789");
+    assert_eq!(p.due(4), b"1234");
+    assert_eq!(due(&mut p), "56");
     p.accept(&json!({"offset":"45"}));
-    assert_eq!(p.room(), 8);
-    p.typed(&[0; 9]);
-    assert_eq!(p.room(), 0);
-    // An older session reports nothing, so nothing is held.
+    assert_eq!(due(&mut p), "78");
+    p.accept(&json!({"offset":"53"}));
+    assert_eq!(due(&mut p), "9");
+    // An older session reports nothing, so nothing is kept.
     let mut old = Place::new(&Value::Null, &json!({"inputWindow":8}));
     let plain = json!({"attached":"x","ready":false});
     assert_eq!(begin(&mut old, &plain, false), Start::Keep);
     assert!(old.ready && !old.known());
     old.typed(&[0; 100]);
-    assert!(old.due().is_empty() && old.room() > 1 << 30);
+    assert_eq!((old.due(60).len(), old.due(60).len()), (60, 40));
+    assert!(old.held() == 0 && old.waiting.is_empty());
+    // After a break nobody knows what has become of it.
+    assert!(!old.others);
+    old.typed(b"more");
+    begin(&mut old, &plain, true);
+    assert_eq!((old.others, old.held(), old.dropped), (true, 0, 4));
 }
