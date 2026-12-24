@@ -7,7 +7,7 @@
 
 #[test]
 fn later_arrivals_do_not_block_confirmed_closure() {
-    use super::runtime::confirm_exit;
+    use super::closing::confirm_exit;
     use std::io::Write;
     use std::os::unix::net::UnixStream;
     let (mut client, original) = UnixStream::pair().unwrap();

@@ -52,6 +52,14 @@ final class ExtensionClientTests: XCTestCase {
         XCTAssertThrowsError(try note(#"{"method":"session.ready","params":{"offset":7}}"#))
     }
 
+    /// Other servers need not know `runtime`.
+    func testHelloWithAndWithoutRuntime() throws {
+        for (member, expected) in [("", true), (#","runtime":true"#, true), (#","runtime":false"#, false)] {
+            let hello = Data(#"{"version":1,"streams":4\#(member)}"#.utf8)
+            XCTAssertEqual(try JSONDecoder().decode(RemoteHello.self, from: hello).runtime, expected)
+        }
+    }
+
     /// A server that enabled nothing would close or type into whatever has
     /// the name now, so nothing of this may leave the client.
     func testNothingIsSentToAServerThatDidNotEnableIt() throws {

@@ -5,7 +5,7 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
-use super::fail::{Failure, Result, error};
+use super::fail::{Failure, Result, error, invalid};
 use super::wire::valid_name;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -40,7 +40,8 @@ fn read(root: &Path) -> Result<Value> {
     record["revision"]
         .as_u64()
         .ok_or("invalid stored revision")?;
-    validate(&record["layout"])?;
+    let damaged = |e: Failure| format!("the stored layout is damaged: {}", e.message);
+    validate(&record["layout"]).map_err(damaged)?;
     Ok(record)
 }
 
@@ -49,7 +50,8 @@ pub fn get() -> Result<Value> {
 }
 
 pub fn set(params: &Value) -> Result<Value> {
-    let base = params["base"].as_u64().ok_or("missing layout revision")?;
+    let base = params["base"].as_u64();
+    let base = base.ok_or_else(|| invalid("expected base as a revision"))?;
     let layout = &params["layout"];
     validate(layout)?;
     let _guard = WRITER.lock().map_err(error)?;
@@ -74,23 +76,24 @@ pub fn set(params: &Value) -> Result<Value> {
     file.write_all(&bytes).map_err(error)?;
     file.sync_all().map_err(error)?;
     fs::rename(pending, root.join("layout.json")).map_err(error)?;
+    // The new document is in place already.
     File::open(&root)
         .and_then(|dir| dir.sync_all())
-        .map_err(error)?;
+        .map_err(|e| error(e).effects_unknown())?;
     Ok(json!({"revision":next}))
 }
 
 fn array<'a>(value: &'a Value, field: &str) -> Result<&'a Vec<Value>> {
     value[field]
         .as_array()
-        .ok_or_else(|| format!("expected {field} array").into())
+        .ok_or_else(|| invalid(format!("expected {field} array")))
 }
 
 fn id<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
     value[key]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 128)
-        .ok_or_else(|| format!("invalid {key}").into())
+        .ok_or_else(|| invalid(format!("invalid {key}")))
 }
 
 fn tree<'a>(
@@ -99,13 +102,17 @@ fn tree<'a>(
     panes: &mut HashSet<&'a str>,
     sessions: &mut HashSet<&'a str>,
 ) -> Result<()> {
-    if depth > 64 || !node.is_object() || node.as_object().unwrap().len() != 1 {
-        return Err("invalid split tree".into());
+    // The JSON parser gives up a little earlier.
+    if depth > 64 {
+        return Err(too_much("the splits are nested too deeply"));
+    }
+    if node.as_object().is_none_or(|members| members.len() != 1) {
+        return Err(invalid("invalid split tree"));
     }
     if let Some(view) = node.get("view") {
         let name = id(view, "session")?;
         if !valid_name(name) || !sessions.insert(name) || !panes.insert(id(view, "id")?) {
-            return Err("duplicate or invalid pane".into());
+            return Err(invalid("duplicate or invalid pane"));
         }
         return Ok(());
     }
@@ -114,7 +121,7 @@ fn tree<'a>(
     if !(ratio > 0.0 && ratio < 1.0)
         || !matches!(split["direction"].as_str(), Some("horizontal" | "vertical"))
     {
-        return Err("invalid split".into());
+        return Err(invalid("invalid split"));
     }
     tree(&split["left"], depth + 1, panes, sessions)?;
     tree(&split["right"], depth + 1, panes, sessions)
@@ -129,9 +136,16 @@ fn rect(value: &Value) -> bool {
     })
 }
 
+fn too_much(what: &str) -> Failure {
+    Failure::new("limit_exceeded", what)
+}
+
 pub fn validate(layout: &Value) -> Result<()> {
-    if layout["version"] != 1 || serde_json::to_vec(layout).map_err(error)?.len() > MAX {
-        return Err("unsupported or oversized layout".into());
+    if layout["version"] != 1 {
+        return Err(invalid("expected a layout of version 1"));
+    }
+    if serde_json::to_vec(layout).map_err(error)?.len() > MAX {
+        return Err(too_much("the layout is larger than 768 KiB"));
     }
     let mut tabs = HashSet::new();
     let mut sessions = HashSet::new();
@@ -142,22 +156,22 @@ pub fn validate(layout: &Value) -> Result<()> {
         if !rect(&window["frame"])
             || window["selectedTab"].as_u64().unwrap_or(u64::MAX) >= group.len() as u64
         {
-            return Err("invalid window".into());
+            return Err(invalid("invalid window"));
         }
         for tab in group {
             if !tabs.insert(id(tab, "id")?) {
-                return Err("duplicate tab".into());
+                return Err(invalid("duplicate tab"));
             }
             let mut panes = HashSet::new();
             tree(&tab["root"], 0, &mut panes, &mut sessions)?;
             if !tab["focus"].is_null() && !panes.contains(id(tab, "focus")?) {
-                return Err("unknown focus".into());
+                return Err(invalid("unknown focus"));
             }
             let mut tiled = HashSet::new();
             for tile in array(tab, "tiled")? {
-                let key = tile.as_str().ok_or("invalid tile")?;
-                if !panes.contains(key) || !tiled.insert(key) {
-                    return Err("invalid tile".into());
+                let key = tile.as_str().filter(|key| panes.contains(key));
+                if !key.is_some_and(|key| tiled.insert(key)) {
+                    return Err(invalid("invalid tile"));
                 }
             }
             for pane in array(tab, "panes")? {
@@ -172,16 +186,16 @@ pub fn validate(layout: &Value) -> Result<()> {
                     )
                     || !matches!(pane["restoreMode"].as_str(), Some("normal" | "maximized"))
                 {
-                    return Err("invalid pane geometry or state".into());
+                    return Err(invalid("invalid pane geometry or state"));
                 }
             }
             if !panes.is_empty() {
-                return Err("missing pane geometry".into());
+                return Err(invalid("missing pane geometry"));
             }
         }
     }
     if windows.len() > 64 || tabs.len() > 256 || all.len() > 1024 {
-        return Err("layout limit exceeded".into());
+        return Err(too_much("64 windows, 256 tabs and 1024 panes are the most"));
     }
     Ok(())
 }

@@ -41,6 +41,9 @@ mod negotiated;
 #[path = "common/refusals.rs"]
 mod refusals;
 
+#[path = "common/codes.rs"]
+mod codes;
+
 #[path = "common/older.rs"]
 mod older;
 

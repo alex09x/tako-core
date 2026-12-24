@@ -46,6 +46,18 @@ const OFFERED_FEATURES: [&str; 10] = [
     "metadata.v1",
 ];
 
+/// The methods whose `name` is that of a session.
+const OF_ONE_SESSION: [&str; 8] = [
+    "session.signal",
+    "session.create",
+    "session.info",
+    "session.snapshot",
+    "session.close",
+    "session.attach",
+    "session.run",
+    "session.view",
+];
+
 /// What a feature is useless or unsafe without: the exact start and end of
 /// a stream, and the certainty that a name still means the same session.
 fn needs(feature: &str) -> &'static [&'static str] {
@@ -196,7 +208,8 @@ impl Connection {
         if frame.kind != JSON {
             return self.terminal_frame(frame);
         }
-        let v: Value = serde_json::from_slice(&frame.data).map_err(super::fail::error)?;
+        let v = serde_json::from_slice::<Value>(&frame.data);
+        let v = v.map_err(|e| invalid(e.to_string()))?;
         let id = &v["id"];
         if v["jsonrpc"] != "2.0" || !id.is_u64() {
             return Err(invalid("invalid request"));
@@ -215,6 +228,9 @@ impl Connection {
                 Err(Failure::new("unsupported_version", message).with(detail))
             }
             _ if !self.hello => Err(Failure::new("not_enabled", "expected TRP v1 hello")),
+            _ if OF_ONE_SESSION.contains(&method) && !valid_name(name) => {
+                Err(invalid("invalid session name"))
+            }
             "connection.ping" if n == 0 => Ok(json!({})),
             "layout.get" if n == 0 => super::layout::get(),
             "layout.set" if n == 0 => super::layout::set(p),
@@ -225,22 +241,19 @@ impl Connection {
             },
             "session.list" => rt::list(),
             "session.closeAll" if n == 0 => rt::close_all(&p["sessions"]),
-            "session.signal" if valid_name(name) => super::signals::update(name, p),
+            "session.signal" => super::signals::update(name, p),
             "session.create" => self.may_retain(p).and_then(|_| rt::create(name, p)),
-            "session.info" if valid_name(name) => rt::info(name),
-            "session.snapshot" if valid_name(name) => rt::snapshot(name),
-            "session.close" if valid_name(name) => self.close(name, p),
+            "session.info" => rt::info(name),
+            "session.snapshot" => rt::snapshot(name),
+            "session.close" => self.close(name, p),
             "session.terminal" => self.describe_terminal(n, p),
-            "session.attach" | "session.run" | "session.view" if valid_name(name) => {
+            "session.attach" | "session.run" | "session.view" => {
                 match self.attach(n, id, name, p, method) {
                     Ok(()) => return Ok(()),
                     Err(e) => Err(e),
                 }
             }
-            _ => Err(Failure::new(
-                "unknown_method",
-                "unknown method or invalid session",
-            )),
+            _ => Err(Failure::new("unknown_method", "unknown method")),
         };
         self.send(match result {
             Ok(v) => Frame::reply(n, id, Ok(v)),

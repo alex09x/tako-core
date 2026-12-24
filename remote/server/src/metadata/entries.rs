@@ -180,8 +180,12 @@ impl Store {
                 }
             }
         }
+        let bytes = |base64: &str| {
+            let padding = base64.bytes().rev().take_while(|b| *b == b'=').count();
+            (base64.len() / 4 * 3).saturating_sub(padding)
+        };
         let size: usize = (self.entries.iter())
-            .map(|(k, e)| k.len() + e.kind.len() + e.value.len() / 4 * 3)
+            .map(|(k, e)| k.len() + e.kind.len() + bytes(&e.value))
             .sum();
         if self.entries.len() > MAX_KEYS || size > MAX_SCOPE {
             return Err(Failure::new(

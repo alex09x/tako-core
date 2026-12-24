@@ -42,10 +42,17 @@ public struct RemoteHello: Decodable, Sendable {
     public let version: Int
     public let features: [String]?
     public let streams: Int
-    public let runtime: Bool
+    /// Whether the server can start sessions. One that says nothing about it can.
+    public var runtime: Bool { reported ?? true }
+    private let reported: Bool?
     /// The offered features the server turned on. Nil if none were offered.
     public let enabled: [String]?
     public let limits: Limits?
+
+    private enum CodingKeys: String, CodingKey {
+        case version, features, streams, enabled, limits
+        case reported = "runtime"
+    }
 }
 
 public struct RemoteSnapshot: Decodable, Sendable { public let text: String }

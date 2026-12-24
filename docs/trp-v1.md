@@ -35,7 +35,7 @@ ownership. Use `session.list` to distinguish live, busy and missing leaves.
   Read again before reconciling a conflict. Do not blindly overwrite it.
   To clear the layout, save a document with an empty windows array.
 * Revisions are unsigned integers. The document limit is 768 KiB of compact
-  JSON, 64 windows, 256 tabs, 1024 panes and 64 split levels.
+  JSON, 64 windows, 256 tabs, 1024 panes and 50 split levels.
 
 The document has `version: 1` and an ordered `windows` array. Each window
 has a `frame` of [x,y,width,height] in desktop points, a Boolean `key`,

@@ -8,7 +8,7 @@
 //! Opening a terminal stream. A connection that enabled `attach.ready`
 //! gets the exact start and the reason of the end of its stream; any other
 //! gets the original TRP 1 stream, byte for byte.
-use super::fail::{Result, error, invalid};
+use super::fail::{Failure, Result, error, invalid};
 use super::open::{busy, open_legacy, open_negotiated};
 use super::protocol4 as p4;
 use super::server::{Connection, LIMIT_STREAMS};
@@ -91,8 +91,12 @@ impl Connection {
         params: &Value,
         method: &str,
     ) -> Result<()> {
-        if n == 0 || self.streams.len() >= LIMIT_STREAMS || self.streams.contains_key(&n) {
-            return Err(invalid("invalid, occupied or exhausted stream"));
+        if n == 0 || self.streams.contains_key(&n) {
+            return Err(invalid("invalid or occupied stream"));
+        }
+        if self.streams.len() >= LIMIT_STREAMS {
+            let message = format!("{LIMIT_STREAMS} streams per connection");
+            return Err(Failure::new("limit_exceeded", message));
         }
         let run = method == "session.run";
         let viewer = method == "session.view";
@@ -198,8 +202,9 @@ impl Connection {
                 let end = ended.unwrap_or_else(|| json!({"reason":own.unwrap_or("unknown")}));
                 let _ = tx.send(notification(n, "session.end", end));
             }
-            let _ = tx.send(Frame::packet(n, END, exit));
+            // The client may open the next stream as soon as it has the END.
             let _ = done.send(n);
+            let _ = tx.send(Frame::packet(n, END, exit));
         });
         Ok(())
     }

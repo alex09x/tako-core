@@ -177,8 +177,12 @@ fn input_a_stuck_session_does_not_take_ends_the_stream() {
         p.input(1, &[b'x'; 65536]);
     }
     let reason = p.ended(1).0;
+    // Nothing else gets an answer either, and later it may.
+    let refusal = p.refused(0, "session.info", json!({"name":"one"}));
     drop(stopped);
     assert_eq!(reason["reason"], "service_interruption");
+    assert_eq!(refusal["code"], "unavailable");
+    assert_eq!(refusal["retriable"], true);
     // The rest of the connection goes on.
     p.ok(0, "connection.ping", json!({}));
 }

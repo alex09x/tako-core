@@ -10,7 +10,6 @@ use super::protocol4 as p4;
 use super::wire::valid_name;
 use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
-use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
@@ -18,7 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-const LABEL: &[u8] = b"tako=remote";
+pub const LABEL: &[u8] = b"tako=remote";
+pub use super::closing::{close_all, close_verified};
 pub use super::session_io::{answer, expect, put, read, socket, write};
 pub use tako_protocol::local::directory;
 pub fn lock(path: &Path) -> Result<File> {
@@ -44,15 +44,17 @@ pub fn lock_unless(path: &Path, gives_up: impl Fn() -> bool) -> Result<File> {
     Ok(f)
 }
 
+/// To a client there is no such session.
+pub fn not_ours() -> Failure {
+    Failure::new("session_not_found", "session is not managed by Tako Remote")
+}
+
 pub fn info(name: &str) -> Result<Value> {
     let mut s = socket(name)?;
     write(&mut s, 14, &[])?;
     let (tag, labels) = answer(&mut s)?;
     if tag != 17 || !labels.split(|b| *b == b' ').any(|v| v == LABEL) {
-        return Err(Failure::new(
-            "session_not_found",
-            "session is not managed by Tako Remote",
-        ));
+        return Err(not_ours());
     }
     let mut value = read_info(&mut s, name)?;
     value["signal"] = super::signals::labels(&labels);
@@ -190,6 +192,9 @@ pub fn create_inner(
     if argv.first() == Some(&"") {
         return Err(invalid("empty executable"));
     }
+    if gate.is_some() && argv.is_empty() {
+        return Err(invalid("missing program"));
+    }
     let retain = retain(&params["retain"])?;
     let clusters = match &params["graphemeClusters"] {
         Value::Null => true,
@@ -202,7 +207,7 @@ pub fn create_inner(
     reclaim_refused_socket(name)?;
     if let Some(path) = params["cwd"].as_str() {
         if !Path::new(path).is_absolute() {
-            return Err("working directory must be absolute".into());
+            return Err(invalid("working directory must be absolute"));
         }
         cmd.current_dir(path);
     }
@@ -240,9 +245,6 @@ pub fn create_inner(
     }
     cmd.arg(name);
     if let Some(gate) = gate {
-        if argv.is_empty() {
-            return Err("missing program".into());
-        }
         if params["pipe_input"] == true {
             cmd.env("TAKO_PIPE_INPUT", "1");
         }
@@ -253,28 +255,35 @@ pub fn create_inner(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     super::files::give_back(&mut cmd);
-    let status = cmd.status().map_err(error)?;
+    let mut runtime = cmd.spawn().map_err(error)?;
+    // From here on the program may have run, even to its end.
+    let status = runtime.wait().map_err(|e| error(e).effects_unknown())?;
     if !status.success() {
-        return Err("creation failed (duplicate name or runtime unavailable)".into());
+        let message = "creation failed (the program ended at once or cannot be started)";
+        return Err(Failure::from(message).effects_unknown());
     }
-    let created = info(name)?;
+    let created = info(name).map_err(Failure::effects_unknown)?;
     if gate.is_none() {
-        // Protocol 3 only serializes the screen on a subsequent Init. Give
-        // detached sessions a first terminal before returning their name.
-        // An Info reply on the same stream fences Init even on a quiet PTY.
-        let mut terminal = guarded(name, false)?;
-        write(&mut terminal, 7, &[24, 0, 80, 0, 0, 0, 0, 0])?;
-        write(&mut terminal, 6, &[])?;
-        loop {
-            match read(&mut terminal)?.0 {
-                1 | 2 => continue,
-                6 => break,
-                _ => return Err("unexpected initial terminal response".into()),
-            }
-        }
-        write(&mut terminal, 3, &[])?;
+        first_terminal(name).map_err(Failure::effects_unknown)?;
     }
     Ok(created)
+}
+
+/// Protocol 3 only serializes the screen on a subsequent Init. Gives a
+/// detached session a first terminal before its name is returned. An Info
+/// reply on the same stream fences Init even on a quiet PTY.
+fn first_terminal(name: &str) -> Result<()> {
+    let mut terminal = guarded(name, false)?;
+    write(&mut terminal, 7, &[24, 0, 80, 0, 0, 0, 0, 0])?;
+    write(&mut terminal, 6, &[])?;
+    loop {
+        match read(&mut terminal)?.0 {
+            1 | 2 => continue,
+            6 => break,
+            _ => return Err("unexpected initial terminal response".into()),
+        }
+    }
+    write(&mut terminal, 3, &[])
 }
 
 pub fn guarded(name: &str, close: bool) -> Result<UnixStream> {
@@ -287,7 +296,7 @@ pub fn guarded(name: &str, close: bool) -> Result<UnixStream> {
     let answer = answer(&mut s);
     let (tag, status) = answer.map_err(|e| if close { e.effects_unknown() } else { e })?;
     if tag != 24 || status != [0] {
-        return Err("session identity mismatch".into());
+        return Err(not_ours());
     }
     Ok(s)
 }
@@ -303,76 +312,6 @@ pub fn verified(name: &str, id: &p4::SessionId) -> Result<UnixStream> {
             "unsupported_by_session",
             "the session runs an older runtime without a sessionId",
         )),
-    }
-}
-
-/// Ends the session with this id, whatever its name leads to by now.
-pub fn close_verified(name: &str, id: &p4::SessionId) -> Result<()> {
-    let mut s = verified(name, id)?;
-    write(&mut s, 22, LABEL).map_err(Failure::effects_unknown)?;
-    match answer(&mut s).map_err(Failure::effects_unknown)? {
-        (24, status) if status == [0] => Ok(()),
-        _ => Err("session identity mismatch".into()),
-    }
-}
-
-/// Hold each verified connection through close, even if a name is reused.
-pub fn close_all(sessions: &Value) -> Result<Value> {
-    let rows = sessions.as_array().ok_or("expected session identities")?;
-    let changed = "Session list changed. Review the current sessions and try again.";
-    let mut remaining = std::collections::HashSet::new();
-    // Discovery can omit unresponsive runtimes. For a destructive request
-    // require every listening socket, including ones that fail to answer.
-    for file in fs::read_dir(directory()?.join("s")).map_err(error)? {
-        let file = file.map_err(error)?;
-        if !file.file_type().map_err(error)?.is_socket() {
-            continue;
-        }
-        let name = file.file_name().into_string().map_err(|_| changed)?;
-        match UnixStream::connect(file.path()) {
-            Ok(_) => remaining.insert(name),
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => continue,
-            Err(e) => return Err(error(e)),
-        };
-    }
-    if rows.is_empty() || rows.len() != remaining.len() {
-        return Err(changed.into());
-    }
-    let mut handles = Vec::new();
-    for row in rows {
-        let name = row["name"].as_str().ok_or(changed)?;
-        if !remaining.remove(name) {
-            return Err(changed.into());
-        }
-        let mut stream = socket(name)?;
-        let actual = read_info(&mut stream, name)?;
-        if row["pid"] != actual["pid"] || row["created"] != actual["created"] {
-            return Err(changed.into());
-        }
-        handles.push(stream);
-    }
-    for (count, stream) in handles.iter_mut().enumerate() {
-        if !matches!(write(stream, 22, LABEL).and_then(|_| answer(stream)),
-            Ok((24, status)) if status == [0])
-        {
-            let message =
-                format!("Close interrupted after {count} acknowledgements. Refresh sessions.");
-            return Err(Failure::from(message).effects_unknown());
-        }
-    }
-    // A matching acknowledgement precedes runtime shutdown. Wait for EOF
-    // on the verified connections, never reopen a possibly reused name.
-    for stream in &mut handles {
-        confirm_exit(stream)?;
-    }
-    Ok(json!({"closed":rows.len()}))
-}
-
-pub fn confirm_exit(stream: &mut UnixStream) -> Result<()> {
-    // socket() set the read deadline before the runtime disconnected.
-    match stream.read(&mut [0]) {
-        Ok(0) => Ok(()),
-        _ => Err("Could not confirm session exit. Refresh sessions.".into()),
     }
 }
 

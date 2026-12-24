@@ -114,6 +114,28 @@ fn limits_and_names_are_checked() {
         let v = json!({"key":format!("example.org/{n}"),"base":null,"value":full});
         store.apply(vec![change(&v)]).unwrap();
     }
-    let last = json!({"key":"example.org/last","base":null,"value":full});
-    assert_eq!(code(store.apply(vec![change(&last)])), "limit_exceeded");
+    // To the byte, whatever base64 adds to a value.
+    let kind = "application/octet-stream".len();
+    let taken: usize = (store.entries.keys())
+        .map(|k| k.len() + kind + MAX_VALUE)
+        .sum();
+    let room = MAX_SCOPE - taken - "example.org/last".len() - kind;
+    let last = |base: Value, size: usize| {
+        let value = base64::encode(&vec![0; size]);
+        json!({"key":"example.org/last","base":base,"value":value})
+    };
+    store.apply(vec![change(&last(json!(null), room))]).unwrap();
+    let base = json!(store.revision.to_string());
+    let over = last(base, room + 1);
+    assert_eq!(code(store.apply(vec![change(&over)])), "limit_exceeded");
+}
+
+/// The file is not only in our hands.
+#[test]
+fn a_damaged_value_does_not_stop_a_change_to_another_key() {
+    let stored = json!({"revision":1,"floor":0,"deleted":{},
+        "entries":{"example.org/a":[1,"text/plain","="]}});
+    let mut store = Store::from_json(&stored).unwrap();
+    let b = json!({"key":"example.org/b","base":null,"value":"YQ=="});
+    store.apply(vec![change(&b)]).unwrap();
 }

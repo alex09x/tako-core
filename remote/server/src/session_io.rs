@@ -61,19 +61,24 @@ pub fn put(s: &mut UnixStream, tag: u8, data: &[u8]) -> std::io::Result<()> {
     s.write_all(data)
 }
 
+/// The session is there and says nothing: it is stuck, or just ending.
+fn silent(e: std::io::Error) -> Failure {
+    Failure::new("unavailable", format!("the session does not answer: {e}"))
+}
+
 pub fn write(s: &mut UnixStream, tag: u8, data: &[u8]) -> Result<()> {
-    put(s, tag, data).map_err(error)
+    put(s, tag, data).map_err(silent)
 }
 
 pub fn read(s: &mut impl Read) -> Result<(u8, Vec<u8>)> {
     let mut h = [0; 8];
-    s.read_exact(&mut h).map_err(error)?;
+    s.read_exact(&mut h).map_err(silent)?;
     let len = u32::from_le_bytes(h[1..5].try_into().unwrap()) as usize;
     if len > 32 * 1024 * 1024 {
         return Err("session frame exceeds 32 MiB".into());
     }
     let mut data = vec![0; len];
-    s.read_exact(&mut data).map_err(error)?;
+    s.read_exact(&mut data).map_err(silent)?;
     Ok((h[0], data))
 }
 
