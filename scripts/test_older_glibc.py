@@ -178,12 +178,23 @@ class OlderGlibc(unittest.TestCase):
         source, program = self.root / "std.c", self.root / "std"
         source.write_text(STANDARD_LIBRARY)
         self.cc("-o", program, source)
+        # As Mitts leaves it: read-only, and the same file as in its cache.
+        cache, name = self.root / "cache", self.root / "name"
+        os.link(program, cache)
+        name.symlink_to(program)
+        program.chmod(0o555)
+        before = cache.read_bytes()
         there = [int(n) for n in platform.libc_ver()[1].split(".")] >= [2, 39]
         self.assertEqual("GLIBC_2.39" in self.demands(program), there)
-        self.assertEqual(self.run_script(program),
+        self.assertEqual(self.run_script(name),
                          f"needs GLIBC_2.34, no longer {'GLIBC_2.39' if there else 'anything else'}")
         self.assertNotIn("GLIBC_2.39", self.demands(program))
         self.assertEqual(subprocess.run([program]).returncode, 2 if there else 0)
+        self.assertEqual(cache.read_bytes(), before)
+        self.assertTrue(name.is_symlink())
+        self.assertEqual(oct(program.stat().st_mode & 0o777), "0o555")
+        files = {path.name for path in self.root.iterdir()}
+        self.assertEqual(files, {"cache", "library.c", "name", "newer", "older", "std", "std.c", "versions"})
 
     def test_a_program_without_section_headers_is_refused(self):
         data = bytearray(self.program().read_bytes())

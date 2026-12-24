@@ -15,9 +15,12 @@ still demands the version that brought them, and an older system refuses to star
 it: "version `GLIBC_2.39' not found". This drops the demand if nothing else is
 behind it, and tells which version the program still needs.
 """
+import os
+from pathlib import Path
 import re
 import struct
 import sys
+import tempfile
 
 SHT_DYNSYM, SHT_VERNEED, SHT_VERSYM = 11, 0x6FFFFFFE, 0x6FFFFFFF
 STB_WEAK, VER_NDX_GLOBAL = 2, 1
@@ -89,14 +92,26 @@ def drop(data, optional=OPTIONAL):
             sorted(numbered, key=number)[-1:] + sorted(left - numbered))
 
 
+def replace(path, data):
+    """Puts a new file in the place of the old one, which a build tool can share with its cache."""
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        try:
+            file.write(data)
+            file.flush()
+            os.chmod(file.name, path.stat().st_mode)
+            os.replace(file.name, path)
+        except BaseException:
+            os.unlink(file.name)
+            raise
+
+
 def main(paths):
     for path in paths:
         with open(path, "rb") as file:
             data = bytearray(file.read())
         gone, left = drop(data)
         if gone:
-            with open(path, "r+b") as file:
-                file.write(data)
+            replace(Path(path).resolve(), data)
         print(f"{path}: needs {' and '.join(left) or 'no glibc'}, no longer {', '.join(gone) or 'anything else'}")
 
 
