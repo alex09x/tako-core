@@ -63,6 +63,9 @@ jobs:
             export TAKO_TEST_SERVER="$PWD/remote/target/debug/tako-server"
             swift test --package-path remote --filter ClientTests
           fi
+      - name: A program for an older glibc
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s scripts -p test_older_glibc.py
       - name: Format and lint the engine
         if: runner.os == 'macOS'
         run: |

@@ -9,8 +9,9 @@ process owns each PTY. Its private protocol is separate from TRP.
 
 The [0.3.0 release](https://github.com/alex09x/tako-core/releases/tag/v0.3.0)
 includes a pair of executables for each platform. Choose macOS arm64,
-Linux x86_64 or Linux arm64. Check the archive against `SHA256SUMS` before
-extracting it. Keep both files in the same directory. The SSH bridge
+Linux x86_64 or Linux arm64. The Linux programs need glibc 2.34 or later, but
+`tako` for arm64 needs 2.39 before 0.4. Check the archive against `SHA256SUMS`
+before extracting it. Keep both files in the same directory. The SSH bridge
 expects `~/.local/bin/tako` and `~/.local/bin/tako-session` on the host.
 Check for existing commands before installing. `tako --version` tells the
 version of the one that is there; before 0.4 it prints nothing. Start with
@@ -24,6 +25,12 @@ session runtime. From this directory build the server with
 `target/release/tako-server` as `~/.local/bin/tako` on an SSH host or as
 `tako-server` next to a local client. Put the matching `tako-session`
 executable beside it. The app bundle keeps both helpers in Contents/Helpers.
+
+On Linux, Rust's standard library uses `pidfd_spawnp` and `pidfd_getpid` if glibc
+has them. Because of them a server that is linked against glibc 2.39 or later
+demands 2.39, although it can do without.
+`python3 ../scripts/older-glibc.py target/release/tako-server` takes this demand
+out and prints the version that the program still needs.
 
 ## Watching, taking over and returning
 
