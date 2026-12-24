@@ -28,6 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod connection;
+mod shell;
 
 use connection::{Command, run};
 
@@ -82,6 +83,9 @@ pub trait SshEvents: Send + Sync {
     ///
     /// `fingerprint` is the OpenSSH `SHA256:...` form, which is what a user
     /// can actually compare against `ssh-keygen -lf`.
+    ///
+    /// Asked once for a connection. When a long session exchanges keys again,
+    /// the server has to show the same host key, or the connection ends.
     fn on_host_key(&self, algorithm: String, fingerprint: String) -> bool;
 
     /// The server is asking questions -- a one-time code, a new password, a
@@ -218,7 +222,9 @@ impl SshSession {
         });
     }
 
-    /// Closes the connection. Idempotent.
+    /// Closes the connection. The server has up to a second to take what was
+    /// sent before. Input that is still queued then is lost. Output can arrive
+    /// until `on_closed`. Idempotent.
     pub fn disconnect(&self) {
         self.dispatch(Command::Disconnect);
         *self.commands.lock().unwrap() = None;

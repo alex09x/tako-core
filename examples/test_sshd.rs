@@ -31,8 +31,10 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use russh::keys::{HashAlg, PublicKey};
-use russh::server::{Auth, Handler as ServerHandler, Msg, Response, Server as _, Session};
+use russh::keys::HashAlg;
+use russh::server::{
+    Auth, Handler as ServerHandler, Msg, Response, Server as _, Session, VerifiedPublicKey,
+};
 use russh::{Channel, ChannelId, MethodKind, MethodSet};
 
 #[derive(Clone, Default)]
@@ -166,7 +168,12 @@ impl ServerHandler for TestHandler {
         }
     }
 
-    async fn auth_publickey(&mut self, user: &str, key: &PublicKey) -> Result<Auth, Self::Error> {
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        key: VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        let key = key.public_key;
         let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
         if self.config.authorized.contains(&fingerprint) {
             self.method = format!("{} key (user {user})", key.algorithm());
@@ -327,11 +334,10 @@ fn main() {
         .expect("runtime");
 
     runtime.block_on(async move {
-        let server_config = Arc::new(russh::server::Config {
-            keys: vec![host_key],
-            auth_rejection_time: std::time::Duration::from_millis(50),
-            ..Default::default()
-        });
+        let mut server_config = russh::server::Config::default();
+        server_config.keys = vec![host_key];
+        server_config.auth_rejection_time = std::time::Duration::from_millis(50);
+        let server_config = Arc::new(server_config);
 
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
             .await

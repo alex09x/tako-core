@@ -154,11 +154,10 @@ impl Fixture {
             _ => (None, None),
         };
 
-        let config = Arc::new(russh::server::Config {
-            keys: vec![key],
-            auth_rejection_time: std::time::Duration::from_millis(50),
-            ..Default::default()
-        });
+        let mut config = russh::server::Config::default();
+        config.keys = vec![key];
+        config.auth_rejection_time = Duration::from_millis(50);
+        let config = Arc::new(config);
 
         let listen_served = served.clone();
         let listen_port = port.clone();

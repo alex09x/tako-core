@@ -45,7 +45,23 @@ thiserror = "2"
 unicode-normalization = "0.1"
 unicode-segmentation = "1.13"
 unicode-width = "0.2.2"
-russh = { version = "0.62", optional = true }
+# The default features without ML-DSA keys and the hybrids of ML-KEM with the
+# NIST curves: OpenSSH has neither, and they make the library 5% larger.
+# russh needs Rust 1.89.
+russh = { version = "0.67.1", optional = true, default-features = false, features = [
+    "aws-lc-rs",
+    "cipher-aes-cbc",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "flate2",
+    "hash-sha1",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "key-ecdsa",
+    "key-encryption",
+    "key-rsa",
+] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

@@ -50,6 +50,7 @@ fn negotiates_finite_field_diffie_hellman() {
     for kex in [
         "diffie-hellman-group14-sha256",
         "diffie-hellman-group16-sha512",
+        "diffie-hellman-group18-sha512",
     ] {
         with_server(
             "ed25519",

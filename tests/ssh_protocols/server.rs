@@ -8,14 +8,17 @@
  * SPDX-License-Identifier: MIT
  */
 
+use std::io::Read;
 pub use std::io::Write;
 pub use std::net::TcpStream;
 pub use std::path::{Path, PathBuf};
 pub use std::process::{Child, Command, Stdio};
-pub use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+pub use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 pub use std::sync::{Arc, Mutex, OnceLock};
 pub use std::time::{Duration, Instant};
 
+use base64::Engine;
+use std::os::unix::fs::OpenOptionsExt;
 pub use tako_core::ssh::{SshAuth, SshConfig, SshEvents, SshPrompt, SshSession};
 
 pub const SSHD: &str = "/usr/sbin/sshd";
@@ -166,6 +169,54 @@ impl TestServer {
         Some(server)
     }
 
+    /// A server that lets in a P-256 key which OpenSSH writes in less than 32
+    /// bytes, as it does with one key in 512: its number begins with a zero
+    /// byte. Every server gets a number of its own, `ssh-keygen` writes the
+    /// file.
+    pub fn start_with_short_client_key(passphrase: &str) -> Option<Self> {
+        let mut server = Self::start("ed25519", "ed25519", "")?;
+        let path = server.dir.join("client");
+        let public = server.dir.join("client.pub");
+        std::fs::remove_file(&path).ok()?;
+        std::fs::remove_file(&public).ok()?;
+
+        let mut number = [0; 32];
+        let mut random = std::fs::File::open("/dev/urandom").ok()?;
+        random.read_exact(&mut number[1..]).ok()?;
+        // Before a byte above 127 OpenSSH writes the zero.
+        number[1] &= 0x7f;
+
+        // RFC 5915: version 1, the number, the name of the curve.
+        let mut der = vec![0x30, 0x31, 0x02, 0x01, 0x01, 0x04, 0x20];
+        der.extend(number);
+        der.extend([0xa0, 0x0a, 0x06, 0x08]);
+        der.extend([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]);
+        let text = base64::engine::general_purpose::STANDARD.encode(der);
+        let (kind, mut options) = ("EC PRIVATE KEY", std::fs::OpenOptions::new());
+        options.write(true).create_new(true).mode(0o600);
+        write!(
+            options.open(&path).ok()?,
+            "-----BEGIN {kind}-----\n{text}\n-----END {kind}-----\n"
+        )
+        .ok()?;
+
+        let keygen = |args: &[&str]| {
+            let out = Command::new("ssh-keygen")
+                .args(args)
+                .arg("-f")
+                .arg(&path)
+                .stdin(Stdio::null())
+                .output()
+                .ok()?;
+            out.status.success().then_some(out.stdout)
+        };
+        keygen(&["-q", "-p", "-P", "", "-N", passphrase])?;
+        let line = keygen(&["-y", "-P", passphrase])?;
+        std::fs::write(server.dir.join("authorized_keys"), line).ok()?;
+        server.client_key = std::fs::read_to_string(&path).ok()?;
+        Some(server)
+    }
+
     pub fn shell_says(&self, command: &str) -> Result<String, String> {
         self.shell_says_with_passphrase(command, None)
     }
@@ -176,6 +227,15 @@ impl TestServer {
         command: &str,
         passphrase: Option<&str>,
     ) -> Result<String, String> {
+        self.shell_runs(command, passphrase).map(|(said, _)| said)
+    }
+
+    /// The same, and how often the host was asked about the server's key.
+    pub fn shell_runs(
+        &self,
+        command: &str,
+        passphrase: Option<&str>,
+    ) -> Result<(String, usize), String> {
         let recorder = Arc::new(Recorder::default());
         let session = SshSession::connect(
             SshConfig {
@@ -210,7 +270,7 @@ impl TestServer {
             let seen = String::from_utf8_lossy(&recorder.data.lock().unwrap()).to_string();
             if seen.contains("TAKO_MARKER") || Instant::now() >= deadline {
                 session.disconnect();
-                return Ok(seen);
+                return Ok((seen, recorder.host_keys.load(Ordering::SeqCst)));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -232,6 +292,7 @@ impl Drop for TestServer {
 
 #[derive(Default)]
 pub struct Recorder {
+    pub host_keys: AtomicUsize,
     pub connected: AtomicBool,
     pub data: Mutex<Vec<u8>>,
     pub closed: Mutex<Option<String>>,
@@ -241,6 +302,7 @@ pub struct Events(Arc<Recorder>);
 
 impl SshEvents for Events {
     fn on_host_key(&self, _algorithm: String, _fingerprint: String) -> bool {
+        self.0.host_keys.fetch_add(1, Ordering::SeqCst);
         true
     }
     fn on_keyboard_interactive(

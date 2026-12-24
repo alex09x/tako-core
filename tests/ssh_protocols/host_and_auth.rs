@@ -82,6 +82,24 @@ fn authenticates_with_ecdsa_client_keys_on_every_curve() {
     }
 }
 
+/// OpenSSH writes the number of an ECDSA key without its leading zero bytes.
+/// A key with such a number was refused as "length invalid".
+#[test]
+fn authenticates_with_an_ecdsa_key_whose_number_is_short() {
+    for passphrase in ["", "hunter2"] {
+        let Some(server) = require_server(
+            TestServer::start_with_short_client_key(passphrase),
+            "short ecdsa client key",
+        ) else {
+            return;
+        };
+        let out = server
+            .shell_says_with_passphrase(PROBE, Some(passphrase).filter(|p| !p.is_empty()))
+            .unwrap_or_else(|e| panic!("passphrase {passphrase:?}: {e}"));
+        assert!(out.contains("TAKO_MARKER"), "no shell output: {out:?}");
+    }
+}
+
 #[test]
 fn authenticates_with_a_larger_rsa_client_key() {
     with_server("ed25519", "rsa:4096", "", |server| {

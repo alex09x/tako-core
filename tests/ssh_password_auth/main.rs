@@ -13,6 +13,8 @@
 #[cfg(feature = "ssh")]
 mod fixture;
 #[cfg(feature = "ssh")]
+mod flow;
+#[cfg(feature = "ssh")]
 mod interactive_lifecycle;
 #[cfg(feature = "ssh")]
 mod password_and_prompts;

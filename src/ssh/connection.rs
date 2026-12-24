@@ -12,11 +12,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use russh::MethodKind;
 use russh::client::AuthResult;
 use russh::client::{self, KeyboardInteractiveAuthResponse};
-use russh::keys::{PrivateKeyWithHashAlg, decode_secret_key};
-use russh::{ChannelMsg, Disconnect, MethodKind};
+use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate, decode_secret_key};
 
+use super::shell::{carry, leave};
 use super::{SshAuth, SshConfig, SshEvents, SshPrompt};
 
 /// Commands the owning thread accepts once a session is running.
@@ -37,7 +38,7 @@ pub(crate) enum Command {
 }
 
 /// Bridges russh's handler callbacks to the host's.
-struct Handler {
+pub(super) struct Handler {
     events: Arc<dyn SshEvents>,
 }
 
@@ -46,14 +47,13 @@ impl client::Handler for Handler {
 
     async fn check_server_key(
         &mut self,
-        server_public_key: &russh::keys::ssh_key::PublicKey,
+        presented: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        let key = presented.public_key();
         // The `SHA256:...` form, so a user can compare it against what
         // `ssh-keygen -lf` prints for the host.
-        let fingerprint = server_public_key
-            .fingerprint(russh::keys::HashAlg::Sha256)
-            .to_string();
-        let algorithm = server_public_key.algorithm().to_string();
+        let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
+        let algorithm = key.algorithm().to_string();
         Ok(self.events.on_host_key(algorithm, fingerprint))
     }
 }
@@ -68,6 +68,10 @@ impl client::Handler for Handler {
 /// OpenSSH offers them by default; older RHEL hosts and appliances sometimes
 /// offer nothing else.
 ///
+/// The larger Diffie-Hellman groups are here for the same reason. russh
+/// stopped offering them because each exchange costs a server a good deal of
+/// time, but a hardened server may offer nothing else.
+///
 /// They go on the end, so curve25519 -- and the post-quantum hybrid ahead of
 /// it -- still win wherever the server knows them.
 fn preferred_algorithms() -> russh::Preferred {
@@ -76,6 +80,10 @@ fn preferred_algorithms() -> russh::Preferred {
         russh::kex::ECDH_SHA2_NISTP256,
         russh::kex::ECDH_SHA2_NISTP384,
         russh::kex::ECDH_SHA2_NISTP521,
+        russh::kex::DH_G16_SHA512,
+        russh::kex::DH_G18_SHA512,
+        russh::kex::DH_G15_SHA512,
+        russh::kex::DH_G17_SHA512,
     ] {
         if !kex.contains(&name) {
             kex.push(name);
@@ -85,6 +93,18 @@ fn preferred_algorithms() -> russh::Preferred {
         kex: std::borrow::Cow::Owned(kex),
         ..russh::Preferred::DEFAULT
     }
+}
+
+/// How a connection behaves and what it may negotiate.
+fn client_config() -> client::Config {
+    let mut config = client::Config::default();
+    // A shell can sit idle for hours; killing it because nobody typed
+    // would be a bug, not a feature. Keepalives detect a dead peer
+    // instead.
+    config.inactivity_timeout = None;
+    config.keepalive_interval = Some(Duration::from_secs(30));
+    config.preferred = preferred_algorithms();
+    config
 }
 
 /// Runs the `keyboard-interactive` exchange to its end, asking the host each
@@ -203,24 +223,14 @@ pub(crate) async fn run(
     connected: &AtomicBool,
 ) -> String {
     let mut pty_size = (config.cols, config.rows);
-    let client_config = Arc::new(client::Config {
-        // A shell can sit idle for hours; killing it because nobody typed
-        // would be a bug, not a feature. Keepalives detect a dead peer
-        // instead.
-        inactivity_timeout: None,
-        keepalive_interval: Some(Duration::from_secs(30)),
-        preferred: preferred_algorithms(),
-        ..Default::default()
-    });
-
     let handler = Handler {
         events: events.clone(),
     };
-    let mut handle =
-        match client::connect(client_config, (config.host.as_str(), config.port), handler).await {
-            Ok(handle) => handle,
-            Err(e) => return format!("could not connect: {e}"),
-        };
+    let address = (config.host.as_str(), config.port);
+    let mut handle = match client::connect(Arc::new(client_config()), address, handler).await {
+        Ok(handle) => handle,
+        Err(e) => return format!("could not connect: {e}"),
+    };
 
     // Authentication.
     let authenticated = match &config.auth {
@@ -265,10 +275,7 @@ pub(crate) async fn run(
                 keyboard_interactive(&mut handle, &config, &events, &mut commands, &mut pty_size)
                     .await
             {
-                // Says goodbye rather than dropping the socket, so the far
-                // end logs a disconnect instead of a broken pipe. Best
-                // effort: the reason we already have is the one to report.
-                let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
+                leave(handle).await;
                 return reason;
             }
         }
@@ -284,7 +291,7 @@ pub(crate) async fn run(
         match commands.try_recv() {
             Ok(Command::Resize { cols, rows }) => pty_size = (cols, rows),
             Ok(Command::Disconnect) | Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
-                let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
+                leave(handle).await;
                 return String::new();
             }
             Ok(Command::Send(_) | Command::Challenge { .. }) => {}
@@ -312,45 +319,37 @@ pub(crate) async fn run(
     connected.store(true, Ordering::SeqCst);
     events.on_connected();
 
-    let mut channel = channel;
-    loop {
-        tokio::select! {
-            // Output from the remote.
-            message = channel.wait() => {
-                let Some(message) = message else {
-                    return String::new();
-                };
-                match message {
-                    ChannelMsg::Data { data } => events.on_data(data.to_vec()),
-                    // stderr on a shell channel is rare but real; a terminal
-                    // shows it in the same stream a local one would.
-                    ChannelMsg::ExtendedData { data, .. } => events.on_data(data.to_vec()),
-                    ChannelMsg::Eof | ChannelMsg::Close => return String::new(),
-                    _ => {}
-                }
-            }
-            // Input and control from the host.
-            command = commands.recv() => {
-                match command {
-                    Some(Command::Send(data)) => {
-                        if let Err(e) = channel.data(&data[..]).await {
-                            return format!("could not send: {e}");
-                        }
-                    }
-                    Some(Command::Resize { cols, rows }) => {
-                        let _ = channel.window_change(cols, rows, 0, 0).await;
-                    }
-                    // Authentication is long over; a late answer to it has
-                    // nowhere to go and must not become keystrokes.
-                    Some(Command::Challenge { .. }) => {}
-                    Some(Command::Disconnect) | None => {
-                        let _ = handle
-                            .disconnect(Disconnect::ByApplication, "", "en")
-                            .await;
-                        return String::new();
-                    }
-                }
-            }
+    carry(handle, channel, events.as_ref(), &mut commands).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preferred_algorithms;
+
+    /// Old and hardened servers may offer one of these and nothing else. The
+    /// library's own list has lost some of them before.
+    #[test]
+    fn every_key_exchange_a_server_may_insist_on_is_offered() {
+        let offered = preferred_algorithms().kex;
+        let offered: Vec<&str> = offered.iter().map(AsRef::as_ref).collect();
+        for name in [
+            "mlkem768x25519-sha256",
+            "curve25519-sha256",
+            "curve25519-sha256@libssh.org",
+            "ecdh-sha2-nistp256",
+            "ecdh-sha2-nistp384",
+            "ecdh-sha2-nistp521",
+            "diffie-hellman-group-exchange-sha256",
+            "diffie-hellman-group14-sha256",
+            "diffie-hellman-group15-sha512",
+            "diffie-hellman-group16-sha512",
+            "diffie-hellman-group17-sha512",
+            "diffie-hellman-group18-sha512",
+        ] {
+            assert!(
+                offered.contains(&name),
+                "{name} is not offered: {offered:?}"
+            );
         }
     }
 }

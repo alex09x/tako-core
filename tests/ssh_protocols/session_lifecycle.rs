@@ -46,6 +46,23 @@ fn utf8_survives_the_round_trip() {
     });
 }
 
+/// More output than fits into the channel's window of 2 MiB, with a new key
+/// exchange every 256 KiB. The host has accepted the server's key at the start
+/// and is not asked again in the middle of its work.
+#[test]
+fn a_long_output_survives_new_key_exchanges() {
+    with_server("ed25519", "ed25519", "RekeyLimit 256K", |server| {
+        let command = format!("head -c 3000000 /dev/zero | tr '\\0' x; {PROBE}");
+        let (out, asked) = server
+            .shell_runs(&command, None)
+            .expect("connection failed");
+        let filler = out.bytes().filter(|byte| *byte == b'x').count();
+        assert!(filler >= 3_000_000, "{filler} bytes came through");
+        assert!(out.contains("TAKO_MARKER"), "the shell fell silent");
+        assert_eq!(asked, 1, "the host was asked about the key again");
+    });
+}
+
 #[test]
 fn a_server_is_gone_once_its_test_ends() {
     let port = {

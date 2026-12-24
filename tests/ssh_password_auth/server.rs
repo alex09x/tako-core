@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use russh::server::{Auth, Handler as ServerHandler, Msg, Response, Session};
+use russh::server::{Auth, Handler as ServerHandler, Msg, Response, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId, MethodKind, MethodSet};
 
 pub(crate) const GOOD_USER: &str = "alex";
@@ -219,12 +219,12 @@ impl ServerHandler for TestSshHandler {
     async fn auth_publickey(
         &mut self,
         user: &str,
-        public_key: &russh::keys::ssh_key::PublicKey,
+        key: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         let Some(authorized) = self.authorized.as_deref() else {
             return Ok(Auth::reject());
         };
-        if user == GOOD_USER && public_key == authorized {
+        if user == GOOD_USER && key.public_key == authorized {
             Ok(Auth::Reject {
                 proceed_with_methods: only(MethodKind::KeyboardInteractive),
                 partial_success: true,

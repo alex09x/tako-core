@@ -685,7 +685,9 @@ public protocol SshSessionProtocol: AnyObject, Sendable {
     func cancelKeyboardInteractive(challengeId: UInt64)
 
     /**
-     * Closes the connection. Idempotent.
+     * Closes the connection. The server has up to a second to take what was
+     * sent before. Input that is still queued then is lost. Output can arrive
+     * until `on_closed`. Idempotent.
      */
     func disconnect()
 
@@ -817,7 +819,9 @@ open func cancelKeyboardInteractive(challengeId: UInt64)  {try! rustCall() {
 }
 
     /**
-     * Closes the connection. Idempotent.
+     * Closes the connection. The server has up to a second to take what was
+     * sent before. Input that is still queued then is lost. Output can arrive
+     * until `on_closed`. Idempotent.
      */
 open func disconnect()  {try! rustCall() {
         uniffiCallStatus in
@@ -7600,6 +7604,9 @@ public protocol SshEvents: AnyObject, Sendable {
      *
      * `fingerprint` is the OpenSSH `SHA256:...` form, which is what a user
      * can actually compare against `ssh-keygen -lf`.
+     *
+     * Asked once for a connection. When a long session exchanges keys again,
+     * the server has to show the same host key, or the connection ends.
      */
     func onHostKey(algorithm: String, fingerprint: String)  -> Bool
 
@@ -9071,7 +9078,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_tako_core_checksum_method_sshsession_cancel_keyboard_interactive() != 63364) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tako_core_checksum_method_sshsession_disconnect() != 54872) {
+    if (uniffi_tako_core_checksum_method_sshsession_disconnect() != 4161) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tako_core_checksum_method_sshsession_is_connected() != 59867) {
@@ -9092,7 +9099,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_tako_core_checksum_method_secretfinder_find() != 11349) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tako_core_checksum_method_sshevents_on_host_key() != 29878) {
+    if (uniffi_tako_core_checksum_method_sshevents_on_host_key() != 40865) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tako_core_checksum_method_sshevents_on_keyboard_interactive() != 53934) {
