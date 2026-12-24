@@ -71,6 +71,9 @@ mod lost;
 #[path = "common/stalled.rs"]
 mod stalled;
 
+#[path = "common/tool.rs"]
+mod tool;
+
 impl Fixture {
     fn new() -> Self {
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
