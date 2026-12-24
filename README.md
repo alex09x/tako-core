@@ -2,7 +2,7 @@
 
 [Tako](https://github.com/alex09x/tako) uses this Rust engine to interpret terminal output and draw it through a Metal view on macOS and iOS. With Tako Remote, a shell can keep running on a Mac or Linux host while your laptop disconnects.
 
-[Tako Remote quick start](#tako-remote) · [TRP 1 specification (Draft 2)](docs/trp-v1.md) · [Rust and Swift SDKs](remote/README.md) · [Downloads](https://github.com/alex09x/tako-core/releases)
+[Tako Remote quick start](#tako-remote) · [TRP 1 specification](docs/trp-v1.md) · [Rust and Swift SDKs](remote/README.md) · [Downloads](https://github.com/alex09x/tako-core/releases)
 
 [![CI](https://github.com/alex09x/tako-core/actions/workflows/ci.yml/badge.svg)](https://github.com/alex09x/tako-core/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
