@@ -232,5 +232,40 @@ final class TakoTerminalNSViewScrollTests: XCTestCase {
         view.scrollWheel(with: try XCTUnwrap(scrollEvent(deltaY: 1, precise: true)))
         XCTAssertEqual(reportCount(delegate), baseline + 1)
     }
+
+    /// A full history keeps the lines that somebody reads, also when they jump to
+    /// another one of them.
+    func testAJumpKeepsTheLinesOfAReader() {
+        let view = makeView()
+        view.core.setScrollbackLimit(lines: 100)
+        view.scrollToOffset(.max)
+        XCTAssertEqual(view.viewportOffset, 100)
+        let first = topVisibleLine(view)
+        view.feed(data: Data(String(repeating: "new\r\n", count: 20).utf8))
+        for offset in [120, 50, 120] {
+            view.scrollToOffset(offset)
+            XCTAssertEqual(view.viewportOffset, offset)
+            XCTAssertEqual(view.scrollbackLength, 120)
+        }
+        XCTAssertEqual(topVisibleLine(view), first)
+        // Whoever goes back to the live screen has read it.
+        view.scrollToOffset(0)
+        XCTAssertEqual(view.scrollbackLength, 100)
+    }
+
+    /// One row is next to nothing of a long history, but the host has to know
+    /// whether the live screen is there.
+    func testTheHostHearsOfBothEndsOfALongHistory() {
+        let view = makeView(lines: 1)
+        view.core.setScrollbackLimit(lines: 20_000)
+        view.feed(data: Data(String(repeating: "x\r\n", count: 20_100).utf8))
+        let delegate = MockTerminalNSViewDelegate()
+        view.delegate = delegate
+        view.scrollViewportUp()
+        view.scrollViewportDown()
+        view.scrollToOffset(20_000)
+        view.scrollViewportDown()
+        XCTAssertEqual(delegate.scrollPositions, [1 - 1.0 / 20_000, 1, 0, 1 - 19_999.0 / 20_000])
+    }
 }
 #endif

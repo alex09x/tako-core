@@ -103,10 +103,7 @@ extension TakoTerminalNSView {
             scheduleRedraw()
             return
         }
-        core.scrollViewportBottom()
-        if offset > 0 {
-            core.scrollViewportUp(lines: UInt32(offset))
-        }
+        core.scrollViewport(from: viewportOffset, to: offset)
         notifyScrollPositionIfChanged()
         scheduleRedraw()
     }

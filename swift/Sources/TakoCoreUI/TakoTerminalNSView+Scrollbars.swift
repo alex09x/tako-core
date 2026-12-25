@@ -21,7 +21,7 @@ extension TakoTerminalNSView {
         updateScroller()
         
         let position = core.scrollPosition()
-        guard abs(position - lastReportedScrollPosition) > 0.0001 else { return }
+        guard ScrollNotice.isDue(position, after: lastReportedScrollPosition) else { return }
         lastReportedScrollPosition = position
         delegate?.terminalView(self, didScrollTo: position)
     }
