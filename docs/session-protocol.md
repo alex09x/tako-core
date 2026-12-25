@@ -10,7 +10,8 @@ gets new tags.
 The protocol is the one of the session runtime Tako bundled before, version
 0.8.1 with Tako's guarded extensions (protocol 3), so both can serve the
 same sessions. The golden fixtures in `tako-session/tests/fixtures/p3/` were
-recorded from that runtime and pin every byte described here.
+recorded from that runtime and pin the bytes of the tags up to 24. The tags 25 to
+31 are ours (protocol 4) and have tests of their own.
 
 ## Where the socket lives
 
@@ -29,8 +30,8 @@ directories and log files are created with; Tako uses `0700` and `0600`.
 With `TAKO_GRAPHEME_WIDTH=legacy` a new session starts with mode 2027 off, as
 the terminal around it does: characters do not join to grapheme clusters until
 a program sets the mode. Later clients get the mode with the screen, also
-before the program has printed anything. The first client is the one that the
-session was started for: it gets no output before the program's.
+before the program has printed anything. The first client that attaches to type is
+the one that the session was started for: it gets no output before the program's.
 
 A full reset (`ESC c`) takes every terminal back to its own default. The daemon
 adds the session's mode behind each one, `CSI ? 2027 h` or `CSI ? 2027 l`, to
@@ -50,7 +51,9 @@ Every message is one frame: an 8-byte header and a payload.
 A reader buffers bytes until a whole frame has arrived. The length is read
 into a wide integer before it is added to the header size, so no length can
 wrap. Frames are never interleaved; a peer may pipeline several requests
-without waiting.
+without waiting. A daemon drops a client that announces a frame of more than
+256 MiB. It sends output in frames of at most 1 MiB, and the broker refuses frames
+of more than 32 MiB.
 
 ## Tags
 
@@ -98,9 +101,9 @@ reserved, not reused.
 
 `Init` and `Resize` carry rows, cols, xpixel and ypixel, each a u16 LE
 (8 bytes). Daemons before 0.7.0 expect only rows and cols (4 bytes) and
-drop the 8-byte form, so a client sends every size twice, 8-byte form first,
-then its 4-byte prefix. Each daemon processes the length it knows and drops
-the other.
+drop the 8-byte form, so the command line client sends every size twice, 8-byte
+form first, then its 4-byte prefix. Each daemon processes the length it knows and
+drops the other. `Attach` has its size once.
 
 ### Info
 
@@ -108,8 +111,8 @@ A C struct, 552 bytes, zero-filled before it is set:
 
 | Offset | Field |
 |-------:|-------|
-| 0 | clients_len, u64 |
-| 8 | pid, i32 (the shell) |
+| 0 | clients_len, u64: attached clients without viewers and without the one that asks. Daemons of protocol 3 also count connections that only ask for something |
+| 8 | pid, i32: the program that the daemon has started |
 | 12 | cmd_len, u16 |
 | 14 | cwd_len, u16 |
 | 16 | cmd, 256 bytes |
@@ -158,7 +161,8 @@ a failure, so an old daemon is never killed on an unverified match.
 Tags 25 to 31 give a client the identity of the session, the exact start of
 the live output, and the reason of its end. The tags before them behave as
 in protocol 3. All integers are little-endian. A payload may grow at its
-end; a reader ignores what it does not know and refuses a shorter one.
+end; a reader ignores what it does not know and refuses a shorter one. `Attach`
+cannot grow that way: all bytes behind its fixed part are the terminal description.
 
 A client finds out about an older daemon by sending `Status` and `Info`
 together: an older daemon answers only `Info`.
@@ -218,7 +222,7 @@ it is not logged. When a client that attached with `Init` takes the lead,
 the last epoch stops being valid.
 
 The daemon keeps the last 256 KiB of output for a client that resumes. A
-change of the size empties this buffer. Output with a query that the daemon
+change of the rows or columns empties this buffer. Output with a query that the daemon
 has answered goes only to a client that sets flag 2. In all other cases the
 client gets a full restore. A client whose terminal was reset, or has changed
 its size since the last full restore, asks for a new one with the offset
@@ -236,8 +240,9 @@ daemon stops reading the PTY until the writer reads, leaves or is taken over.
 
 The terminal description is a list of lines `key=value`, at most 4096 bytes:
 `fg`, `bg`, `cursor` and `p0` to `p255` as `rrggbb`, `dark` as 0 or 1, and
-`name`, up to 64 characters out of letters, digits, space and `._-()/+`. The
-daemon ignores unknown keys and refuses the whole list for a bad value. It
+`name`, 1 to 64 characters out of ASCII letters, digits, space and `._-()/+`. The
+daemon ignores unknown keys. For a bad value it refuses the `Attach`, and it
+ignores a later `Persona` as a whole, without an answer. It
 answers queries with these values while no writer is attached, or when the
 writer has set flag 2. It answers a query for the window title with an empty
 one.
@@ -256,7 +261,8 @@ one.
 | 7 | too much input that the PTY has not accepted |
 
 `attach --create-only --retain SECONDS[,screen]` keeps the session reachable
-after its program ends. `Status` then has the exit code or the signal.
+for that time after its program ends, if the daemon learns how it has ended.
+`Status` then has the exit code or the signal.
 Without `screen` the daemon forgets the screen and the stored output at once.
 
 ## Recording fixtures

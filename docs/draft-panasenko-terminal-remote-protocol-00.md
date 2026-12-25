@@ -43,11 +43,16 @@ normative:
       - ins: E. Moy
       - ins: S. Gildea
       - ins: T. Dickey
+    date: 2026-12-01
+    refcontent:
+      - "XTerm Patch #413"
     target: https://invisible-island.net/xterm/ctlseqs/ctlseqs.html
   KEYBOARD:
     title: Comprehensive keyboard handling in terminals
     author:
       - ins: K. Goyal
+    date: 2026
+    ann: Accessed 24 December 2026.
     target: https://sw.kovidgoyal.net/kitty/keyboard-protocol/
 
 informative:
@@ -57,36 +62,38 @@ informative:
   RFC7942:
   RFC8089:
   TAKOCORE:
-    title: tako-core
+    title: tako-core, version 0.4.0
     author:
       - ins: A. Panasenko
-    date: 2026
-    target: https://github.com/alex09x/tako-core
+    date: 2026-12-24
+    target: https://github.com/alex09x/tako-core/tree/v0.4.0
 
 --- abstract
 
 This document describes the Terminal Remote Protocol, which connects a
-terminal emulator to programs running on terminals of another computer. The
-programs belong to sessions that outlive the connection. A client can leave
-a session and return to it later, on a new connection, and continue the
-output at the exact byte where it stopped, or get the whole screen again if
-that is not possible. Several clients can watch a session while one writes
-to it. Clients can keep small shared values with a session, and the
-arrangement of the sessions in windows, tabs and splits with the server.
-The protocol runs over any reliable ordered byte stream that authenticates
-its ends, such as an SSH channel.
+terminal emulator to programs running on terminals of another computer.
+Their output reaches the emulator as they print it, and every session can
+be a window or a tab of its own. Sessions outlive the connection. A client
+can return to one on a new connection and continue the output at the exact
+byte where it stopped, or get the whole screen again if that is not
+possible. Several clients can watch a session while one writes to it.
+Clients can keep small shared values with a session, and the arrangement of
+the sessions in windows, tabs and splits with the server. Most of this is
+optional and negotiated. The protocol runs over any reliable ordered byte
+stream that authenticates both ends and protects the data on a network,
+such as an SSH channel.
 
 --- middle
 
 # Introduction
 
-SSH {{RFC4254}} and Telnet {{RFC0854}} connect a user to a terminal for as
-long as the connection lives. When it breaks, the program at the other end
-usually gets a hangup. Terminal multiplexers solve this by keeping the
-terminal on the remote computer, but they usually draw their own screen
-inside the user's terminal. The user's terminal emulator then sees one
-full-screen program and cannot treat each session as a tab or window of its
-own.
+An interactive session over Secure Shell (SSH) {{RFC4254}} or Telnet
+{{RFC0854}} connects a user to a terminal for as long as the connection
+lives. When it breaks, the program at the other end usually gets a hangup.
+Terminal multiplexers solve this by keeping the terminal on the remote
+computer, but they usually draw their own screen inside the user's
+terminal. The user's terminal emulator then sees one full-screen program
+and cannot treat each session as a tab or window of its own.
 
 The Terminal Remote Protocol carries the output of a remote terminal to the
 emulator without drawing over it, and gives the two sides a common view of
@@ -161,6 +168,12 @@ Base protocol:
 : Everything in this document that is not one of the extensions in
   {{features}}.
 
+`ESC`, `CSI`, `OSC` and `DCS` stand for control functions of {{ECMA48}}:
+the byte 0x1B, alone or followed by `[`, `]` or `P`. The spaces between the
+parts of a control sequence are only for reading, and `OSC` and `DCS`
+strings have a terminator that is not shown. An example that begins with
+the name of a member shows this member of an object.
+
 # Transport
 
 The protocol needs a full-duplex, reliable and ordered byte stream. The
@@ -227,8 +240,9 @@ order. Payload Length does not count the header and is at most 1,048,576.
 {: title="Frame kinds"}
 
 A receiver of a frame with another first three bytes, an unknown kind or a
-larger length MUST close the connection. It MUST NOT search the following
-bytes for the next header, because terminal output can contain anything.
+payload length above 1,048,576 MUST close the connection. It MUST NOT
+search the following bytes for the next header, because terminal output can
+contain anything.
 
 Frame boundaries in INPUT and OUTPUT have no meaning, and neither has an
 empty frame of these kinds. A character or a control sequence can be split
@@ -263,46 +277,54 @@ The server handles the frames of a connection in the order in which they
 arrive. The bytes it sends on one stream arrive in order. There is no order
 between its frames on different streams.
 
-The server ignores INPUT, RESIZE and END on a stream that is not open. The
-client can have sent them before it learned of the end. A stream that the
-client opens or ends does not affect the others.
+A stream is open from the request that opens it until the server's END,
+which ends neither the connection nor another stream. The server ignores
+INPUT, RESIZE and END on a stream that is not open. The client can have
+sent them before it learned of the end.
 
 ## Flow control {#flow}
 
 All streams share the byte stream of the connection, and none has a window
 of its own for output. A client SHOULD read at all times, also while it
 sends: output that it does not read holds up the other streams and every
-response. A server MAY close a connection whose client has taken nothing
-for some time. tako-core {{TAKOCORE}} waits 15 seconds.
+response. A client that watches one session and writes to another over the
+same connection can slow down the second one in this way. A server MAY
+close a connection when it could not send for some time because the client
+took nothing. In tako-core {{TAKOCORE}} this time is 15 seconds. A server
+can also limit the time in which a client takes the rest of the output
+after the end of a program.
 
 # Messages
 
 JSON frames carry a subset of JSON-RPC 2.0 {{JSONRPC}}. Each holds one
 object that conforms to I-JSON {{RFC7493}}, which means among other things
 that it is encoded in UTF-8 and that no object has two members with the
-same name. Where this document asks for an integer, the number is written
-without a fraction or an exponent. A sender leaves out an optional member
-for which it has no value. A receiver can treat a text as invalid if it is
-nested more than 120 levels deep.
+same name. There is one exception: a string can contain noncharacters,
+because programs can print them. Where this document asks for an integer,
+the number is written without a fraction or an exponent. A sender leaves
+out an optional member for which it has no value. A receiver can treat a
+text as invalid if it is nested more than 120 levels deep.
 
-A request is an object with `jsonrpc` equal to `"2.0"`, an `id`, a string
-`method` and an object `params`, which is empty if the method takes no
-parameters. The `id` is an unsigned 64-bit integer that no other
-outstanding request of the connection uses, on any stream. Clients SHOULD
-keep it below 2^53, which every JSON implementation can represent. Batches
-and client notifications are not used.
+Every message has the member `jsonrpc` with the value `"2.0"`. A request
+also has an `id`, a string `method` and an object `params`, which is empty
+if the method takes no parameters. The `id` is an unsigned 64-bit integer
+that no other outstanding request of the connection uses, on any stream,
+even if the stream of the request has ended. Clients SHOULD keep it below
+2^53, because common JSON implementations represent integers exactly only
+up to there. Batches and client notifications are not used.
 
 The server answers each request with one response, unless the connection
-ends before. The response comes on the stream of the request and is an
-object with `jsonrpc`, the `id` of the request and either `result` or
-`error`. A client can send more requests before the response arrives and
-tells the responses apart by their `id`.
+ends before. The response comes on the stream of the request, with the `id`
+of the request and either `result` or `error`. A client can send more
+requests before the response arrives and tells the responses apart by their
+`id`.
 
-Notifications are messages from the server with `jsonrpc`, a `method`, an
-object `params` and no `id`. One that concerns a stream comes on that
-stream, any other on stream 0. They can come at any time, also between a
-request and its response. A receiver MUST ignore members it does not know,
-and a client MUST ignore notifications with a method it does not know.
+Notifications are messages from the server with a `method`, an object
+`params` and no `id`. One that concerns a stream comes on that stream, but
+not before the response that opens it, and any other on stream 0. Otherwise
+they can come at any time, also between a request and its response. A
+receiver MUST ignore members it does not know, and a client MUST ignore
+notifications with a method it does not know.
 
 Requests go on stream 0. The exceptions are the methods that open a stream
 ({{attach}}) and `session.terminal` ({{queries}}), which are called on the
@@ -324,16 +346,17 @@ The first request is `hello` on stream 0.
    "session.id","session.view"]}}
 ~~~
 
-`version` is the protocol version, 1 in this document. `features` lists the
-extensions the client would like to use ({{features}}). The server ignores
-names it does not know. The client waits for the result before it sends
-anything else, and does not send `hello` again after that. The server
+`version` is the protocol version, 1 in this document. The array `features`
+has the names of the extensions the client would like to use
+({{features}}), in any order. Names are compared exactly, and the server
+ignores those it does not know. The client waits for the result before it
+sends anything else, and does not send `hello` again after that. The server
 refuses any other request that comes before.
 
 A server that does not support the version answers with an error. If the
-request had `features`, the error has the code `unsupported_version` and in
-its `data` an array `versions` of those the server supports. The client can
-then try again with one of them.
+request had `features`, the `data` of the error ({{errors}}) has the code
+`unsupported_version` and an array `versions` of those the server supports.
+The client can then try again with one of them.
 
 The result has these members:
 
@@ -354,9 +377,9 @@ The result has these members:
   too;
 
 `limits`:
-: an object with numbers that are fixed for the connection: the largest
-  payload in bytes (`frame`), that of an INPUT frame (`input`), the
-  writer's window (`inputWindow`, {{input}}) and the metadata limits
+: an object with integers: the largest payload of any frame (`frame`) and
+  of INPUT (`input`) as {{framing}} gives them, the writer's window
+  (`inputWindow`, {{input}}), all in bytes, and the metadata limits
   `value`, `keys` and `scope` ({{metadata}}).
 
 A server may add information about itself, such as `os` and `arch`, on
@@ -366,18 +389,19 @@ If the client sends no `features`, the result has no `enabled` and no
 `limits`, errors have no `data` ({{errors}}), and the connection follows
 the base protocol. The server MUST NOT send a notification or a new result
 member of an extension on such a connection, except for new members in
-session records, which a client ignores as described above. An empty array
-enables nothing, but the client gets the `limits` and the `data` of errors.
-A server that is too old to know `features` ignores the offer. Its result
-has no `enabled` either, and the client uses the base protocol.
+session records, which a client ignores as described above. Notifications
+that belong to no extension can still come. An empty array enables nothing,
+but the client gets the `limits` and the `data` of errors. A server that is
+too old to know `features` ignores the offer. Its result has no `enabled`
+either, and the client uses the base protocol.
 
 A client MUST NOT use a method or a parameter of an extension listed in
 {{features}} that is not in `enabled`. A server that knows the feature
-refuses such a request with `not_enabled`. An older server ignores the
-parameter and carries out the rest: a close that names a `sessionId` would
-then close any session of that name. A client checks `enabled` again on
-each new connection, because the server can have been replaced by an older
-one in the meantime.
+SHOULD refuse such a request with `not_enabled`. An older server ignores
+the parameter and carries out the rest: a close that names a `sessionId`
+would then close any session of that name. A client checks `enabled` again
+on each new connection, because the server can have been replaced by an
+older one in the meantime.
 
 A client MUST NOT assume from `enabled` that every session supports an
 extension. A session may have been started by an older version of the
@@ -457,17 +481,17 @@ empty array, the object also has `data`:
 client treats a code it does not know as `failed`. After `"unknown"` it has
 to look at the state before it repeats a change, even if `retriable` is
 true. The loss of the connection before a response has the same
-consequence.
+consequence, and so has an error without `data`.
 
 Some errors end the whole connection. These are a JSON frame that the
-server cannot answer, because it holds no object with `jsonrpc` and a valid
-`id`, and on an open stream an INPUT frame that is too long, a RESIZE frame
-without a valid size, or an OUTPUT frame. If the client has sent
-`features`, the server sends the notification `connection.error` on stream
-0 before it closes the connection, with the members of an `error` object as
-`params`. An invalid frame header ends the connection without such a
-notification. A client that receives what a server must not send closes the
-connection too.
+server cannot answer, because it holds no object with `jsonrpc` equal to
+`"2.0"` and a valid `id`, and on an open stream an INPUT frame that is too
+long, a RESIZE frame without a valid size, or an OUTPUT frame. If the
+client has sent `features`, the server sends the notification
+`connection.error` on stream 0 before it closes the connection, with the
+members of an `error` object as `params`. An invalid frame header ends the
+connection without such a notification. A client that receives what a
+server must not send closes the connection too.
 
 # Sessions {#sessions}
 
@@ -478,18 +502,18 @@ because some file systems take them for one.
 
 A name can be used again when its session is gone. A client that returns to
 a name can therefore meet another program, and typing into it could do
-harm. For this reason a session also has a `sessionId`: 128 bits from a
-cryptographically secure random generator, written as 32 lowercase
-hexadecimal digits that are not all zero. The server creates it together
-with the pseudo-terminal, keeps it for the life of the session, and never
-uses it for another.
+harm. With `session.id`, each session therefore also has a `sessionId`: 128
+bits from a cryptographically secure random generator, written as 32
+lowercase hexadecimal digits that are not all zero. The server creates it
+together with the pseudo-terminal, keeps it for the life of the session,
+and never uses it for another.
 
-With `session.id`, a client can pass the `sessionId` to the methods that
-have it as a parameter. The server MUST compare it with that of the session
-before any effect, and answer `session_replaced` if it differs. It MUST
-make sure that the name does not come to stand for another session between
-the comparison and the effect, and MUST NOT fall back to the name. A
-`sessionId` identifies a session and grants no access to it.
+A client can pass the `sessionId` to the methods that have it as a
+parameter. The server MUST compare it with that of the session before any
+effect, and answer `session_replaced` if it differs. It MUST make sure that
+the name does not come to stand for another session between the comparison
+and the effect, and MUST NOT fall back to the name. A `sessionId`
+identifies a session and grants no access to it.
 
 | Method | Params | Result |
 | --- | --- | --- |
@@ -535,7 +559,7 @@ started counts as one that has ended with a status other than 0.
 A session ends when its terminal is closed, which is as a rule the end of
 its program. The systems differ in one case. If the program leaves a
 process behind that still uses the terminal, macOS closes the terminal all
-the same, but on Linux it stays open until that process has ended too.
+the same, but on Linux it stays open until no process uses it any more.
 
 `session.close` ends a session and everything that runs in the foreground
 of its terminal. The program gets a hangup signal, as if it had lost its
@@ -568,8 +592,8 @@ A record has these members:
 
 `sessionId`, `writer`, `viewers`, `exit`:
 : the ID, whether there is a writer (a boolean), the number of viewers, and
-  how the program ended ({{retain}}). A session that is too old does not
-  have them.
+  how the program ended ({{retain}}). They are missing if the server or the
+  session does not support the extensions they come from.
 
 `session.list` returns the records in the byte order of the names. It
 leaves out a session that does not answer in time, so a missing record does
@@ -642,18 +666,20 @@ connection has just closed.
 
 A server MUST bound the output it queues for the writer. When the writer
 does not keep up, the server stops reading the program's output, as a slow
-terminal would, and nothing is lost. A writer that is gone without a trace
-therefore holds the program up until its lease ends ({{lease}}), another
-client takes over, or the server gives up the connection ({{flow}}).
+terminal would, and the writer misses nothing as long as its connection
+lasts. A writer that is gone without a trace therefore holds the program up
+until its lease ends ({{lease}}), another client takes over, or the server
+gives up the connection ({{flow}}).
 
 ## Running a program {#run}
 
 `session.run` creates a session and attaches to it. It takes the parameters
 of `session.create`, those with the names `size`, `accepted`, `lease`,
-`replies` and `terminal` from the list above, and `pipe_input`. `argv` MUST
-name a program here. The program starts after the client is attached, so
-that the first output is not lost. Its output and its error messages arrive
-together, as on any terminal.
+`replies` and `terminal` from the list above, and `pipe_input`. `name`,
+`argv` and `size` are needed, and `argv` MUST name a program here. The
+program starts after the client is attached, so that the first output is
+not lost. Its output and its error messages arrive together, as on any
+terminal.
 
 The restore of such a stream is empty: a client whose standard output is a
 file can store what it gets. The stream ends with the program, and the END
@@ -681,7 +707,8 @@ output as OUTPUT frames with nothing between them, and the client can type
 at once. What the program prints while the client attaches can arrive
 twice, before the restore and as a part of it.
 
-With it, the response also contains `ready: true` and:
+With it, the response also contains `ready: true` and the following,
+whatever other extensions are enabled:
 
 `sessionId`:
 : the session;
@@ -707,15 +734,17 @@ All OUTPUT after it is live, until the stream ends or, for a viewer, starts
 over ({{view}}). `offset` is the position of the first live byte in the
 session's output, counted from the start of the session. What the server
 adds counts as well ({{added}}). The server MUST take the restore and the
-offset from the same moment: every byte before the offset is reflected in
-the restore, and every byte from it on follows as live output.
+offset from the same moment: what the program has printed before the offset
+is reflected in the restore, and the live output begins with the byte at
+the offset.
 
-The client MUST NOT send INPUT, RESIZE or `session.terminal` on the stream
-before `session.ready`. Otherwise keys could be interpreted against a
-screen the user has not seen. A server that receives them ends the stream
-with the reason `protocol_error`. END is allowed at any time after the
-request. The stream can also end from the other side before
-`session.ready`.
+After a response with `ready: true` the client MUST NOT send INPUT, RESIZE
+or `session.terminal` on the stream before `session.ready`. Otherwise keys
+could be interpreted against a screen the user has not seen. A server that
+receives them ends the stream with the reason `protocol_error`. END is
+allowed at any time after the request. The stream can also end from the
+other side before `session.ready`. After a response without `ready: true`
+there is no such notification, and the client does not wait for one.
 
 If a session cannot do this, because it is too old, the server attaches as
 in the base protocol when the request uses no other extension. The response
@@ -764,7 +793,8 @@ run of linked characters names the target of its hyperlink again, so a
 server SHOULD limit how much of a restore the targets take, and leave out
 the hyperlinks beyond that. It MUST NOT shorten a target. Of a very long
 control string that is still open, such as an image, the server MAY send
-only the beginning.
+only the beginning. What the string describes is then lost for this
+emulator.
 
 After a full restore for a writer the server SHOULD send the program the
 signal for a changed terminal size (SIGWINCH), even if the size is the
@@ -843,8 +873,8 @@ viewer for example, and SHOULD NOT write it to a log.
 
 A client that wants to be able to return keeps the epoch and counts the
 bytes of OUTPUT it has passed to its emulator, starting from the offset in
-`session.ready`. After the connection is lost it opens a new one and
-attaches with
+`session.ready`. The bytes of a full restore do not count. After the
+connection is lost it opens a new one and attaches with
 
 ~~~ json
 "resume": {"epoch": "10925374816203548017", "outputOffset": "1995"}
@@ -875,11 +905,12 @@ The server can answer with `restore: "delta"`, whatever `sameWriter` is, if
   emulator would otherwise answer it a second time.
 
 The OUTPUT before `session.ready` is then exactly the output the client has
-missed, and the client passes it to the emulator without a reset. A bell or
-a clipboard write in it takes effect once, later than the program printed
-it. If the emulator answers a query in it, the client holds the answer back
-until `session.ready`. In any other case, and whenever the server prefers
-it, the answer is `"full"`.
+missed, from `outputOffset` up to the offset in `session.ready`, and the
+client passes it to the emulator without a reset. A bell or a clipboard
+write in it takes effect then, later than the program printed it, if the
+emulator allows it. If the emulator answers a query in it, the client holds
+the answer back until `session.ready`. In any other case, and whenever the
+server prefers it, the answer is `"full"`.
 
 How much output a server keeps for this purpose is up to the server.
 tako-core keeps the last 262,144 bytes.
@@ -892,10 +923,14 @@ client asked for its last full restore, with or without a connection. A
 smaller screen can lose text, even if the old size comes back. Output that
 was on its way during the change was written for the old size but drawn at
 the new one, and the server does not learn of that. A later message such as
-`session.accepted` therefore does not make a delta safe again.
+`session.accepted` therefore does not make a delta safe again. If one of
+these things happens while a request with `resume` is on its way and the
+answer is a delta, the client does not use the delta. It keeps the epoch
+and the `inputOffset` of the response, ends the stream and attaches again.
 
 Such a client can send an offset the session cannot have reached,
-`"18446744073709551615"`, to get a full restore and remain the same writer.
+`"18446744073709551615"`, to get a full restore. It is still the same
+writer if its epoch is the present one.
 
 If the connection is lost before `session.ready`, the client can count the
 bytes of a delta as they arrive and resume in the middle of it. A full
@@ -917,38 +952,41 @@ With `accepted: true`, the server reports the progress of the counter:
 ~~~
 
 The terminal has then taken all input of this writer below that offset. The
-counter grows by one for each byte of an INPUT frame, and by nothing else.
-It has no gaps: if the terminal fails, the counter stops. The server can
-report several steps as one, but MUST NOT wait for more input before it
-reports one.
+counter grows by one for each byte of INPUT that the terminal takes, and by
+nothing else. It has no gaps: if the terminal fails, the counter stops. The
+server can report several steps as one, but MUST NOT wait for more input
+before it reports one.
 
 The server holds input the terminal has not taken, up to `inputWindow`
 bytes. If the writer sends more, the stream ends with the reason
 `input_overflow`. On a stream with `ready: true` the server MUST NOT drop
 input silently. A client that gets the reports knows how much can be held
-at the most: what it has sent beyond the last offset. It SHOULD keep that
-below the window and hold further input back, or stop reading it from its
-user or its standard input. A client without the reports SHOULD NOT send
-large amounts of input. On a stream without `attach.ready` there is no such
-end: a server can drop what goes beyond the window, and the client does not
-learn of it.
+at the most: what it has sent beyond the last offset. It SHOULD NOT let
+that exceed the window, and holds further input back or stops reading it
+from its user or its standard input. A client without the reports SHOULD
+NOT send large amounts of input. On a stream without `attach.ready` there
+is no such end: a server can drop what goes beyond the window, and the
+client does not learn of it.
 
-Input that has reached the server still goes to the terminal after the
-client has sent END or lost its connection, until another writer attaches.
-A client that has to be sure waits for the report before it sends END.
+Input that the client has sent before its END or before it lost the
+connection can still go to the terminal, until another writer attaches. It
+can also be lost. A client that has to be sure waits for the report before
+it sends END.
 
 When a writer is replaced, for any reason, the server discards what it
 still holds from that writer, and ignores what arrives later on the old
 stream. After a resume with `sameWriter: true`, the terminal has therefore
 taken the client's input below the new `inputOffset`, and will take none of
 the rest. The client can send the rest again, from that offset on, without
-a duplicate. If the offset does not fit what the client has sent, it MUST
+a duplicate. That offset lies between the last one reported to the client
+and the end of what the client has sent. If it does not, the client MUST
 NOT send anything again.
 
 The user typed it before the interruption, looking at a screen that may
 have changed since. A client SHOULD NOT resend input unless the user has
 asked for that behavior, and SHOULD tell the user when input was lost. If
-`sameWriter` is false or missing, a client MUST NOT resend.
+`sameWriter` is false or missing, a client MUST NOT resend, and it drops
+what it still held back.
 
 "Taken by the terminal" says that the operating system accepted the bytes.
 The program may not have read them, and may never do so.
@@ -963,9 +1001,9 @@ the reason `superseded` ({{end}}). From the moment the server accepts the
 new writer, nothing more of the former one reaches the terminal, no input
 and no size, even if it was sent before. The request can have `resume` as
 well. Also then `sameWriter` is true only if the epoch is still the present
-one ({{resume}}). A client SHOULD take over only on the user's request, and
-SHOULD NOT reattach by itself after `superseded`, since two such clients
-would replace each other forever.
+one ({{resume}}). A client SHOULD take over only on the user's request,
+once for each request, and SHOULD NOT reattach by itself after
+`superseded`, since two such clients would replace each other forever.
 
 ## Leases {#lease}
 
@@ -999,8 +1037,8 @@ has had another size in between no longer shows the screen of the session
 ({{resume}}). A viewer then sends END and opens another stream, which
 starts with a full restore.
 
-When the size of the terminal changes, or when a viewer has fallen too far
-behind, the server starts it over on the same stream with
+When the rows or columns of the terminal change, or when a viewer has
+fallen too far behind, the server starts it over on the same stream with
 
 ~~~ json
 {"jsonrpc":"2.0","method":"session.restore",
@@ -1012,10 +1050,11 @@ attach. The viewer resets its emulator when it receives this. Several
 changes of the size can become one such start. A server MUST bound the
 output it queues for a viewer, and slow viewers MUST NOT slow down the
 program. A viewer that is behind when the program ends is started over once
-more before `session.end`, so that it does not miss the last screen.
+more before `session.end`, so that it gets the last screen if its
+connection still takes it in time.
 
-A viewer may send END. INPUT, RESIZE and `session.terminal` from it end the
-stream with `protocol_error`.
+A viewer may send END. INPUT, RESIZE and a valid `session.terminal` from it
+end the stream with `protocol_error`.
 
 # Terminal queries {#queries}
 
@@ -1038,7 +1077,8 @@ At any time there is one place that answers:
 `"client"` suits a client that passes the output to a terminal it does not
 control. `"session"` avoids a round trip, and the answers do not depend on
 the connection. The server decides who answers when the last byte of the
-query has arrived.
+query has arrived. If an emulator answers by itself although it must not,
+its client discards the answers.
 
 A query that this place does not understand gets no answer. Neither does a
 query that the writer's emulator had no time to answer before the
@@ -1068,14 +1108,15 @@ the request `session.terminal` on the stream:
   "palette":{"1":"cc0000"}}}
 ~~~
 
-The result of `session.terminal` has the member `updated`, which is true.
-Every member of the description is optional. Colors are six hexadecimal
-digits. `dark` is a boolean. `palette` maps color numbers from 0 to 255,
-written as decimal strings, to colors. The values are defaults: a color the
-program has set takes precedence, and when the program resets it the
-default applies again. What is left out keeps its last value. The values
-stay with the session. They are therefore of use with `replies: "client"`
-too, for the time after the writer has left.
+The result of `session.terminal` has the member `updated`, which is true:
+the server has passed the description on. Every member of the description
+is optional. Colors are six hexadecimal digits. `dark` is a boolean.
+`palette` maps color numbers from 0 to 255, written as decimal strings, to
+colors. The values are defaults: a color the program has set takes
+precedence, and when the program resets it the default applies again. What
+is left out keeps its last value. The values stay with the session. They
+are therefore of use with `replies: "client"` too, for the time after the
+writer has left.
 
 The server puts these values into the program's input, so it MUST check
 them. The name has 1 to 64 characters. These are ASCII letters, digits,
@@ -1092,9 +1133,10 @@ of the writer.
 # The end of a stream {#end}
 
 Without `attach.ready`, a stream ends with an END frame and nothing else.
-Except after `session.run`, the client cannot tell a detach from the end of
-the program or a failure. On a stream whose response has `ready: true`, the
-server first sends the notification `session.end`:
+That frame is empty, unless `session.run` has opened the stream and the
+program has ended ({{run}}). The client of an empty END cannot tell a
+detach from the end of the program or a failure. On a stream whose response
+has `ready: true`, the server first sends the notification `session.end`:
 
 ~~~ json
 {"jsonrpc":"2.0","method":"session.end",
@@ -1140,16 +1182,17 @@ A program can end while nobody is attached, and its result would be lost.
 "retain": {"seconds": 3600, "screen": true}
 ~~~
 
-`seconds` is an integer from 1 to 604800, and `screen` is a boolean. After
-the program ends, the session stays for that time and keeps its name. The
-member `exit` of its record is null while the program runs, and then an
-object with either the status in `code` or the number of the signal in
-`signal`. With `screen`, clients can still see the last screen when they
-attach, and with `session.view` and `session.snapshot`. With
-`attach.ready`, a stream opened on a retained session ends right after
-`session.ready`, with the reason of the program's end. Without it, the
-stream stays open until the client leaves or the session is gone. Closing
-the session removes it at once.
+`seconds` is an integer from 1 to 604800, and `screen` is a boolean that
+can be left out. Without `retain` nothing is kept. After the program ends,
+the session stays for that time and keeps its name. The member `exit` of
+its record is null while the program runs, and then an object with either
+the status in `code` or the number of the signal in `signal`. With
+`screen`, clients can still see the last screen when they attach, and with
+`session.view` and `session.snapshot`. With `attach.ready`, a stream opened
+on a retained session ends right after `session.ready`, with the reason of
+the program's end. Without it, the stream stays open until the client
+leaves or the session is gone. An attach applies its size to the retained
+screen too. Closing the session removes it at once.
 
 `screen` is false by default because the last screen can contain secrets
 that the user expects to disappear with the program. Without it the server
@@ -1173,9 +1216,10 @@ belongs to whoever defines the key, which the server cannot check. The name
 is not empty and can contain more slashes. A key consists of lowercase
 ASCII letters, digits, `.`, `_`, `-` and `/`, up to 128 bytes. The value is
 a sequence of bytes, written in base64 with padding (Section 4 of
-{{RFC4648}}). It has a `type`, a media type {{RFC6838}} of 1 to 127
-printable ASCII characters, which is `application/octet-stream` if the
-client gives none.
+{{RFC4648}}). It has a `type`, the name of a media type {{RFC6838}} such as
+`text/plain`, in 1 to 127 printable ASCII characters. The server does not
+interpret the type, and it uses `application/octet-stream` if the client
+gives none.
 
 The `limits` of `hello` tell how many bytes a value can have before it is
 encoded (`value`), how many entries a scope can have (`keys`), and how many
@@ -1192,17 +1236,17 @@ bytes the keys, types and values of a scope can take together (`scope`).
 
 ## Reading
 
-A scope has a revision, which is 0 at first and grows by one with every
+A scope has a revision, which is `"0"` at first and grows by one with every
 `metadata.apply`. The entries that a request changes get the new one. An
 entry has a `key`, the `revision` that last changed it, a `type`, and the
 `value` in the result of `metadata.get` and, if `values` is true, of
 `metadata.list`.
 
-`metadata.get` returns an array of the entries that exist among the array
-`keys`, which can name as many as a scope can have. If their values are too
-large for one response, the error is `limit_exceeded`.
+`metadata.get` returns in the array `entries` those of the array `keys`
+that exist. It can ask for as many as a scope can have. If their values are
+too large for one response, the error is `limit_exceeded`.
 
-`metadata.list` returns the entries in the byte order of their keys. With
+`metadata.list` returns `entries` in the byte order of their keys. With
 `prefix` it returns only those whose keys begin with it, with `after` only
 those behind that key, and with `limit`, an integer from 1, no more than so
 many. The server returns fewer if the response would become too large.
@@ -1214,7 +1258,8 @@ follow the changes afterwards uses the `revision` of the first response as
 
 The server keeps the values of a session for some time after its end, in
 case it was wrong about that, and then deletes them. Until then they can be
-read as before: reading goes by the `sessionId` alone.
+read as before: reading goes by the `sessionId`, and the `name` is not
+compared.
 
 ## Changing
 
@@ -1245,11 +1290,11 @@ answers. If the scope is a session, it has to exist for a change, under the
 revision `since`: entries without their values, and for a deleted one its
 `key`, the `revision` and `deleted: true`. With `prefix` it covers only
 keys that begin with it. From then on the server sends `metadata.changed`
-notifications on stream 0, with the `watch`, a number that belongs to this
-connection, a `revision` and further `changes`. Several changes, also of
-the same key, can be joined into one notification, which then has the last
-state of each key. A client that has seen a revision, here or in the result
-of `metadata.list`, can use it as `since` on another connection.
+notifications on stream 0, with the `watch`, an integer that belongs to
+this connection, a `revision` and further `changes`. Several changes, also
+of the same key, can be joined into one notification, which then has the
+last state of each key. A client that has seen a revision, here or in the
+result of `metadata.list`, can use it as `since` on another connection.
 
 A server need not remember deletions forever. If it cannot tell what has
 changed, or if the scope has not reached the revision, the error is
@@ -1278,11 +1323,12 @@ computer.
 
 Before the first `layout.set` the revision is 0 and the layout is null.
 `layout.set` replaces the whole document if `base` is the present revision,
-and increases the revision by one. Both `base` and `revision` are unsigned
-JSON integers here. If `base` is not current, the error is `conflict`, and
-the client reads the layout again before it decides what to write. The
-server MUST store the document durably before it answers. The server does
-not announce a change: a client reads the layout when it connects.
+and increases the revision by one. Both `base` and `revision` are JSON
+integers here, and a client sends the number back as it got it. If `base`
+is not current, the error is `conflict`, and the client reads the layout
+again before it decides what to write. The server MUST store the document
+durably before it answers. The server does not announce a change: a client
+reads the layout when it connects.
 
 ~~~ json
 {"version":1,
@@ -1306,13 +1352,14 @@ not announce a change: a client reads the layout when it connects.
 
 The document has the member `version`, which is 1, and the array `windows`.
 A window has its `frame`, an array of the numbers x, y, width and height,
-the index `selectedTab`, which starts at 0, and at least one entry in
-`tabs`. It may have `key`, which is true for the window that had the
-keyboard focus. A tab has an `id`, the tree `root` and the arrays `panes`
-and `tiled`, and may have a `title`, a `color` and the pane in `focus`. The
-ids of tabs are strings of 1 to 128 bytes, and each is unique among the
-tabs of the document. The same holds for the ids of panes. A client SHOULD
-use UUIDs, because some clients accept no other ids for panes.
+of which the last two are not negative, at least one entry in `tabs`, and
+`selectedTab`, the index of one of them, counted from 0. It may have `key`,
+which is true for the window that had the keyboard focus. A tab has an
+`id`, the tree `root` and the arrays `panes` and `tiled`, and may have a
+`title`, a `color` and `focus`, the id of one of its panes. The ids of tabs
+are strings of 1 to 128 bytes, and each is unique among the tabs of the
+document. The same holds for the ids of panes. A client SHOULD use UUIDs,
+because some clients accept no other ids for panes.
 
 A node of the tree is an object with exactly one member: a `view`, which
 shows a session in a pane, or a `split` with a `left` and a `right` node.
@@ -1320,16 +1367,18 @@ The `direction` of a split is `horizontal` if they are side by side and
 `vertical` if `left` is above `right`. The `ratio` is the share of `left`,
 between 0 and 1, both excluded. A view has the `id` of its pane and the
 name of the `session`. It may have a `title`, and SHOULD have the `pid` and
-`created` of the session record ({{sessions}}), by which a client
-recognizes that the name now stands for another session. A session appears
-in a layout once at most.
+`created` of the session record ({{sessions}}), by which a client can
+notice that the name now stands for another session. Before it types there,
+it attaches with the `sessionId` of a present record. A session appears in
+a layout once at most.
 
-Every pane of the tree has exactly one entry in `panes`: its `id`, its
-rectangle `rect` within the tab, in the form of a `frame`, its `zOrder`, an
-integer that is higher for a pane in front, its `mode` (`normal`,
-`maximized` or `minimized`) and the `restoreMode` (`normal` or `maximized`)
-to which it returns from `minimized`. The panes whose ids are listed in
-`tiled` take their places from the tree and the others float.
+Every pane of the tree has exactly one entry in `panes`, and no other pane
+has one: its `id`, its rectangle `rect` within the tab, in the form of a
+`frame`, its `zOrder`, a signed 64-bit integer that is higher for a pane in
+front, its `mode` (`normal`, `maximized` or `minimized`) and the
+`restoreMode` (`normal` or `maximized`) to which it returns from
+`minimized`. `tiled` has ids of panes of this tab, each at most once. These
+panes take their places from the tree, and the others float.
 
 Coordinates are in units of the desktop of the client that wrote them. The
 `rect` of a pane counts from the top left corner of the area in which the
@@ -1376,13 +1425,14 @@ other members.
 ## What the server checks
 
 The server checks the windows, tabs and panes, and refuses a document whose
-structure is wrong with `invalid_request`. It MUST accept a document of up
-to 786432 bytes, without optional spaces, that has no more than 64 windows,
-256 tabs, 1024 panes and 50 splits one inside the other. It can refuse a
-larger one with `limit_exceeded`. The server stores everything else as it
-is, also members it does not know, and a client SHOULD keep those when it
-changes the document. A client that reads a layout has to check the
-workspaces and the appearance itself, and leaves out what does not fit.
+structure is wrong with `invalid_request`. It MUST accept a document that
+keeps the rules above and has no more than 786432 bytes, counted without
+optional spaces, 64 windows, 256 tabs, 1024 panes and 50 splits one inside
+the other. It can refuse a larger one with `limit_exceeded`. The server
+stores everything else as it is, also members it does not know, and a
+client SHOULD keep those when it changes the document. A client that reads
+a layout has to check the workspaces and the appearance itself, and leaves
+out what does not fit.
 
 A layout only describes sessions. Writing it starts or ends none, and a
 session it names may be gone. A document with an empty array `windows`
@@ -1431,11 +1481,11 @@ title sent back on a query, could make a shell run a command. Therefore
 that return text chosen by programs, such as the window title.
 
 Input that is sent again can execute a command twice or in the wrong place.
-With the offsets of {{input}} a client can rule out the first. The
-`sessionId` and `sameWriter` rule out typing into another session or after
-another writer. Nothing in the protocol tells which program of the session
-reads the input now, or whether the user still wants it, which is the
-reason for the default in that section.
+With the offsets of {{input}} a client does not send again what the
+terminal has taken. The `sessionId` and `sameWriter` rule out typing into
+another session or after another writer. Nothing in the protocol tells
+which program of the session reads the input now, or whether the user still
+wants it, which is the reason for the default in that section.
 
 A client can use up the server's resources with sessions, streams, watches,
 stored values and unread output. A server needs a limit for each of them.
@@ -1448,7 +1498,7 @@ stored on disk. They are unsuitable for passwords and keys. A client MUST
 NOT execute a value or use it as a path or a command without the user's
 consent, since any program of the account can set it. The history and the
 retained screen of a session can contain secrets, too. The latter is kept
-only on request. A log of the frames contains what was typed, passwords
+only on request. Logs and diagnostics can contain what was typed, passwords
 included.
 
 The security considerations of SSH {{RFC4251}} apply where it is the
@@ -1547,13 +1597,19 @@ This section records the status of known implementations at the time of
 writing, following {{RFC7942}}. It is to be removed before publication as
 an RFC.
 
-tako-core {{TAKOCORE}} has a server, a command line client and a Rust
-library, and a client library in Swift, under the MIT license, for Linux
-and macOS. The server has the base protocol and all extensions. In version
-0.4.0 a few errors have a more general code than {{codes}} says. The
-command line client and the libraries use one stream at a time on each
-connection. The repository contains test vectors for the framing and tests
-that run the extensions against real pseudo-terminals.
+tako-core {{TAKOCORE}} has a server, a command line client, a Rust library
+and a client library in Swift, under the MIT license. The server has the
+base protocol and all extensions. The clients use one stream at a time on
+each connection. The Swift library is tested on macOS, everything else on
+Linux and macOS. The repository contains test vectors for the framing
+(`remote/tests`). The tests in `remote/server/tests` run the extensions
+against real pseudo-terminals.
+
+Version 0.4.0, the first with the extensions, differs from this text in a
+few points. Some errors have a more general code than {{codes}} says. A
+change that fails late can report the `effects` `"none"`, so a client of
+that version looks at the state after every failed change. Its Swift
+library needs the boolean member `runtime` in the result of `hello`.
 
 The Tako terminal emulator runs its local and remote terminals on this
 server. Since version 0.4.0 it returns to a session after a lost
@@ -1561,4 +1617,4 @@ connection, lets the user watch a session or take it over, and keeps the
 `appearance` of workspaces, tabs and panes in the shared layout. It does
 not use metadata and retained sessions yet.
 
-No independent implementation is known.
+The author knew of no independent implementation in December 2026.

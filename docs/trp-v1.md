@@ -3,11 +3,11 @@
 **TRP 1 · tako-core 0.4.0 · wire version 1**
 
 TRP 1 is the first version of the Terminal Remote Protocol. The
-[Internet-Draft](draft-panasenko-terminal-remote-protocol-00.md) specifies it:
-frames, requests, sessions, extensions, metadata, the shared layout and security.
-Write a client or a server from that text. This page has what belongs to the
-implementation in tako-core: how to reach it, what it offers beyond the
-specification, its limits and its versions.
+[Internet-Draft](https://github.com/alex09x/tako-core/blob/main/docs/draft-panasenko-terminal-remote-protocol-00.md)
+specifies it: frames, requests, sessions, extensions, metadata, the shared layout
+and security. Write a client or a server from that text. This page has what
+belongs to the implementation in tako-core: how to reach it, what it offers
+beyond the specification, its limits and its versions.
 
 ## Getting a connection
 
@@ -18,12 +18,14 @@ authentication and host-key checks, and disables agent and port forwarding.
 
 The command passes frames on to a Unix socket and starts the server if none is
 running. The socket is `broker.sock` in `/tmp/tako-remote-UID`, a directory that
-only the account can open. `TAKO_SERVER_DIR` names another directory, with an
-absolute path of at most 52 bytes. The layout and the metadata are kept in
-`~/.tako-layout`, or in `TAKO_SERVER_DIR` if it is set.
+only the account can open. The sockets of the sessions are in its directory `s`.
+`TAKO_SERVER_DIR` names another directory, with an absolute path of at most 52
+bytes. The layout and the metadata are kept in `~/.tako-layout`, or in
+`TAKO_SERVER_DIR` if it is set.
 
 Anyone with access to this endpoint can execute commands as the account, read
 terminal output and close sessions. Do not expose the socket as a network service.
+Treat terminal output as untrusted, including escape sequences.
 
 ## Beyond the specification
 
@@ -35,7 +37,9 @@ The result of `hello` has some members of its own:
 
 `pid` identifies the server. `runtime` tells whether it has found a session
 executable. The list of features is shortened here. Four of its names are not in
-the specification, and a client that does not know them ignores them:
+the specification. They are older than the extensions: a client does not offer
+them, and they do not appear in `enabled`. Use what a name stands for only if the
+server lists it. `server.stop` has no name in the list.
 
 | Feature | What it adds |
 | --- | --- |
@@ -45,9 +49,10 @@ the specification, and a client that does not know them ignores them:
 | `session.closeAll` | the method `session.closeAll` |
 
 A session record also has the object `signal` with the last `status` and
-`progress`. `clients` is the number of attached clients. The session runtimes of
-tako-core 0.3 and older also count connections that only ask for something at
-that moment, so one answer above zero does not prove that a session is in use.
+`progress`. `clients` is the number of attached clients without the viewers. The
+session runtimes of tako-core 0.3 and older also count connections that only ask
+for something at that moment, so one answer above zero does not prove that a
+session is in use.
 
 ### Method reference
 
@@ -61,15 +66,17 @@ All other methods are those of the specification.
 
 ### Returning by process ID
 
-A client without `session.id` can pass the `pid` and `created` of the session
-record to `session.attach`:
+If the server lists `attach.identity`, a client without `session.id` can pass the
+`pid` and `created` of the session record to `session.attach`:
 
 ```json
 {"name":"build","size":[24,0,80,0,0,0,0,0],"identity":{"pid":123,"created":1797211381}}
 ```
 
-A mismatch refuses the attach. Process ID and time are a best-effort identity.
-`session.id` provides an exact one.
+A mismatch refuses the attach. A server that does not list the feature ignores the
+parameter and attaches to whatever has the name now, so do not attach there if the
+identity matters. Process ID and time are a best-effort identity. `session.id`
+provides an exact one, and a client that has it enabled passes the `sessionId`.
 
 ### Ending sessions on one server
 
@@ -82,7 +89,8 @@ created after the check are outside the request.
 
 Closing cannot be undone. A transport failure or the end of a runtime can leave a
 partial result. Read the list again and require a fresh confirmation before
-retrying. Never fall back to closing by name.
+retrying. Never fall back to closing by name. Forgetting the address of a server
+in a client closes nothing.
 
 ## Shared layout (optional feature `layout.v1`)
 
@@ -93,20 +101,23 @@ and keeps members it does not know. Tako adds these:
 | --- | --- |
 | the document | `collapsed` for the section of the host in the sidebar, and `sidebar` with `style`, `width`, `grouping` and `icon` |
 | a workspace | `collapsed` |
-| a tab | `fullscreen`, `collapsed`, and `zoomed` with the `path` to the pane that fills the tab |
+| a tab | `fullscreen`, `collapsed`, and `zoomed` with a `path` to what fills the tab, an array of `{"left":{}}` and `{"right":{}}` |
 
 The order of `panes` is the order of minimized panes in the shelf. Tako restores
-a layout only if the panes have UUIDs as ids and the views have `pid` and
-`created`. Use `session.list` to tell live, busy and missing sessions apart. Each
-host receives only its own part of the tree. Never write the sessions or the local
+the layout of a remote host only if the panes have UUIDs as ids and the views have
+`pid` and `created`. In the layout of the server on the same Mac it leaves these
+two out, and panes that only watch are in no layout. `session.list` tells whether
+a session is in use. A session that it does not list can still be alive. Each host
+receives only its own part of the tree. Never write the sessions or the local
 launch commands of another host into a server layout.
 
 ## Sender buffering and ordering
 
 The server may buffer OUTPUT before it writes the frame header, with separate
-buffers for each stream. It delivers the exact bytes in order, without padding
-or duplication, and flushes them before a resize request or the END of that
-stream. An independent notification can arrive while output is pending.
+buffers for each stream. This keeps the bytes and their order, and adds and
+repeats nothing. The server flushes a buffer before a resize request or the END
+of its stream. After a failure of the transport a last flush is not guaranteed. An
+independent notification can arrive while output is pending.
 
 It sends the first output immediately, then groups
 bursts up to 32 KiB or a target of 500 microseconds from the first buffered
@@ -126,19 +137,22 @@ costs 13 bytes.
 | --- | --- |
 | open streams on a connection | 32 |
 | watches on a connection | 16 |
-| payload of an OUTPUT frame | 32,768 bytes |
-| a client that reads nothing | loses its connection after 15 seconds |
-| unsent output of a stream in the session | 4 MiB, then a writer holds the program up and a viewer starts over |
-| output kept for a resume | 262,144 bytes |
-| input the program has not taken (`inputWindow`) | 262,144 bytes |
-| a session that does not answer | `unavailable` after 5 seconds |
-| wait for a writer that is just leaving | 500 ms |
+| payload of an OUTPUT frame that the server sends | at most 32,768 bytes |
+| a write to a client that takes nothing | 15 seconds, then the connection closes. A connection without traffic stays open |
+| unsent output of a stream in the session, beyond its restore | 4 MiB, then a writer holds the program up and a viewer starts over |
+| output kept for a resume | at most the last 262,144 bytes |
+| input of a writer that the terminal has not taken (`inputWindow`) | 262,144 bytes |
+| one read or write of a session that does not answer | 5 seconds, then the request fails with `unavailable`, and `session.list` leaves the session out |
+| wait for a writer that is just leaving | up to 500 ms |
 | `text` of `session.snapshot` | 174,762 bytes of UTF-8 |
-| `retain.seconds` | 604,800 |
-| metadata value, entries and bytes of a scope | 65,536 bytes, 256, and 1,048,576 bytes |
-| deletions a watch can still be told about | the last 256 of a scope |
-| metadata of a session that has ended | deleted after 7 days |
-| layout | 786,432 bytes, 64 windows, 256 tabs and 1024 panes; 50 splits one inside the other always fit |
+| `retain.seconds` | 1 to 604,800 |
+| metadata value | 65,536 bytes |
+| entries of a metadata scope | 256 |
+| keys, types and values of a scope together | 1,048,576 bytes |
+| encoded values in one response of `metadata.get` or `metadata.list` | 524,288 bytes |
+| deleted keys of a scope that a watch can still be told about | 256 |
+| metadata of a session that has ended | deleted 7 days after an hourly check has first missed the session |
+| layout | 786,432 bytes, 64 windows, 256 tabs and 1024 panes. At least 50 splits fit one inside the other |
 
 ## Agent signals
 
@@ -168,8 +182,9 @@ terminal stream. The local client chooses the destination pane.
 ```
 
 The latest status and progress survive detach as session labels. Text and
-notifications are transient. A true `queued` means the server enqueued the
-event. It does not prove delivery. Read `session.info` to reconcile. For an
+notifications are transient. Everybody attached gets the notification, viewers
+included. A true `queued` means the server enqueued the event for at least one of
+them. It does not prove delivery. Read `session.info` to reconcile. For an
 approval or question, open the session and respond in the agent's own UI.
 There is no permission grant, prompt forwarding or file transfer method.
 
@@ -185,13 +200,27 @@ There is no permission grant, prompt forwarding or file transfer method.
 | tako-core 0.2.0 | First tagged version. Detaching a run returns an empty END without waiting for the program to exit |
 | tako-core 0.2.2 | Adds revisioned layouts and confirmed session shutdown. The frame format is unchanged |
 | tako-core 0.4.0 | Adds the extensions, which a client has to offer in hello, and `data` in errors |
-| after 0.4.0 | Some errors get the code that the specification gives them. In 0.4.0 an invalid session name is `unknown_method` (except in `session.create`), too many streams are `invalid_request`, and a wrong layout, a session that does not answer, a relative `cwd` and a frame that is not JSON are `failed`. A creation that fails late says `effects: "none"` |
+| after 0.4.0 | Errors get the codes of the specification, and a change that fails late has the `effects` `"unknown"` |
+
+What to know when a host still runs 0.4.0:
+
+- An invalid session name is `unknown_method`, except in `session.create`. More than
+  32 streams are `invalid_request`, and the next stream can be refused for a moment
+  after an END. A wrong layout, a session that does not answer, a relative `cwd`
+  and a JSON frame that holds no JSON are `failed`.
+- `session.create`, `session.run`, `session.closeAll` and `layout.set` can report
+  the `effects` `"none"` although they have changed something before they failed.
+  Look at the state before you repeat them.
+- The padding of base64 counts as part of a value in the size of a metadata scope.
+- The Swift library needs the boolean `runtime` in the result of `hello`.
 
 With no feature list support is unknown. Restrict operations to known host
 versions or the base protocol. A rejected run must never be retried as create.
 
-[Reference vectors](../remote/tests/trp-v1-vectors.json) give the complete
-header in hex and either UTF-8 text or an array of payload bytes. The tests
-`trp_v1_published_vectors_round_trip` and `trp_published_hello_and_failure_contract`
-exercise the codec and a disposable server. See the [SDK guide](../remote/README.md)
-for installation, limits and the test environment.
+[Reference vectors](https://github.com/alex09x/tako-core/blob/main/remote/tests/trp-v1-vectors.json)
+give the complete header in hex and either UTF-8 text or an array of payload
+bytes. They cover the framing. The tests `trp_v1_published_vectors_round_trip` and
+`trp_published_hello_and_failure_contract` exercise the codec and a disposable
+server, and the other tests in `remote/server/tests` the extensions. See the
+[SDK guide](https://github.com/alex09x/tako-core/blob/main/remote/README.md) for installation, limits and
+the test environment.

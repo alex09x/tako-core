@@ -44,20 +44,22 @@ tako remote attach HOST NAME --reconnect            # come back after a lost con
 tako remote create HOST NAME --retain 3600,screen -- make test
 ```
 
-`--reconnect` waits 1, 2, 4, 8 and 16 seconds between tries. After a short
-break the screen continues where it stopped. After three seconds a line below
-the picture says that the connection is lost. A connection that only goes
-silent, as after a change of the network, counts as lost after about 15 seconds.
-ssh cannot ask for a password in these tries, so a login that needs one ends
-them. Keys that had not reached the program are reported at the end. With
-`--resend` they are typed again, together with what you type or begin to paste
-until that line appears, unless another client has had the session in the
-meantime. A session or host with an older version comes back too, but its whole
-screen is drawn again, lost keys are not reported, and it can take a minute until
-a silent connection counts as lost.
+`--reconnect` pauses 1, 2, 4, 8 and 16 seconds before its five tries. After a
+short break the screen continues where it stopped, or it is drawn again. After
+three seconds a line below the picture says that the connection is lost. A
+connection that only goes silent, as after a change of the network, counts as lost
+after about 15 seconds. ssh cannot ask for a password in these tries, so a login
+that needs one ends them. Keys that the session's terminal has not taken are
+reported at the end. With `--reconnect --resend` they are typed again, together
+with what you type or begin to paste until that line appears, unless another
+client could type in the meantime. A session or host with an older version comes
+back too, but its whole screen is drawn again, lost keys are not reported, and it
+can take a minute until a silent connection counts as lost.
 
-If the input comes from a file or a pipe, the client leaves when the session has
-taken all of it. It ends with an error as soon as a part of it can be missing.
+If the input of `attach` comes from a file or a pipe, the client leaves when the
+session's terminal has taken all of it. It ends with an error as soon as a part of
+it can be missing. `run` sends the character for the end of the input instead and
+waits for the program to end.
 
 Ctrl+\ leaves at any time, also while a connection is stuck. As long as there is
 no connection, Ctrl+C gives up, too, and other keys are dropped. With `--resend`
@@ -108,7 +110,8 @@ store secrets.
 The [specification](../docs/draft-panasenko-terminal-remote-protocol-00.md)
 describes the document in its section "Shared layout", and
 [docs/trp-v1.md](../docs/trp-v1.md#shared-layout-optional-feature-layoutv1) the
-members that Tako adds. Run `tako --json server layout get` or `tako --json remote layout HOST get`.
+members that Tako adds. Run `tako --json server layout get` or
+`tako --json remote layout HOST get`.
 Pipe the document into `tako --json server layout set BASE` using the revision
 from the previous read. Rust exposes `Client::layout` and `Client::set_layout`.
 The Swift client accepts a Codable document via `layout(as:)` and
@@ -153,15 +156,25 @@ runs the interactive attach with `Options`. With `view` the terminal needs the
 session's grid, and `join` asks it for that with `CSI 8 ; rows ; cols t`. Any
 program can print the same, so if yours draws the terminal itself, give the
 client `Callbacks` whose `grid` takes the size. `join` returns `Ok` when the
-user leaves, also while the connection is down, and when the session ends.
+user leaves, also while the connection is down, and when the session ends. With
+`no_detach_key` it returns an error if the user gives up during the tries.
 
-To drive a stream yourself, send `session.attach` or `session.view` with
-`call` and read `event`. Name the modes your terminal has in `modes`. The
-`tako` command cannot know what the terminal it runs in has, and sends none.
-After a refused call, `refusal` has the error code. To return with `resume`
-after the terminal was reset, or has changed its size since the last whole
-screen, pass the `outputOffset` 18446744073709551615 and draw the whole screen
-that comes.
+To drive a stream yourself, send `session.attach`, `session.run` or
+`session.view` with `call` and read `event`. `call` checks nothing: use a method
+or a parameter of an extension only if `enabled` has its name.
+
+If the answer has `ready: true`, wait for `session.ready` before you send input, a
+size or `session.terminal`. The server ends the stream of a client that is faster.
+If `ready` is false or missing, no such notification comes, and you can type at
+once.
+
+For `session.attach`, name the modes your terminal has in `modes`. The `tako`
+command cannot know what the terminal it runs in has, and sends none. After a
+refused call, `refusal` has the error code if you have asked for extensions. To
+return with `resume` after the terminal was reset, or has changed its size since
+the last whole screen, pass the `outputOffset` `"18446744073709551615"`, a string,
+and draw the whole screen that comes. With a lease call `ping` in between, also
+while output arrives: only what the client sends keeps it.
 
 ## Swift
 
@@ -184,19 +197,23 @@ func sessions(stdout: FileHandle, stdin: FileHandle) throws -> [RemoteSession] {
 }
 ```
 
-Use `attach` or `run` to open one interactive stream. Process `receive()`
-frames until END. To detach, send `detach()` and wait for END. Create a
-fresh client after a transport failure. Do not replay input or retry run.
+Use `attach` or `run` to open one interactive stream. If its answer has
+`ready == true`, send nothing before `.ready` arrives, or the server ends the
+stream. Otherwise you can type at once. Process `receive()` frames until END. An
+END without a byte tells nothing about the exit status. To detach, send `detach()`
+and wait for END. Create a fresh client after a transport failure. Do not replay
+input or retry run.
 
-`TRPClient(read:write:features: TRPClient.features)` asks for the extensions.
+`TRPClient(read: stdout, write: stdin, features: TRPClient.features)` asks for the
+extensions.
 `attach(_:size:options:)`, `view(_:sessionId:)`, `close(_:sessionId:)` and
 the metadata methods use them. They throw before sending anything if the
 server did not enable what they need. Then `refusal` has the code
 `not_enabled`. A viewer gives its emulator the `rows` and `columns` of the
 reply, and again after each `.restore`.
-`TRPNotification(frame)` decodes what `receive()` returns besides
-output. With a lease use `receive(timeout:)`, which returns nil when nothing
-has come, and call `ping()` in between.
+`try TRPNotification(frame)` decodes a notification that `receive()` returns, and
+is nil for every other frame. With a lease use `receive(timeout:)`, which returns
+nil when nothing has come, and call `ping()` in between, also while output arrives.
 
 `RemoteAttachOptions.modes` says what the client's terminal can do. The
 server then refuses a program that needs more with `unsupported_modes`.
