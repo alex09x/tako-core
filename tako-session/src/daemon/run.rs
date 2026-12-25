@@ -84,6 +84,7 @@ fn run(opts: Options, out: &mut dyn Write) -> io::Result<Started> {
     }
     let mut keep = vec![listener.as_raw_fd()];
     keep.extend(log::raw_fd());
+    keep.extend(daemon.random.raw_fd());
     let pty = match spawn::daemonize(&name, &cmd, &keep)? {
         Forked::Client => {
             let _ = writeln!(out, "session \"{name}\" created");

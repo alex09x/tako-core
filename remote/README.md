@@ -11,15 +11,14 @@ protocol is separate from TRP.
 ## Install the host tools
 
 The [0.4.0 release](https://github.com/alex09x/tako-core/releases/tag/v0.4.0)
-includes a pair of executables for each platform. Choose macOS arm64,
-Linux x86_64 or Linux arm64. The Linux programs need glibc 2.34 or later. Check
-the archive against `SHA256SUMS` before extracting it. Keep both files in the
-same directory. The SSH bridge expects `~/.local/bin/tako` and
-`~/.local/bin/tako-session` on the host.
-Check for existing commands before installing. `tako --version` tells the
-version of the one that is there; before 0.4 it prints nothing. Start with
-`tako server status` to check for a running broker or `tako server start` to
-start one.
+includes a pair of executables for each platform. Choose macOS arm64, Linux x86_64
+or Linux arm64. The Linux programs of 0.4.0 need glibc 2.34 or later, those of
+later versions need none. Check the archive against `SHA256SUMS` before extracting
+it. Keep both files in the same directory. The SSH bridge expects
+`~/.local/bin/tako` and `~/.local/bin/tako-session` on the host. Check for
+existing commands before installing. `tako --version` tells the version of the one
+that is there; before 0.4 it prints nothing. Start with `tako server status` to
+check for a running broker or `tako server start` to start one.
 
 The remote crates use a small Cargo workspace with a separate lockfile. A host
 build does not compile the GUI or the terminal engine when using a released
@@ -29,11 +28,11 @@ session runtime. From this directory build the server with
 `tako-server` next to a local client. Put the matching `tako-session`
 executable beside it. The app bundle keeps both helpers in Contents/Helpers.
 
-On Linux, Rust's standard library uses `pidfd_spawnp` and `pidfd_getpid` if glibc
-has them. Because of them a server that is linked against glibc 2.39 or later
-demands 2.39, although it can do without.
-`python3 ../scripts/older-glibc.py target/release/tako-server` takes this demand
-out and prints the version that the program still needs.
+On Linux build both programs with `../scripts/linux-tools.sh DIR`. They have the C
+library in them, so they do not depend on the one of the distribution and start
+where glibc is old or missing, as on CentOS 7 and Alpine.
+`python3 ../scripts/linux-matrix.py DIR` tries them on the images of 30
+distributions (29 on arm64).
 
 ## On the host
 

@@ -22,6 +22,7 @@ mod input_queue;
 mod labels;
 mod offsets;
 mod persona;
+mod random;
 mod run;
 mod screen;
 pub mod spawn;
@@ -34,6 +35,7 @@ use crate::ipc::{End, Exit, SessionId, Tag, append_frame};
 use crate::{log, osc7};
 use input_queue::{InputQueue, Source};
 use offsets::OutputLog;
+use random::Random;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tako_core::terminal::{GraphemeWidthMethod, Terminal};
@@ -93,6 +95,7 @@ pub struct Daemon {
     /// come back as that writer; 0 once an older terminal has led since.
     /// It opens the session for typing: never shown to others or logged.
     pub epoch: u64,
+    random: Random,
     /// The input offset last reported to a writer.
     acknowledged: u64,
     /// Set once the program has been waited for.
@@ -119,14 +122,6 @@ pub struct Daemon {
     pub term: Terminal,
 }
 
-fn random<const N: usize>() -> [u8; N] {
-    let mut bytes = [0; N];
-    // SAFETY: bytes is valid for its length, far below the 256-byte limit.
-    let ok = unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), N) } == 0;
-    assert!(ok, "no system randomness");
-    bytes
-}
-
 pub fn unix_seconds() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -137,6 +132,9 @@ pub fn unix_seconds() -> u64 {
 impl Daemon {
     pub fn new(opts: Options) -> Daemon {
         let task_mode = opts.task_mode;
+        // Nothing runs yet that could be lost.
+        let random = Random::open().expect("no system randomness");
+        let id = random.bytes().expect("no system randomness");
         let mut d = Daemon {
             clients: Vec::new(),
             labels: BTreeMap::new(),
@@ -145,8 +143,9 @@ impl Daemon {
             output: OutputLog::default(),
             unfinished: Unfinished::default(),
             // A broker takes zeros for a session without an id.
-            id: u128::from_le_bytes(random()).max(1).to_le_bytes(),
+            id: u128::from_le_bytes(id).max(1).to_le_bytes(),
             epoch: 0,
+            random,
             acknowledged: 0,
             exit: None,
             end: End::Unknown,

@@ -38,9 +38,11 @@ jobs:
         include:
           - os: macos-26
             asset: tako-session-macos-arm64
-          # The oldest supported runner: its glibc is the floor the binary needs.
+            target: aarch64-apple-darwin
+          # It has the C library in it and depends on none of the distribution.
           - os: ubuntu-22.04
             asset: tako-session-linux-x86_64
+            target: x86_64-unknown-linux-musl
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -51,11 +53,14 @@ jobs:
       - name: Build
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
-        run: mitts build --locked --release -p tako-session
+        run: |
+          rustup target add ${{ matrix.target }}
+          mitts build --locked --release --target ${{ matrix.target }} -p tako-session
       - name: Package
         run: |
           set -euo pipefail
-          got="$(target/release/tako-session version | awk '$1=="tako_core"{print $2}')"
+          built=target/${{ matrix.target }}/release/tako-session
+          got="$("$built" version | awk '$1=="tako_core"{print $2}')"
           echo "binary reports: $got"
           test -n "$got" || { echo "tako-session version printed no version" >&2; exit 1; }
           if [ "$GITHUB_REF_TYPE" = tag ]; then
@@ -63,8 +68,9 @@ jobs:
             test "$got" = "$want" || { echo "version $got does not match tag $GITHUB_REF_NAME" >&2; exit 1; }
           fi
           mkdir -p dist
-          cp target/release/tako-session "dist/${{ matrix.asset }}"
+          cp "$built" "dist/${{ matrix.asset }}"
           strip "dist/${{ matrix.asset }}" || true
+          if [ "$RUNNER_OS" = Linux ]; then scripts/linux-tools.sh --check "dist/${{ matrix.asset }}"; fi
           cd dist
           shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
           cat "${{ matrix.asset }}.sha256"

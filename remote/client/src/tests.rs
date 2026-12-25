@@ -88,10 +88,11 @@ fn a_signal_does_not_hide_what_has_come() {
         libc::sigaction(libc::SIGUSR2, &new, &mut old);
         let (reader, writer) = std::io::pipe().unwrap();
         WRITER.store(writer.as_raw_fd(), SeqCst);
-        let me = libc::pthread_self();
+        // A pointer in some C libraries, which cannot go to another thread as such.
+        let me = libc::pthread_self() as usize;
         let other = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(100));
-            libc::pthread_kill(me, libc::SIGUSR2)
+            libc::pthread_kill(me as libc::pthread_t, libc::SIGUSR2)
         });
         assert_eq!(
             readable([-1, reader.as_raw_fd()], 10_000),

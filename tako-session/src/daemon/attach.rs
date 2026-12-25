@@ -16,7 +16,7 @@
 use super::handlers::{foreground_pgrp, set_winsize, usable_size};
 use super::input_queue::Source;
 use super::persona::Persona;
-use super::{Client, Daemon, PTY_WRITE_BUF_MAX, Role, random};
+use super::{Client, Daemon, PTY_WRITE_BUF_MAX, Role};
 use crate::ipc::{Attach, Attached, End, Exit, PROTOCOL, RESIZE_LEN, Resize, Status, Tag, Verdict};
 use crate::ipc::{append_frame, attach_flags as flag, mode_bits as mode};
 use crate::log;
@@ -109,8 +109,13 @@ impl Daemon {
         if missing != 0 {
             return Err(Attached::without(missing));
         }
+        // Still before the first change.
+        let Ok(epoch) = self.random.bytes() else {
+            log::error("no random numbers for a new writer");
+            return Err(Verdict::Invalid.into());
+        };
         self.fence_writers();
-        self.epoch = u64::from_le_bytes(random()).max(1);
+        self.epoch = u64::from_le_bytes(epoch).max(1);
         let c = &mut self.clients[i];
         c.role = Role::Writer;
         c.replies_here = req.has(flag::REPLIES);
