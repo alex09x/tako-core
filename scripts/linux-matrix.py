@@ -65,11 +65,15 @@ TELL = (
 )
 
 
+# The status of `run` for a command that took too long, as that of timeout(1).
+NO_END = 124
+
+
 def run(*command, limit=60):
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=limit)
     except subprocess.TimeoutExpired:
-        return 124, f"no end after {limit} seconds"
+        return NO_END, f"no end after {limit} seconds"
     # The result is on standard output. A shell can have warnings, too.
     return done.returncode, (done.stdout.strip() or done.stderr.strip())
 
@@ -80,21 +84,28 @@ FETCHING = Lock()
 def fetch(image):
     """The name of the image on this machine, or None and what is wrong. One at a time and again after a
     pause, as the registries want it."""
-    names = [image]
-    if image.startswith(LIBRARY):
-        names = [place + image.removeprefix(LIBRARY) for place in LIBRARIES]
     with FETCHING:
+        # Not earlier: the image before can have found out that a registry hangs.
+        names = [image]
+        if image.startswith(LIBRARY):
+            names = [place + image.removeprefix(LIBRARY) for place in LIBRARIES]
         # An image that is here stays as it is: it can belong to somebody.
         for name in names:
             if run("docker", "image", "inspect", name)[0] == 0:
                 return name, None
         wrong = ""
         for pause in (0, 3, 6, 12, 24):
+            if not names:
+                break
             time.sleep(pause)
-            for name in names:
+            for name in list(names):
                 code, said = run("docker", "pull", "--quiet", name, limit=240)
                 if code == 0:
                     return name, None
+                if code == NO_END:
+                    # It hangs, and the next image asks there last.
+                    names.remove(name)
+                    LIBRARIES.sort(key=name.startswith)
                 wrong = said.splitlines()[-1][-80:] if said else f"exit status {code}"
         return None, wrong
 
