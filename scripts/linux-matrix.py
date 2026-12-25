@@ -35,8 +35,10 @@ import time
 
 CHECK = Path(__file__).with_suffix(".sh")
 OLD = " (newer calls refused)"
-# Not from Docker Hub: it lets one address fetch only so many in an hour.
-LIBRARY = "public.ecr.aws/docker/library/"
+# The official images are in several places, and each lets one address fetch only
+# so much. A machine of GitHub shares its address with others.
+LIBRARIES = ["public.ecr.aws/docker/library/", "mirror.gcr.io/library/", "docker.io/library/"]
+LIBRARY = LIBRARIES[0]
 SYSTEMS = [
     *(LIBRARY + name for name in (
         "centos:7", "centos:7" + OLD, "oraclelinux:7-slim", "rockylinux:8", "almalinux:9", "fedora:41", "fedora:43",
@@ -75,19 +77,26 @@ def run(*command, limit=60):
 FETCHING = Lock()
 
 
-def pull(image):
-    """What is wrong, if anything. One at a time and again after a pause, as the registries want it."""
+def fetch(image):
+    """The name of the image on this machine, or None and what is wrong. One at a time and again after a
+    pause, as the registries want it."""
+    names = [image]
+    if image.startswith(LIBRARY):
+        names = [place + image.removeprefix(LIBRARY) for place in LIBRARIES]
     with FETCHING:
-        said = ""
+        # An image that is here stays as it is: it can belong to somebody.
+        for name in names:
+            if run("docker", "image", "inspect", name)[0] == 0:
+                return name, None
+        wrong = ""
         for pause in (0, 3, 6, 12, 24):
-            # An image that is here stays as it is: it can belong to somebody.
-            if run("docker", "image", "inspect", image)[0] == 0:
-                return None
             time.sleep(pause)
-            code, said = run("docker", "pull", "--quiet", image, limit=240)
-            if code == 0:
-                return None
-        return said.splitlines()[-1][-80:]
+            for name in names:
+                code, said = run("docker", "pull", "--quiet", name, limit=240)
+                if code == 0:
+                    return name, None
+                wrong = said.splitlines()[-1][-80:] if said else f"exit status {code}"
+        return None, wrong
 
 
 def container(image, options, *command, limit=60):
@@ -102,8 +111,8 @@ def container(image, options, *command, limit=60):
 
 def system(entry, tools, profile):
     """The line of one system: its name, its library, and a result for each of the tools."""
-    image = entry.removesuffix(OLD)
-    if wrong := pull(image):
+    image, wrong = fetch(entry.removesuffix(OLD))
+    if image is None:
         return entry, "-", [f"no image: {wrong}"] * len(tools)
     told = container(image, [], "-c", TELL, "sh", image)[1].splitlines()[-1:]
     name, _, library = (told[0] if told else entry).partition(" | ")
