@@ -37,8 +37,13 @@ pub fn joining((mut s, hello): (UnixStream, Vec<u8>), same: bool) -> UnixStream 
 
 /// The client asks for the session. Returns the answer.
 pub fn asks(s: &mut UnixStream, same: bool) -> Vec<u8> {
+    asks_after(s, same, "0")
+}
+
+/// The same with a session that has `taken` this much of all input.
+pub fn asks_after(s: &mut UnixStream, same: bool, taken: &str) -> Vec<u8> {
     let attached = json!({"attached":"one","epoch":"1","ready":true,"sameWriter":same,
-        "inputOffset":"0","restore":"screen","rows":24,"columns":80});
+        "inputOffset":taken,"restore":"screen","rows":24,"columns":80});
     asked(s, "session.attach", attached)
 }
 

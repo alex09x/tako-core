@@ -151,6 +151,29 @@ fn only_input_the_program_did_not_get_is_typed_again() {
     assert_eq!(lost, ("".into(), 2));
 }
 
+/// It is less than was reported, more than was sent, or no number. A script does
+/// not go on after that, as after somebody else's input.
+#[test]
+fn after_a_count_that_cannot_be_true_nothing_is_typed_again() {
+    let no_count = ["", "-43", "+43", "043", "43.0", " 43"];
+    let other = ["0", "42", "46", "18446744073709551615"];
+    for at in other.into_iter().chain(no_count) {
+        let mut p = typing();
+        p.input(b"f");
+        let lost = next(&mut p, &reply("delta", "2", true, at), true);
+        assert_eq!((lost, p.others), (("".into(), 3), true), "{at}");
+    }
+    for (at, rest) in [("43", "def"), ("44", "ef"), ("45", "f")] {
+        let mut p = typing();
+        p.input(b"f");
+        let again = next(&mut p, &reply("delta", "2", true, at), true);
+        assert_eq!((again, p.others), ((rest.into(), 0), false), "{at}");
+    }
+    let mut p = typing();
+    let none = json!({"ready":true,"restore":"delta","epoch":"2","sameWriter":true});
+    assert_eq!(next(&mut p, &none, true), ("".into(), 2));
+}
+
 #[test]
 fn what_is_typed_too_early_is_due_at_the_start() {
     let first = reply("full", "1", false, "0");

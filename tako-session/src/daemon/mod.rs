@@ -144,7 +144,8 @@ impl Daemon {
             input: InputQueue::default(),
             output: OutputLog::default(),
             unfinished: Unfinished::default(),
-            id: random(),
+            // A broker takes zeros for a session without an id.
+            id: u128::from_le_bytes(random()).max(1).to_le_bytes(),
             epoch: 0,
             acknowledged: 0,
             exit: None,

@@ -91,8 +91,11 @@ pub(crate) struct Place {
     torn: bool,
 }
 
+/// A count as the protocol writes it, without a sign or leading zeros.
 fn number(v: &Value) -> Option<u64> {
-    v.as_str()?.parse().ok()
+    let text = v.as_str()?;
+    let count: u64 = text.parse().ok()?;
+    (count.to_string() == text).then_some(count)
 }
 
 impl Place {
@@ -187,9 +190,10 @@ impl Place {
             self.joined = true;
         }
         // An older version says nothing about it.
-        self.others = self.been && reply["sameWriter"] != true;
+        let same = self.is_sure(reply);
+        self.others = self.been && !same;
         self.been |= self.ready;
-        self.settle(reply);
+        self.settle(reply, same);
         if reply["restore"] == "delta" && !self.whole {
             // What the user has been told is still true.
             return Start::Again;
@@ -204,13 +208,21 @@ impl Place {
         }
     }
 
+    /// Whether nobody else has written since, and the count of the input in the
+    /// `reply` can be true: no less than was reported, and no more than was sent.
+    /// With any other count nobody knows what has arrived.
+    fn is_sure(&self, reply: &Value) -> bool {
+        let sent = self.accepted.saturating_add(self.waiting.len() as u64);
+        let taken = number(&reply["inputOffset"]);
+        reply["sameWriter"] == true && taken.is_some_and(|n| (self.accepted..=sent).contains(&n))
+    }
+
     /// Compares what was typed over the previous connection with what the
-    /// program got. That is known exactly while nobody else has written;
+    /// program got. That is known exactly while it is the `same` writer;
     /// what is left then goes out again if the user asked for it. After others
-    /// have, nothing does: the last part of a command can be another one.
-    fn settle(&mut self, reply: &Value) {
+    /// have written, nothing does: the last part of a command can be another one.
+    fn settle(&mut self, reply: &Value, same: bool) {
         let offset = number(&reply["inputOffset"]).unwrap_or(0);
-        let same = reply["sameWriter"] == true;
         if same {
             self.accept_to(offset);
         }

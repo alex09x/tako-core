@@ -13,7 +13,7 @@
 use super::cli::{client, screen, width};
 use super::peer::{self, Peer};
 use super::stalled::{self, START, asked, connecting, listen, ready, typed};
-use super::stuck::{accepted, asks, joined, joining, small};
+use super::stuck::{accepted, asks, asks_after, joined, joining, shows, small};
 use super::*;
 use std::os::unix::net::UnixListener;
 
@@ -194,15 +194,18 @@ fn a_session_that_ends_before_the_script_is_no_success() {
     }
 }
 
-/// Nothing of the script is lost, but the session is not what it was.
+/// Nothing of the script is lost, but the session is not what it was: somebody
+/// else has written, or it has less of the input than it has reported.
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn a_script_does_not_go_on_after_somebody_else() {
-    let ([desk, _f], server, mut p, _script) = script_with_a_break(" --resend");
-    let _s = answered(&server, false);
-    p.output(1, "code=1");
-    let screen = screen(&desk, "two");
-    assert!(screen.contains(UNSURE), "{screen}");
+    for same in [false, true] {
+        let ([desk, _f], server, mut p, _script) = script_with_a_break(" --resend");
+        let _s = answered(&server, same);
+        p.output(1, "code=1");
+        let screen = screen(&desk, "two");
+        assert!(screen.contains(UNSURE), "{screen}");
+    }
 }
 
 /// The break fell between two parts of it.
@@ -215,9 +218,12 @@ fn a_script_without_a_hole_goes_on() {
         std::thread::sleep(Duration::from_millis(300));
         script.write_all(b"the rest").unwrap();
         drop(script);
-        let mut s = joining(connecting(&server, &peer::ALL, 1 << 20), true);
+        let (mut s, hello) = connecting(&server, &peer::ALL, 1 << 20);
+        s.write_all(&hello).unwrap();
+        let answer = asks_after(&mut s, true, "10");
+        shows(&mut s, &answer);
         assert_eq!(typed(&mut s, 8), b"the rest");
-        accepted(&mut s, "8");
+        accepted(&mut s, "18");
         assert_eq!(receive(&mut s).1, 4);
         p.output(1, "code=0");
     }
