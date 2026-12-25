@@ -68,6 +68,21 @@ public protocol TakoTerminalViewDelegate: AnyObject {
     /// A program asked for another size of the screen (`CSI 8 ; rows ; cols t`).
     /// Nothing has changed yet: the size is up to the host.
     func terminalView(_ view: TakoTerminalView, didRequestGridSize size: TerminalGridSize)
+
+    /// The user wants to paste. To show the text first, return false and call
+    /// `paste(text:)` later. `core.pasteIsUnsafe(text:)` tells whether it could
+    /// run something by itself.
+    func terminalView(_ view: TakoTerminalView, shouldPaste text: String) -> Bool
+
+    /// A key has used up the `stickyModifiers`.
+    func terminalViewDidUseStickyModifiers(_ view: TakoTerminalView)
+
+    /// The text of a `fixedGrid` has got another size, see `zoom`.
+    func terminalViewDidZoom(_ view: TakoTerminalView)
+
+    /// The menu for selected text. `suggested` has Copy.
+    func terminalView(_ view: TakoTerminalView, editMenuFor text: String,
+                      suggested: [UIMenuElement]) -> [UIMenuElement]
 }
 
 public extension TakoTerminalViewDelegate {
@@ -86,5 +101,10 @@ public extension TakoTerminalViewDelegate {
     func terminalView(_ view: TakoTerminalView, didUpdateProgramStatus event: TerminalProgramStatusEvent) {}
     func terminalView(_ view: TakoTerminalView, didDropOverflowedReplies count: UInt32) {}
     func terminalView(_ view: TakoTerminalView, didRequestGridSize size: TerminalGridSize) {}
+    func terminalView(_ view: TakoTerminalView, shouldPaste text: String) -> Bool { true }
+    func terminalViewDidUseStickyModifiers(_ view: TakoTerminalView) {}
+    func terminalViewDidZoom(_ view: TakoTerminalView) {}
+    func terminalView(_ view: TakoTerminalView, editMenuFor text: String,
+                      suggested: [UIMenuElement]) -> [UIMenuElement] { suggested }
 }
 #endif

@@ -30,6 +30,11 @@ extension TerminalRenderer.Metrics {
         return Self(self, cellWidth: side(cellWidth), cellHeight: side(cellHeight))
     }
 
+    /// The same text in cells of this size.
+    init(_ full: Self, cell: CGSize) {
+        self.init(full, cellWidth: cell.width, cellHeight: cell.height)
+    }
+
     private init(_ full: Self, cellWidth: CGFloat, cellHeight: CGFloat) {
         let factor = min(cellWidth / full.cellWidth, cellHeight / full.cellHeight)
         func smaller(_ font: CTFont) -> CTFont {

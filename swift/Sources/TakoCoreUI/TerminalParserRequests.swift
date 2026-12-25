@@ -147,6 +147,14 @@ final class ProgramStatusLifecycleRequest: BarrierPublication, @unchecked Sendab
     func wait() { done.wait() }
 }
 
+/// What Main does no more for the bytes from before.
+enum ParserCut: CaseIterable {
+    /// Queries are not answered: somebody else has the keyboard now.
+    case replies
+    /// The delegate hears nothing: this is about another session.
+    case everything
+}
+
 /// One FIFO for everything the engine is driven by, bytes and barriers
 /// alike.
 enum PendingWork {
@@ -154,6 +162,7 @@ enum PendingWork {
     case importCheckpoint(ImportRequest)
     case resize(ResizeRequest)
     case programStatusLifecycle(ProgramStatusLifecycleRequest)
+    case cutOff(ParserCut)
 }
 
 /// What Main is owed, in the order the parser produced it.
@@ -167,4 +176,5 @@ enum PendingApplication {
         epoch: UInt64,
         request: ProgramStatusLifecycleRequest
     )
+    case cutOff(ParserCut)
 }

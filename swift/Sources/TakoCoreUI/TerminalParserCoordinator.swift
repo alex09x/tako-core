@@ -52,6 +52,8 @@ final class TerminalParserCoordinator: @unchecked Sendable {
     var checkpointImportFailures = 0
     var outcomesSuppressed = 0
     var resizesApplied = 0
+    /// Calls of `cutOff(_:)` that Main has not come to yet.
+    var cutsUnderWay: [ParserCut: Int] = [:]
 
     let serializeConcurrentApplication: Bool
     let applicationCondition = NSCondition()
@@ -147,6 +149,32 @@ final class TerminalParserCoordinator: @unchecked Sendable {
             pendingWork[pendingWork.count - 1] = .bytes(tail)
         } else {
             pendingWork.append(.bytes(data))
+        }
+    }
+
+    /// Separates what was enqueued until now from what comes. `isCutOff` is true
+    /// as long as Main applies outcomes from before.
+    func cutOff(_ cut: ParserCut) {
+        lock.lock()
+        guard !isShutDown else { lock.unlock(); return }
+        cutsUnderWay[cut, default: 0] += 1
+        pendingWork.append(.cutOff(cut))
+        let startPass = !parsePassActive
+        if startPass { parsePassActive = true }
+        lock.unlock()
+
+        guard startPass else { return }
+        parserQueue.async { [self] in runParsePass() }
+    }
+
+    func isCutOff(_ cut: ParserCut) -> Bool { lock.withLock { cutsUnderWay[cut, default: 0] > 0 } }
+
+    /// Returns when everything that was enqueued before has been parsed.
+    func settle() async {
+        await withCheckedContinuation { continuation in
+            // The queue is serial, and a pass empties what is pending when it
+            // begins or comes while it runs.
+            parserQueue.async { continuation.resume() }
         }
     }
 

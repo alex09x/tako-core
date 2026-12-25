@@ -18,12 +18,15 @@ import simd
 import UIKit
 
 extension TakoTerminalView {
-    func rebuildMetalRenderer() {
-        releaseMetalResources()
+    /// `keepingLayer` keeps the last picture until the next one is drawn.
+    func rebuildMetalRenderer(keepingLayer: Bool = false) {
+        let layer = keepingLayer ? metalLayer : nil
+        if layer == nil { releaseMetalResources() }
         rendererBuildCount += 1
         metalContentScale = effectiveContentScale
 
-        if let failure = makeMetalRenderer(scale: metalContentScale) {
+        if let failure = makeMetalRenderer(scale: metalContentScale, layer: layer) {
+            releaseMetalResources()
             metalUnavailableReason = failure
             stopDisplayLink()
             return
@@ -33,7 +36,7 @@ extension TakoTerminalView {
         setNeedsDisplay()
     }
 
-    private func makeMetalRenderer(scale: CGFloat) -> String? {
+    private func makeMetalRenderer(scale: CGFloat, layer old: CAMetalLayer?) -> String? {
         guard !Self.isMetalDisabledForTesting else { return "Metal disabled for testing" }
         guard let device = MTLCreateSystemDefaultDevice() else { return "no Metal device" }
         let resolvedLibrary = Self.metalLibraryProviderForTesting?(device)
@@ -42,13 +45,17 @@ extension TakoTerminalView {
             return String(describing: MetalTerminalRendererError.defaultLibraryUnavailable)
         }
 
+        var palette = Self.metalPalette(for: theme)
+        // A pane without the keyboard steps back behind the one that has it. A
+        // terminal that is only watched is what the user looks at.
+        if isReadOnly { palette.unfocusedTextAlpha = 1 }
         let created: MetalTerminalRenderer
         do {
             created = try MetalTerminalRenderer(
                 device: device,
                 library: library,
                 metrics: TerminalMetalCellMetrics(renderer.metrics, scale: scale),
-                palette: Self.metalPalette(for: theme),
+                palette: palette,
                 colorSpace: theme.windowColorSpace == .displayP3 ? .displayP3 : .sRGB,
                 presentationClock: presentationClock
             )
@@ -71,10 +78,10 @@ extension TakoTerminalView {
             }
         }
 
-        let metal = CAMetalLayer()
+        let metal = old ?? CAMetalLayer()
         created.configure(layer: metal)
         metal.isOpaque = theme.backgroundOpacity >= 1
-        layer.insertSublayer(metal, at: 0)
+        if old == nil { layer.insertSublayer(metal, at: 0) }
 
         metalRenderer = created
         metalLayer = metal
@@ -104,12 +111,15 @@ extension TakoTerminalView {
     func applyMetalLayerGeometry() {
         guard let metal = metalLayer else { return }
         let size = Self.drawableSize(for: bounds.size, scale: metalContentScale)
-        guard metal.frame != bounds
+        // Not `frame`: that has no meaning while two fingers stretch the layer.
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        guard metal.bounds.size != bounds.size || metal.position != center
                 || metal.contentsScale != metalContentScale
                 || metal.drawableSize != size else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        metal.frame = bounds
+        metal.bounds = CGRect(origin: .zero, size: bounds.size)
+        metal.position = center
         metal.contentsScale = metalContentScale
         metal.drawableSize = size
         CATransaction.commit()
@@ -161,7 +171,7 @@ extension TakoTerminalView {
             displayLink?.isPaused = true
             return
         }
-        metalRenderer.planner.isFocused = isFirstResponder
+        metalRenderer.planner.isFocused = cursorIsFocused ?? isFirstResponder
         metalRenderer.planner.cursorBlinkPhaseOn = theme.cursorBlink ? blinkStateVisible : true
         let scale = Float(metalLayer.contentsScale)
         metalRenderer.planner.margins = TerminalMetalMargins(
@@ -169,7 +179,13 @@ extension TakoTerminalView {
             bottom: Float(max(0, bounds.height - CGFloat(rows) * renderer.metrics.cellHeight)) * scale,
             fill: TakoTerminalView.marginFill(theme.windowPaddingColor)
         )
-        let stats = metalRenderer.render(frame: currentRenderFrame(), in: metalLayer)
+        let origin = gridOrigin
+        let stats = metalRenderer.render(
+            frame: currentRenderFrame(),
+            in: metalLayer,
+            verticalPixelOffset: Float(origin.y) * scale,
+            horizontalPixelOffset: Float(origin.x) * scale
+        )
         lastFrameStatistics = stats
         if stats.presentation.leavesStalePixels {
             unpresentedFrameCount += 1

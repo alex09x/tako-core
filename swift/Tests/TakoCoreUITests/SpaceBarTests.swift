@@ -209,12 +209,7 @@ final class TakoTerminalViewSpaceBarTests: XCTestCase {
         let view = TakoTerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         let delegate = MockTerminalViewDelegate()
         view.delegate = delegate
-        guard let command = view.keyCommands?.first(where: {
-            $0.input == " " && $0.modifierFlags == .control
-        }) else {
-            return XCTFail("no key command for ctrl+space: it would arrive as a plain space")
-        }
-        view.perform(Selector(("handleKeyCommand:")), with: command)
+        view.type(" ", modifiers: .control)
         XCTAssertEqual(delegate.inputDataReceived, Data([0x00]))
     }
 }

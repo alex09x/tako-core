@@ -52,6 +52,10 @@ extension TerminalParserCoordinator {
             case .programStatusLifecycle(let request):
                 performProgramStatusLifecycle(request)
                 completedLifecycle = request
+            case .cutOff(let cut):
+                lock.lock()
+                pendingApplications.append(.cutOff(cut))
+                lock.unlock()
             }
 
             lock.lock()
@@ -152,7 +156,7 @@ extension TerminalParserCoordinator {
     private func takeNextWorkLocked() -> PendingWork? {
         while let head = pendingWork.first {
             switch head {
-            case .importCheckpoint, .resize, .programStatusLifecycle:
+            case .importCheckpoint, .resize, .programStatusLifecycle, .cutOff:
                 pendingWork.removeFirst()
                 return head
             case .bytes(let buffer):

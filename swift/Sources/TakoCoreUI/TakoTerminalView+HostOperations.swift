@@ -1,0 +1,117 @@
+/*
+ * tako-core — Terminal engine
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/tako-core
+ * SPDX-License-Identifier: MIT
+ */
+
+import Foundation
+
+#if canImport(UIKit)
+import UIKit
+
+extension TakoTerminalView {
+    public func feed(data: Data) {
+        parserCoordinator.feedSynchronously(data)
+    }
+
+    public func enqueue(data: Data) {
+        parserCoordinator.enqueue(data)
+    }
+
+    /// Feeds output and returns when the terminal has taken it and the delegate
+    /// has heard what it brought. Read from a connection in a loop with this: a
+    /// program that prints faster than that then has to wait.
+    public func feed(withoutBlocking data: Data) async {
+        parserCoordinator.enqueue(data)
+        await parserCoordinator.settle()
+    }
+
+    @discardableResult
+    public func importCheckpoint(_ blob: Data) throws -> TerminalCheckpointRestore {
+        try parserCoordinator.importCheckpoint(blob)
+    }
+
+    public func inspectCheckpoint(_ blob: Data) throws -> FfiCheckpointInfo {
+        try core.checkpointInspect(blob: blob)
+    }
+
+    public var checkpointVersion: UInt32 { core.checkpointVersion() }
+
+    public func supportsCheckpointVersion(_ version: UInt32) -> Bool {
+        core.checkpointSupports(version: version)
+    }
+
+    public func exportCheckpoint(maxBytes: UInt64 = 64 * 1024 * 1024) throws -> Data {
+        try core.checkpointExport(flags: 0, maxBytes: maxBytes)
+    }
+
+    public func reset() {
+        cancelKineticScroll()
+        parserCoordinator.feedSynchronously(Data("\u{001B}c".utf8))
+        setNeedsDisplay()
+    }
+
+    public var bufferText: String {
+        core.bufferText()
+    }
+
+    public var scrollPosition: Double {
+        get { core.scrollPosition() }
+        set {
+            cancelKineticScroll()
+            core.setScrollPosition(position: newValue)
+            lastReportedScrollPosition = core.scrollPosition()
+            setNeedsDisplay()
+        }
+    }
+
+    public var viewportOffset: Int {
+        Int(core.viewportOffset())
+    }
+
+    public var scrollbackLength: Int {
+        Int(core.scrollbackLen())
+    }
+
+    public func scrollViewportUp(lines: Int = 1) {
+        core.scrollViewportUp(lines: UInt32(max(lines, 1)))
+        setNeedsDisplay()
+    }
+
+    public func scrollViewportDown(lines: Int = 1) {
+        core.scrollViewportDown(lines: UInt32(max(lines, 1)))
+        setNeedsDisplay()
+    }
+
+    public func scrollViewportToBottom() {
+        cancelKineticScroll()
+        core.scrollViewportBottom()
+        setNeedsDisplay()
+    }
+
+    public func scrollToOffset(_ offset: Int) {
+        cancelKineticScroll()
+        core.scrollViewportBottom()
+        if offset > 0 {
+            core.scrollViewportUp(lines: UInt32(offset))
+        }
+        setNeedsDisplay()
+    }
+
+    public func plainText(startRow: Int = 0, maxRows: Int = 100) -> String {
+        let totalRows = Int(core.rows())
+        let start = max(startRow, 0)
+        guard start < totalRows else { return "" }
+        let maxR = max(maxRows, 1)
+        return core.getPlainText(startRow: UInt32(start), maxRows: UInt32(maxR))
+    }
+
+    public var selectedText: String? {
+        core.selectedText()
+    }
+}
+#endif

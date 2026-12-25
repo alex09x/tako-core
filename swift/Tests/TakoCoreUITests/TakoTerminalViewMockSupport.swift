@@ -72,9 +72,26 @@ final class MockTerminalViewDelegate: TakoTerminalViewDelegate {
     var onTitleChange: ((String) -> Void)?
     var bellCount = 0
 
+    /// What a host does in the middle of a call, such as turning to another session.
+    var onInput: (() -> Void)?
+    var onOverflow: (() -> Void)?
+    var onModifiersUsed: (() -> Void)?
+    var onPasteOffer: (() -> Void)?
+    var onContentChange: (() -> Void)?
+    var onZoom: ((TakoTerminalView) -> Void)?
+
     func terminalView(_ view: TakoTerminalView, sendInputData data: Data) {
         inputDataReceived.append(data)
+        onInput?()
     }
+
+    var statusUpdates = 0
+    var restores = 0
+
+    func terminalView(_ view: TakoTerminalView, didRestoreCheckpoint restore: TerminalCheckpointRestore) { restores += 1 }
+    func terminalView(_ view: TakoTerminalView, didDropOverflowedReplies count: UInt32) { onOverflow?() }
+    func terminalView(_ view: TakoTerminalView, didUpdateProgramStatus event: TerminalProgramStatusEvent) { statusUpdates += 1 }
+    func terminalViewDidZoom(_ view: TakoTerminalView) { onZoom?(view) }
 
     func terminalView(_ view: TakoTerminalView, sendDeviceReplyData data: Data) {
         deviceReplyDataReceived.append(data)
@@ -112,6 +129,21 @@ final class MockTerminalViewDelegate: TakoTerminalViewDelegate {
         clipboardCopies.append(text)
     }
 
+    var usedModifiers = 0
+    var allowsPaste = true
+    var offeredPastes: [String] = []
+
+    func terminalViewDidUseStickyModifiers(_ view: TakoTerminalView) {
+        usedModifiers += 1
+        onModifiersUsed?()
+    }
+
+    func terminalView(_ view: TakoTerminalView, shouldPaste text: String) -> Bool {
+        offeredPastes.append(text)
+        onPasteOffer?()
+        return allowsPaste
+    }
+
     func terminalView(_ view: TakoTerminalView, didChangeWorkingDirectory url: String) {
         lastWorkingDirectory = url
     }
@@ -122,6 +154,7 @@ final class MockTerminalViewDelegate: TakoTerminalViewDelegate {
 
     func terminalViewDidChangeContent(_ view: TakoTerminalView) {
         contentChangeCount += 1
+        onContentChange?()
     }
 
     func terminalViewCommandDidStart(_ view: TakoTerminalView) {

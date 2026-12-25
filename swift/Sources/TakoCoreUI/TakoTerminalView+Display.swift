@@ -32,6 +32,10 @@ extension TakoTerminalView {
         let cellW = renderer.metrics.cellWidth
         let cellH = renderer.metrics.cellHeight
         guard cellW > 0, cellH > 0 else { return }
+        guard fixedGrid == nil else {
+            if gridWindow?.view != bounds.size { fitGrid() }
+            return
+        }
 
         let newCols = max(Int(bounds.width / cellW), 1)
         let newRows = max(Int(bounds.height / cellH), 1)
@@ -77,7 +81,10 @@ extension TakoTerminalView {
     }
 
     func applyOrderedResize(cols appliedCols: Int, rows appliedRows: Int) {
-        delegate?.terminalView(self, didResizeCols: appliedCols, rows: appliedRows)
+        // Nothing gets lost by that: `startOver` always tells the size anew.
+        if fixedGrid == nil, !parserCoordinator.isCutOff(.everything) {
+            delegate?.terminalView(self, didResizeCols: appliedCols, rows: appliedRows)
+        }
         setNeedsDisplay()
     }
 
@@ -100,9 +107,9 @@ extension TakoTerminalView {
         if metalRenderer != nil, effectiveContentScale != metalContentScale {
             rebuildMetalRenderer()
         }
-        if autoFocusKeyboardOnTap {
+        if autoFocusKeyboardOnTap, !isReadOnly {
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.window != nil, !self.isFirstResponder else { return }
+                guard let self, self.window != nil, !self.isReadOnly, !self.isFirstResponder else { return }
                 _ = self.becomeFirstResponder()
             }
         }
@@ -112,12 +119,17 @@ extension TakoTerminalView {
     override public func draw(_ rect: CGRect) {
         guard metalLayer == nil else { return }
         guard let context = UIGraphicsGetCurrentContext() else { return }
-        context.saveGState()
-        context.translateBy(x: 0, y: bounds.height)
-        context.scaleBy(x: 1, y: -1)
-
         let renderFrame = currentRenderFrame()
         let snapshot = renderFrame.snapshot
+        let cell = CGSize(width: renderer.metrics.cellWidth, height: renderer.metrics.cellHeight)
+        // The renderer counts from below, and a fixed grid can be larger than
+        // the view.
+        let size = CGSize(width: max(bounds.width, cell.width * CGFloat(snapshot.cols)),
+                          height: max(bounds.height, cell.height * CGFloat(snapshot.rows)))
+        context.saveGState()
+        context.translateBy(x: gridOrigin.x, y: size.height + gridOrigin.y)
+        context.scaleBy(x: 1, y: -1)
+
         let cells = TerminalFrame(
             packed: renderFrame.packedCells,
             cols: Int(snapshot.cols),
@@ -129,10 +141,10 @@ extension TakoTerminalView {
             && (blinkStateVisible || !theme.cursorBlink)
         renderer.drawWindow(
             in: context,
-            windowSize: bounds.size,
+            windowSize: size,
             layout: TerminalGridLayout(
-                viewSize: bounds.size,
-                cellSize: CGSize(width: renderer.metrics.cellWidth, height: renderer.metrics.cellHeight),
+                viewSize: size,
+                cellSize: cell,
                 padding: TerminalPadding(uniform: 0),
                 balance: false
             ),

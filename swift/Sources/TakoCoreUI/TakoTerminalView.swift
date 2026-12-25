@@ -34,24 +34,83 @@ public class TakoTerminalView: UIView, UIKeyInput {
 
     public var theme: TerminalTheme {
         didSet {
-            renderer = TerminalRenderer(metrics: .init(theme: theme), theme: theme)
+            themeMetrics = .init(theme: theme)
+            renderer = TerminalRenderer(metrics: themeMetrics, theme: theme)
             core.setBaseColors(from: theme)
             core.setDefaultCursorStyle(from: theme)
             core.setGraphemeWidthMethod(from: theme)
             core.setColorScheme(from: theme)
             sendQueuedReplies()
             rebuildMetalRenderer()
+            fitGrid()
             updateBlinkTimer()
             setNeedsLayout()
             setNeedsDisplay()
         }
     }
-    public private(set) var renderer: TerminalRenderer
+    public internal(set) var renderer: TerminalRenderer
+    /// The text as the theme has it, whatever `renderer` makes of it.
+    var themeMetrics: TerminalRenderer.Metrics
     public internal(set) var cols: Int = 80
     public internal(set) var rows: Int = 24
 
     /// Automatically opens the software keyboard when tapped.
     public var autoFocusKeyboardOnTap: Bool = true
+
+    /// Only shows the terminal: nothing that the user does is sent, no query is
+    /// answered, and the keyboard stays away. Selecting and copying work.
+    public var isReadOnly = false {
+        didSet {
+            guard isReadOnly != oldValue else { return }
+            cutOff(.replies)
+            if isReadOnly, isFirstResponder { _ = resignFirstResponder() }
+            rebuildMetalRenderer()
+        }
+    }
+
+    /// Whether the terminal looks as if it had the keyboard, with a filled
+    /// cursor and bright text. Nil follows the keyboard. A host with a text
+    /// field of its own for what is typed sets it to true.
+    public var cursorIsFocused: Bool? {
+        didSet { if cursorIsFocused != oldValue { setNeedsDisplay() } }
+    }
+
+    // MARK: - Keys (TakoTerminalView+Keys.swift)
+
+    /// Modifiers for the next key only, for a row of keys above the software
+    /// keyboard. See `terminalViewDidUseStickyModifiers(_:)`.
+    public var stickyModifiers: TerminalKeyModifiers = []
+    /// Whether Option on a hardware keyboard is the Alt of the terminal.
+    /// Otherwise it types what is printed on the keys, such as `@` on some.
+    public var optionIsAlt = true
+    var heldKey: HeldKey?
+    /// How often the role or the session has changed. A call of the delegate can
+    /// do that, and what follows it is not for the new one.
+    var cutCount = 0
+
+    // MARK: - A grid of another size (TakoTerminalView+Grid.swift)
+
+    /// The size that the terminal has whatever room the view has for it, as when
+    /// watching a session that somebody else types into. The view then shows a
+    /// part of it, which moves with one finger and changes its size with two.
+    /// Nil fits the grid to the view. The host is not told about a size that it
+    /// has set here.
+    public var fixedGrid: TerminalGridSize? {
+        didSet { if fixedGrid != oldValue { applyFixedGrid() } }
+    }
+    /// How a `fixedGrid` is fitted. It becomes `.custom` when the user changes
+    /// the size of the text.
+    public var gridFit: GridFit = .wholeHeight {
+        didSet { if gridFit != oldValue { fitGrid() } }
+    }
+    var gridWindow: GridWindow?
+    /// Where `toggleWholeWidth()` goes back to.
+    var sizeBefore: (fit: GridFit, cell: CGSize)?
+    var pinch: Pinch?
+    var pinchGesture: UIPinchGestureRecognizer?
+    var doubleTapGesture: UITapGestureRecognizer?
+    /// The way of a coasting window in points a second.
+    var glide = CGPoint.zero
 
     // MARK: - Metal State
 
@@ -136,7 +195,7 @@ public class TakoTerminalView: UIView, UIKeyInput {
         set { customInputView = newValue }
     }
 
-    override public var canBecomeFirstResponder: Bool { true }
+    override public var canBecomeFirstResponder: Bool { !isReadOnly }
     public var hasText: Bool { true }
 
     public var autocapitalizationType: UITextAutocapitalizationType = .none
@@ -152,7 +211,8 @@ public class TakoTerminalView: UIView, UIKeyInput {
         self.core = initialCore
         self.parserCoordinator = TerminalParserCoordinator(core: initialCore)
         self.theme = theme
-        self.renderer = TerminalRenderer(metrics: .init(theme: theme), theme: theme)
+        self.themeMetrics = .init(theme: theme)
+        self.renderer = TerminalRenderer(metrics: themeMetrics, theme: theme)
         super.init(frame: frame)
         setupView()
         self.core.setBaseColors(from: theme)
@@ -166,7 +226,8 @@ public class TakoTerminalView: UIView, UIKeyInput {
         self.core = initialCore
         self.parserCoordinator = TerminalParserCoordinator(core: initialCore)
         self.theme = .takoDefault
-        self.renderer = TerminalRenderer(metrics: .init(theme: theme), theme: theme)
+        self.themeMetrics = .init(theme: .takoDefault)
+        self.renderer = TerminalRenderer(metrics: themeMetrics, theme: .takoDefault)
         super.init(coder: coder)
         setupView()
         self.core.setBaseColors(from: theme)
@@ -199,6 +260,7 @@ public class TakoTerminalView: UIView, UIKeyInput {
         kineticDisplayLink = nil
         kineticDeceleration.cancel()
         kineticInitialModes = nil
+        heldKey?.timer.invalidate()
         pendingResizeWorkItem?.cancel()
         parserCoordinator.shutDown()
     }
@@ -234,6 +296,7 @@ public class TakoTerminalView: UIView, UIKeyInput {
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         addGestureRecognizer(longPress)
         self.longPressGesture = longPress
+        setupGridGestures()
 
         NotificationCenter.default.addObserver(
             self,
@@ -258,100 +321,5 @@ public class TakoTerminalView: UIView, UIKeyInput {
         get { plainText(startRow: 0, maxRows: rows) }
         set { super.accessibilityValue = newValue }
     }
-
-    // MARK: - Core Host Operations
-
-    public func feed(data: Data) {
-        parserCoordinator.feedSynchronously(data)
-    }
-
-    public func enqueue(data: Data) {
-        parserCoordinator.enqueue(data)
-    }
-
-    @discardableResult
-    public func importCheckpoint(_ blob: Data) throws -> TerminalCheckpointRestore {
-        try parserCoordinator.importCheckpoint(blob)
-    }
-
-    public func inspectCheckpoint(_ blob: Data) throws -> FfiCheckpointInfo {
-        try core.checkpointInspect(blob: blob)
-    }
-
-    public var checkpointVersion: UInt32 { core.checkpointVersion() }
-
-    public func supportsCheckpointVersion(_ version: UInt32) -> Bool {
-        core.checkpointSupports(version: version)
-    }
-
-    public func exportCheckpoint(maxBytes: UInt64 = 64 * 1024 * 1024) throws -> Data {
-        try core.checkpointExport(flags: 0, maxBytes: maxBytes)
-    }
-
-    public func reset() {
-        cancelKineticScroll()
-        parserCoordinator.feedSynchronously(Data("\u{001B}c".utf8))
-        setNeedsDisplay()
-    }
-
-    public var bufferText: String {
-        core.bufferText()
-    }
-
-    public var scrollPosition: Double {
-        get { core.scrollPosition() }
-        set {
-            cancelKineticScroll()
-            core.setScrollPosition(position: newValue)
-            lastReportedScrollPosition = core.scrollPosition()
-            setNeedsDisplay()
-        }
-    }
-
-    public var viewportOffset: Int {
-        Int(core.viewportOffset())
-    }
-
-    public var scrollbackLength: Int {
-        Int(core.scrollbackLen())
-    }
-
-    public func scrollViewportUp(lines: Int = 1) {
-        core.scrollViewportUp(lines: UInt32(max(lines, 1)))
-        setNeedsDisplay()
-    }
-
-    public func scrollViewportDown(lines: Int = 1) {
-        core.scrollViewportDown(lines: UInt32(max(lines, 1)))
-        setNeedsDisplay()
-    }
-
-    public func scrollViewportToBottom() {
-        cancelKineticScroll()
-        core.scrollViewportBottom()
-        setNeedsDisplay()
-    }
-
-    public func scrollToOffset(_ offset: Int) {
-        cancelKineticScroll()
-        core.scrollViewportBottom()
-        if offset > 0 {
-            core.scrollViewportUp(lines: UInt32(offset))
-        }
-        setNeedsDisplay()
-    }
-
-    public func plainText(startRow: Int = 0, maxRows: Int = 100) -> String {
-        let totalRows = Int(core.rows())
-        let start = max(startRow, 0)
-        guard start < totalRows else { return "" }
-        let maxR = max(maxRows, 1)
-        return core.getPlainText(startRow: UInt32(start), maxRows: UInt32(maxR))
-    }
-
-    public var selectedText: String? {
-        core.selectedText()
-    }
-
 }
 #endif

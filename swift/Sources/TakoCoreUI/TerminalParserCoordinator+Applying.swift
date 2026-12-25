@@ -117,6 +117,11 @@ extension TerminalParserCoordinator {
                     if let event {
                         programStatusHandler?(event)
                     }
+                case .cutOff(let cut):
+                    flushRun()
+                    lock.lock()
+                    cutsUnderWay[cut, default: 1] -= 1
+                    lock.unlock()
                 }
 
                 guard shouldStopAtBoundary(boundary) else { continue }

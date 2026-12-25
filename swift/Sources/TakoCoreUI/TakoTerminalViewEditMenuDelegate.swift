@@ -34,7 +34,9 @@ final class TakoTerminalViewEditMenuDelegate: NSObject, UIEditMenuInteractionDel
         let copyAction = UIAction(title: "Copy") { [weak terminalView] _ in
             terminalView?.copy(nil)
         }
-        return UIMenu(children: [copyAction])
+        let text = terminalView.core.selectedText() ?? ""
+        let actions = terminalView.delegate?.terminalView(terminalView, editMenuFor: text, suggested: [copyAction])
+        return UIMenu(children: actions ?? [copyAction])
     }
 }
 #endif

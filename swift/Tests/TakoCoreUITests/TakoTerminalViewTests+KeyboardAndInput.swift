@@ -91,30 +91,6 @@ extension TakoTerminalViewTests {
         XCTAssertEqual(String(data: delegate.inputDataReceived, encoding: .utf8), "👨‍👩‍👧‍👦")
     }
 
-    func testHardwareInputOrderingAndKeyCommands() {
-        let view = TakoTerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
-        let delegate = MockTerminalViewDelegate()
-        view.delegate = delegate
-
-        let keyCommands = view.keyCommands
-        XCTAssertNotNil(keyCommands)
-        XCTAssertFalse(keyCommands?.isEmpty ?? true)
-
-        let sel = Selector(("handleKeyCommand:"))
-
-        // Test Up Arrow command
-        let upCommand = UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: sel)
-        _ = view.perform(sel, with: upCommand)
-        XCTAssertFalse(delegate.inputDataReceived.isEmpty)
-
-        // Test Ctrl+C command
-        delegate.inputDataReceived = Data()
-        let ctrlCCommand = UIKeyCommand(input: "c", modifierFlags: .control, action: sel)
-        _ = view.perform(sel, with: ctrlCCommand)
-        XCTAssertFalse(delegate.inputDataReceived.isEmpty)
-        XCTAssertEqual(delegate.inputDataReceived, Data([0x03]))
-    }
-
     func testAlternateScreenPromptCtrlCQuickKeyUsesInterruptByte() {
         let view = TakoTerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         let delegate = MockTerminalViewDelegate()
@@ -126,9 +102,7 @@ extension TakoTerminalViewTests {
 
         view.feed(data: Data("prompt> draft text".utf8))
 
-        let sel = Selector(("handleKeyCommand:"))
-        let ctrlCCommand = UIKeyCommand(input: "c", modifierFlags: .control, action: sel)
-        _ = view.perform(sel, with: ctrlCCommand)
+        view.type("c", modifiers: .control)
 
         XCTAssertFalse(delegate.inputDataReceived.isEmpty)
         XCTAssertEqual(delegate.inputDataReceived, Data([0x03]), "Ctrl+C in an alternate-screen prompt must emit 0x03")
@@ -161,9 +135,7 @@ extension TakoTerminalViewTests {
         XCTAssertEqual(view.viewportOffset, 0)
 
         parkInHistory()
-        let selector = Selector(("handleKeyCommand:"))
-        let up = UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: selector)
-        _ = view.perform(selector, with: up)
+        view.press(.up)
         XCTAssertEqual(view.viewportOffset, 0)
 
         parkInHistory()
