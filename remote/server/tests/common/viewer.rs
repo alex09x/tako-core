@@ -123,12 +123,19 @@ fn a_viewer_can_be_left_while_somebody_changes_the_window() {
         session(&f);
         let (mut p, _) = client(&desk, &f, "session view one", "on-the-screen");
         let server = server(&f);
-        for change in 0..60 {
+        width(&mut p, 70);
+        // From here on the viewer does not listen to the server, until its
+        // terminal has the grid.
+        p.output(1, ASK);
+        if !alive {
+            server(libc::SIGKILL);
+        }
+        for change in 0..20 {
             width(&mut p, 60 + change % 2);
-            match change {
-                10 if !alive => server(libc::SIGKILL),
-                20 => p.input(1, &[0x1c]),
-                _ => {}
+            // Early: on a slow machine every size lasts long enough for the
+            // viewer to ask again, and after ten times it ends by itself.
+            if change == 3 {
+                p.input(1, &[0x1c]);
             }
             std::thread::sleep(Duration::from_millis(30));
         }
