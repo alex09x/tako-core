@@ -75,7 +75,7 @@ fn a_lost_connection_resumes_at_the_exact_byte() {
     assert_eq!(c.ended(1).0["reason"], "detached");
 }
 
-/// The appendix of docs/draft-panasenko-terminal-remote-protocol-00.md.
+/// The appendix of docs/draft-alex09x-terminal-remote-protocol-00.md.
 #[test]
 #[ignore = "requires the pinned tako-session binary in TAKO_TEST_SESSION"]
 fn the_example_in_the_draft_is_what_happens() {

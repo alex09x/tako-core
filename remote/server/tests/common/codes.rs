@@ -6,7 +6,7 @@
 // SPDX-License-Identifier: MIT
 
 //! A program decides by the code of a refusal. Each has to mean what the
-//! table in docs/draft-panasenko-terminal-remote-protocol-00.md says.
+//! table in docs/draft-alex09x-terminal-remote-protocol-00.md says.
 use super::peer::*;
 use super::*;
 

@@ -1,7 +1,7 @@
 ---
 title: Terminal Remote Protocol
 abbrev: Terminal Remote Protocol
-docname: draft-panasenko-terminal-remote-protocol-00
+docname: draft-alex09x-terminal-remote-protocol-00
 category: info
 submissiontype: independent
 ipr: trust200902
