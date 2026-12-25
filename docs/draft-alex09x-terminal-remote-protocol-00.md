@@ -12,6 +12,8 @@ v: 3
 author:
   - ins: A. Panasenko
     name: Alexander Panasenko
+    org: Independent
+    country: United States
     email: alex@prod.codes
     uri: https://prod.codes/about/
 
