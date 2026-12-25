@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Whether a session joins characters to grapheme clusters (mode 2027).
+use super::cli::gone;
 use super::peer::*;
 use super::*;
 use std::process::Stdio;
@@ -26,8 +27,13 @@ fn width(f: &Fixture) -> (String, bool) {
     let setting = setting.split_once('.').unwrap().0.to_owned();
     let is = |state| restore.contains(&format!("\x1b[?2027{state}"));
     assert_ne!(is('h'), is('l'), "{restore:?}");
-    p.ok(0, "session.close", json!({"name":"one"}));
+    close(f, &mut p, "one");
     (setting, is('h'))
+}
+
+fn close(f: &Fixture, p: &mut Peer, name: &str) {
+    p.ok(0, "session.close", json!({"name":name}));
+    gone(f, name);
 }
 
 #[test]
@@ -87,7 +93,7 @@ fn a_silent_session_tells_its_width_too() {
         old.ok(1, "session.attach", json!({"name":"one","size":SIZE}));
         old.output(1, mode);
         for name in ["one", "two"] {
-            p.ok(0, "session.close", json!({"name":name}));
+            close(&f, &mut p, name);
         }
     }
 }

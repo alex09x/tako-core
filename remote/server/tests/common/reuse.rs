@@ -5,6 +5,7 @@
 // Project: https://github.com/alex09x/tako-core
 // SPDX-License-Identifier: MIT
 
+use super::cli::gone;
 use super::*;
 
 #[test]
@@ -22,6 +23,7 @@ fn reuse_a_finished_name_but_never_replace_a_live_session_or_file() {
     let pid = |s: &str| serde_json::from_str::<Value>(s).unwrap()["pid"].clone();
     assert_eq!(pid(&info), pid(&original));
     f.ok(&["session", "close", "two"]);
+    gone(&f, "two");
     f.ok(&create);
     let file = f.0.join("run/s/other");
     fs::write(&file, b"keep").unwrap();

@@ -10,7 +10,7 @@
 
 //! Time passes between a look at a session or a server and what the user then
 //! decides. Another one can have taken its place meanwhile.
-use super::cli::client;
+use super::cli::{client, gone};
 use super::peer::Peer;
 use super::stalled::listen;
 use super::*;
@@ -38,6 +38,7 @@ fn a_later_session_with_the_name_is_left_alone() {
     let f = Fixture::new();
     let first = started(&f, "first");
     f.ok(&["session", "close", "one"]);
+    gone(&f, "one");
     // The start is told in whole seconds, but no two have the same pid.
     let second = started(&f, "second");
     assert_ne!(first, second);
@@ -75,6 +76,7 @@ fn the_same_goes_for_a_session_of_an_older_version() {
     let f = Fixture::new();
     let first = started(&f, "first");
     f.ok(&["session", "close", "one"]);
+    gone(&f, "one");
     let second = started(&f, "second");
     older::age(&f, "one");
     let args = ["session", "attach", "one", "--reconnect", "--only", &first];

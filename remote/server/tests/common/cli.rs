@@ -19,6 +19,13 @@ pub fn wait(what: &str, mut ok: impl FnMut() -> bool) {
     }
 }
 
+/// Waits until a session that was closed has ended. Its name is free then. The
+/// socket file stays, but nobody listens on it.
+pub fn gone(f: &Fixture, name: &str) {
+    let socket = f.0.join("run/s").join(name);
+    wait("the name", || UnixStream::connect(&socket).is_err());
+}
+
 /// Runs `tako ARGS` in session "two" and leaves the exit code on its screen.
 fn inside(f: &Fixture, args: &str) {
     let script = format!("{}/tako {args}; echo \"code=$?\"; sleep 60", f.0.display());
@@ -260,10 +267,7 @@ fn a_takeover_ends_the_first_client_and_a_view_types_nothing() {
     assert!(screen(&f, "two").contains("another client took over"));
     drop(two);
     f.ok(&["session", "close", "two"]);
-    // The socket file stays; nobody listening on it is what frees the name.
-    wait("the name", || {
-        UnixStream::connect(f.0.join("run/s/two")).is_err()
-    });
+    gone(&f, "two");
 
     for flag in ["--takeover", "--reconnect", "--resend"] {
         let refused = f.command(&["session", "view", "one", flag]);
@@ -279,9 +283,7 @@ fn a_takeover_ends_the_first_client_and_a_view_types_nothing() {
     wait("leaving the view", || screen(&f, "two").contains("code=0"));
     drop(two);
     f.ok(&["session", "close", "two"]);
-    wait("the name again", || {
-        UnixStream::connect(f.0.join("run/s/two")).is_err()
-    });
+    gone(&f, "two");
 
     // Another width would wrap the lines elsewhere: better no picture.
     let mut one = UnixStream::connect(f.0.join("run/broker.sock")).unwrap();

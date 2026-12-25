@@ -120,11 +120,16 @@ fn a_late_failure_does_not_pass_for_no_effect() {
     let runtime = f.0.join("tako-session");
     for status in [1, 0] {
         fs::remove_file(&runtime).unwrap();
-        fs::write(&runtime, format!("#!/bin/sh\nexit {status}\n")).unwrap();
-        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o755)).unwrap();
+        // Another process writes it. A child that a different test starts right
+        // now would have the file open as well, and Linux runs no program that
+        // is open for writing.
+        let script = format!("printf '#!/bin/sh\\nexit {status}\\n' > $0; chmod 755 $0");
+        let mut shell = Command::new("/bin/sh");
+        let written = shell.args(["-c", &script]).arg(&runtime).status().unwrap();
+        assert!(written.success());
         let params = json!({"name":"one","argv":["/bin/cat"]});
-        let refusal = p.refused(0, "session.create", params);
-        assert_eq!(refusal["effects"], "unknown", "{refusal}");
+        let error = p.call(0, "session.create", params)["error"].take();
+        assert_eq!(error["data"]["effects"], "unknown", "{error}");
     }
 }
 
