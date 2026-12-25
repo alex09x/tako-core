@@ -277,10 +277,10 @@ The server handles the frames of a connection in the order in which they
 arrive. The bytes it sends on one stream arrive in order. There is no order
 between its frames on different streams.
 
-A stream is open from the request that opens it until the server's END,
-which ends neither the connection nor another stream. The server ignores
-INPUT, RESIZE and END on a stream that is not open. The client can have
-sent them before it learned of the end.
+A stream is open from the request that opens it, if this request succeeds,
+until the server's END. This frame ends neither the connection nor another
+stream. The server ignores INPUT, RESIZE and END on a stream that is not
+open, because the client can have sent them before it learned of the end.
 
 ## Flow control {#flow}
 
@@ -738,13 +738,15 @@ offset from the same moment: what the program has printed before the offset
 is reflected in the restore, and the live output begins with the byte at
 the offset.
 
-After a response with `ready: true` the client MUST NOT send INPUT, RESIZE
-or `session.terminal` on the stream before `session.ready`. Otherwise keys
-could be interpreted against a screen the user has not seen. A server that
-receives them ends the stream with the reason `protocol_error`. END is
-allowed at any time after the request. The stream can also end from the
-other side before `session.ready`. After a response without `ready: true`
-there is no such notification, and the client does not wait for one.
+The client MUST NOT send INPUT, RESIZE or `session.terminal` on the stream
+before it has the response and, if this has `ready: true`, before
+`session.ready`. Otherwise keys could be interpreted against a screen the
+user has not seen. A server that has answered `ready: true` and receives
+them before `session.ready` ends the stream with the reason
+`protocol_error`. END is allowed at any time after the request. The stream
+can also end from the other side before `session.ready`. After a response
+without `ready: true` there is no such notification, and the client does
+not wait for one.
 
 If a session cannot do this, because it is too old, the server attaches as
 in the base protocol when the request uses no other extension. The response
@@ -1368,9 +1370,9 @@ The `direction` of a split is `horizontal` if they are side by side and
 between 0 and 1, both excluded. A view has the `id` of its pane and the
 name of the `session`. It may have a `title`, and SHOULD have the `pid` and
 `created` of the session record ({{sessions}}), by which a client can
-notice that the name now stands for another session. Before it types there,
-it attaches with the `sessionId` of a present record. A session appears in
-a layout once at most.
+notice that the name now stands for another session. With `session.id`, it
+attaches with the `sessionId` of a present record before it types there. A
+session appears in a layout once at most.
 
 Every pane of the tree has exactly one entry in `panes`, and no other pane
 has one: its `id`, its rectangle `rect` within the tab, in the form of a

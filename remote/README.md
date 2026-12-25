@@ -44,17 +44,18 @@ tako remote attach HOST NAME --reconnect            # come back after a lost con
 tako remote create HOST NAME --retain 3600,screen -- make test
 ```
 
-`--reconnect` pauses 1, 2, 4, 8 and 16 seconds before its five tries. After a
-short break the screen continues where it stopped, or it is drawn again. After
-three seconds a line below the picture says that the connection is lost. A
-connection that only goes silent, as after a change of the network, counts as lost
-after about 15 seconds. ssh cannot ask for a password in these tries, so a login
-that needs one ends them. Keys that the session's terminal has not taken are
-reported at the end. With `--reconnect --resend` they are typed again, together
-with what you type or begin to paste until that line appears, unless another
-client could type in the meantime. A session or host with an older version comes
-back too, but its whole screen is drawn again, lost keys are not reported, and it
-can take a minute until a silent connection counts as lost.
+`--reconnect` pauses 1, 2, 4, 8 and 16 seconds before its five tries. `view`
+always does this and does not take the flag. `run` never does. After a short break
+the screen continues where it stopped, or it is drawn again. After three seconds a
+line below the picture says that the connection is lost. A connection that only
+goes silent, as after a change of the network, counts as lost after about 15
+seconds. ssh cannot ask for a password in these tries, so a login that needs one
+ends them. Keys that the session's terminal has not taken are reported at the end.
+With `--reconnect --resend` they are typed again, together with what you type or
+begin to paste until that line appears, unless another client could type in the
+meantime. A session or host with an older version comes back too, but its whole
+screen is drawn again, lost keys are not reported, and it can take a minute until
+a silent connection counts as lost.
 
 If the input of `attach` comes from a file or a pipe, the client leaves when the
 session's terminal has taken all of it. It ends with an error as soon as a part of
@@ -166,7 +167,7 @@ or a parameter of an extension only if `enabled` has its name.
 If the answer has `ready: true`, wait for `session.ready` before you send input, a
 size or `session.terminal`. The server ends the stream of a client that is faster.
 If `ready` is false or missing, no such notification comes, and you can type at
-once.
+once. A viewer sends none of the three at any time.
 
 For `session.attach`, name the modes your terminal has in `modes`. The `tako`
 command cannot know what the terminal it runs in has, and sends none. After a
@@ -198,11 +199,13 @@ func sessions(stdout: FileHandle, stdin: FileHandle) throws -> [RemoteSession] {
 ```
 
 Use `attach` or `run` to open one interactive stream. If its answer has
-`ready == true`, send nothing before `.ready` arrives, or the server ends the
-stream. Otherwise you can type at once. Process `receive()` frames until END. An
-END without a byte tells nothing about the exit status. To detach, send `detach()`
-and wait for END. Create a fresh client after a transport failure. Do not replay
-input or retry run.
+`ready == true`, do not call `send`, `resize` or `describe` before `.ready`
+arrives, or the server ends the stream. `detach()` and `ping()` are allowed.
+Otherwise you can type at once. Process `receive()` frames until END. With the
+extensions the notification `.end` comes before it. It has the reason and, if the
+program has ended, the exit status or the signal. An END without a byte tells
+nothing about them. To detach, send `detach()` and wait for END. Create a fresh
+client after a transport failure. Do not replay input or retry run.
 
 `TRPClient(read: stdout, write: stdin, features: TRPClient.features)` asks for the
 extensions.

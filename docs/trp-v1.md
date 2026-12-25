@@ -151,7 +151,7 @@ costs 13 bytes.
 | keys, types and values of a scope together | 1,048,576 bytes |
 | encoded values in one response of `metadata.get` or `metadata.list` | 524,288 bytes |
 | deleted keys of a scope that a watch can still be told about | 256 |
-| metadata of a session that has ended | deleted 7 days after an hourly check has first missed the session |
+| metadata of a session that has ended | deleted by an hourly check once the session has been missing for 7 days |
 | layout | 786,432 bytes, 64 windows, 256 tabs and 1024 panes. At least 50 splits fit one inside the other |
 
 ## Agent signals
@@ -182,11 +182,12 @@ terminal stream. The local client chooses the destination pane.
 ```
 
 The latest status and progress survive detach as session labels. Text and
-notifications are transient. Everybody attached gets the notification, viewers
-included. A true `queued` means the server enqueued the event for at least one of
-them. It does not prove delivery. Read `session.info` to reconcile. For an
-approval or question, open the session and respond in the agent's own UI.
-There is no permission grant, prompt forwarding or file transfer method.
+notifications are transient. The server tries to pass the notification to
+everybody attached, viewers included. A true `queued` means that it has enqueued
+the event for at least one of them. It does not prove delivery. Read
+`session.info` to reconcile. For an approval or question, open the session and
+respond in the agent's own UI. There is no permission grant, prompt forwarding
+or file transfer method.
 
 ## Compatibility and tests
 
