@@ -32,10 +32,10 @@ extension TakoTerminalViewTests {
 
         pan(view, by: CGPoint(x: 0, y: hidden + 3.5 * height))
         XCTAssertEqual(view.gridOrigin.y, 0)
-        XCTAssertEqual(view.viewportOffset, 3)
+        XCTAssertEqual(view.presentedScrollRows, 3.5, accuracy: 0.001)
         // Back the same way: first the history, then the rest of the screen.
         pan(view, by: CGPoint(x: 0, y: -2 * height))
-        XCTAssertEqual(view.viewportOffset, 1)
+        XCTAssertEqual(view.presentedScrollRows, 1.5, accuracy: 0.001)
         XCTAssertEqual(view.gridOrigin.y, 0)
         pan(view, by: CGPoint(x: 0, y: -3 * height))
         XCTAssertEqual(view.viewportOffset, 0)
@@ -138,7 +138,7 @@ extension TakoTerminalViewTests {
         view.pinch = .init(start: view.renderer.metrics.cellWidth, place: .zero, point: .zero)
         view.pinchText(by: 1.5, isLast: true)
         view.endPinch()
-        view.moveWindow(by: CGPoint(x: 0, y: view.gridOrigin.y), at: .zero)
+        view.move(by: CGPoint(x: 0, y: view.gridOrigin.y), at: .zero)
         return (view, delegate)
     }
 
@@ -176,7 +176,7 @@ extension TakoTerminalViewTests {
         let (view, _) = zoomedIn(history: 100)
         let height = view.renderer.metrics.cellHeight
         func offset() throws -> CGFloat { try XCTUnwrap(view.gridWindow).offset.y / height }
-        func move(_ cells: CGFloat) { view.moveWindow(by: CGPoint(x: 0, y: cells * height), at: .zero) }
+        func move(_ cells: CGFloat) { view.move(by: CGPoint(x: 0, y: cells * height), at: .zero) }
         XCTAssertEqual(try offset(), 0)
         XCTAssertEqual(view.viewportOffset, 0)
         move(-1)
@@ -188,8 +188,9 @@ extension TakoTerminalViewTests {
         XCTAssertEqual(try offset(), 1, accuracy: 0.001)
         // Up again and over the edge by less than a line, and back.
         move(-1.6)
-        XCTAssertEqual(view.viewportOffset, 0)
+        XCTAssertEqual(view.presentedScrollRows, 0.6, accuracy: 0.001)
         move(0.6)
+        XCTAssertEqual(view.presentedScrollRows, 0)
         XCTAssertEqual(try offset(), 0, accuracy: 0.001)
         move(0.5)
         XCTAssertEqual(try offset(), 0.5, accuracy: 0.001)

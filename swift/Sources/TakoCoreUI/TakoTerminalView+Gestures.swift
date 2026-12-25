@@ -28,34 +28,25 @@ extension TakoTerminalView {
     }
 
     @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
-        guard !isSelecting else { return }
-        if fixedGrid != nil { return panWindow(gesture) }
-        let translation = gesture.translation(in: self)
-        let cellH = renderer.metrics.cellHeight
-        let cellW = renderer.metrics.cellWidth
-        guard cellH > 0, cellW > 0 else { return }
-
+        guard !isSelecting, renderer.metrics.cellHeight > 0, renderer.metrics.cellWidth > 0 else { return }
+        let point = gesture.location(in: self)
         switch gesture.state {
         case .began:
             cancelKineticScroll()
             panAccumulatedY = 0
+            setMoving(true)
         case .changed:
-            panAccumulatedY += translation.y
+            let way = gesture.translation(in: self)
             gesture.setTranslation(.zero, in: self)
-
-            let lines = Int(abs(panAccumulatedY) / cellH)
-            if lines >= 1 {
-                scroll(lines: lines, direction: panAccumulatedY > 0 ? .up : .down, at: gesture.location(in: self))
-                panAccumulatedY = panAccumulatedY.truncatingRemainder(dividingBy: cellH)
-            }
+            move(by: CGPoint(x: -way.x, y: -way.y), at: point)
         case .ended:
-            let velocityY = gesture.velocity(in: self).y
-            let point = gesture.location(in: self)
             panAccumulatedY = 0
-            startKineticScroll(initialVelocityY: Double(velocityY), location: point)
-        case .cancelled, .failed:
-            panAccumulatedY = 0
-            cancelKineticScroll()
+            let velocity = gesture.velocity(in: self)
+            if fixedGrid == nil {
+                startKineticScroll(initialVelocityY: Double(velocity.y), location: point)
+            } else {
+                startGlide(velocity, at: point)
+            }
         default:
             panAccumulatedY = 0
             cancelKineticScroll()
@@ -81,37 +72,26 @@ extension TakoTerminalView {
             direction: direction,
             modes: scrollModes,
             touchCol: col,
-            touchRow: row,
+            touchRow: min(row, rows - 1),
             core: core
         ))
     }
 
-    private func panWindow(_ gesture: UIPanGestureRecognizer) {
-        let point = gesture.location(in: self)
-        switch gesture.state {
-        case .began:
-            cancelKineticScroll()
-            panAccumulatedY = 0
-        case .changed:
-            let way = gesture.translation(in: self)
-            gesture.setTranslation(.zero, in: self)
-            moveWindow(by: CGPoint(x: -way.x, y: -way.y), at: point)
-        case .ended:
-            let velocity = gesture.velocity(in: self)
-            guard hypot(velocity.x, velocity.y) >= TerminalKineticDeceleration.defaultMinimumVelocity else { return }
-            kineticTouchLocation = point
-            kineticInitialModes = core.modes()
-            glide = CGPoint(x: -velocity.x, y: -velocity.y)
-            kineticDisplayLink?.isPaused = false
-        default:
-            cancelKineticScroll()
+    private func startGlide(_ velocity: CGPoint, at point: CGPoint) {
+        guard hypot(velocity.x, velocity.y) >= TerminalKineticDeceleration.defaultMinimumVelocity else {
+            return cancelKineticScroll()
         }
+        kineticTouchLocation = point
+        kineticInitialModes = core.modes()
+        glide = CGPoint(x: -velocity.x, y: -velocity.y)
+        setMoving(true)
+        kineticDisplayLink?.isPaused = false
     }
 
     /// One step of a window that coasts after the finger has left.
     func stepGlide(deltaTime: TimeInterval) {
         guard !isSelecting, kineticMayGoOn else { return cancelKineticScroll() }
-        moveWindow(by: CGPoint(x: glide.x * deltaTime, y: glide.y * deltaTime), at: kineticTouchLocation)
+        move(by: CGPoint(x: glide.x * deltaTime, y: glide.y * deltaTime), at: kineticTouchLocation)
         let decay = pow(TerminalKineticDeceleration.defaultDecelerationRate, deltaTime * 1000)
         glide = CGPoint(x: glide.x * decay, y: glide.y * decay)
         if hypot(glide.x, glide.y) < TerminalKineticDeceleration.defaultStopVelocity { cancelKineticScroll() }
@@ -156,6 +136,7 @@ extension TakoTerminalView {
         proxy.owner = self
         let link = CADisplayLink(target: proxy, selector: #selector(KineticDisplayLinkProxy.tick(_:)))
         link.isPaused = true
+        link.preferredFrameRateRange = Self.movingFrameRate
         link.add(to: .main, forMode: .common)
         kineticDisplayLink = link
     }
@@ -184,6 +165,7 @@ extension TakoTerminalView {
         kineticDeceleration = TerminalKineticDeceleration(initialVelocity: initialVelocityY)
 
         if kineticDeceleration.isDecelerating {
+            setMoving(true)
             kineticDisplayLink?.isPaused = false
         }
     }
@@ -201,7 +183,7 @@ extension TakoTerminalView {
     }
 
     /// There is nothing more above or below. A window can still coast sideways.
-    private func stopVertically() {
+    func stopVertically() {
         guard glide.x != 0 else { return cancelKineticScroll() }
         glide.y = 0
     }
@@ -211,6 +193,7 @@ extension TakoTerminalView {
         kineticDeceleration.cancel()
         kineticDisplayLink?.isPaused = true
         kineticInitialModes = nil
+        setMoving(false)
     }
 
     @objc func handleAppDidEnterBackground() {
@@ -261,14 +244,20 @@ extension TakoTerminalView {
             return false
         }
 
-        guard let (lines, direction) = kineticDeceleration.step(deltaTime: deltaTime, cellHeight: Double(cellH)) else {
-            if !kineticDeceleration.isDecelerating {
-                cancelKineticScroll()
+        let progressed: Bool
+        if scrollsProgram {
+            guard let (lines, direction) = kineticDeceleration.step(
+                deltaTime: deltaTime, cellHeight: Double(cellH)
+            ) else {
+                if !kineticDeceleration.isDecelerating { cancelKineticScroll() }
+                return false
             }
-            return false
+            progressed = scroll(lines: lines, direction: direction, at: kineticTouchLocation)
+        } else {
+            let before = presentedScrollRows
+            move(by: CGPoint(x: 0, y: -kineticDeceleration.advance(deltaTime: deltaTime)), at: kineticTouchLocation)
+            progressed = presentedScrollRows != before
         }
-
-        let progressed = scroll(lines: lines, direction: direction, at: kineticTouchLocation)
         if !kineticDeceleration.isDecelerating {
             cancelKineticScroll()
         }

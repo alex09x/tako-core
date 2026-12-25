@@ -1578,6 +1578,7 @@ public protocol TakoCoreProtocol: AnyObject, Sendable {
 
     /**
      * `render_frame`, plus up to `rows_below` rows from beneath the viewport.
+     * The selection goes on into them.
      */
     func renderFrameOverscan(rowsBelow: UInt32)  -> FfiRenderFrameOverscan
 
@@ -2531,6 +2532,7 @@ open func renderFrameDelta(sinceVersion: UInt64) -> FfiRenderFrameDelta  {
 
     /**
      * `render_frame`, plus up to `rows_below` rows from beneath the viewport.
+     * The selection goes on into them.
      */
 open func renderFrameOverscan(rowsBelow: UInt32) -> FfiRenderFrameOverscan  {
     return try!  FfiConverterTypeFfiRenderFrameOverscan_lift(try! rustCall() {
@@ -10438,7 +10440,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_tako_core_checksum_method_takocore_render_frame_delta() != 44200) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tako_core_checksum_method_takocore_render_frame_overscan() != 24484) {
+    if (uniffi_tako_core_checksum_method_takocore_render_frame_overscan() != 37310) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tako_core_checksum_method_takocore_scroll_position() != 55535) {

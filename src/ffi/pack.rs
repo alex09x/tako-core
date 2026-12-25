@@ -34,16 +34,7 @@ pub(crate) fn snapshot_from_terminal(terminal: &mut Terminal) -> FfiSnapshot {
         alternate_screen: terminal.active_screen() == ScreenBuffer::Alternate,
         alternate_scroll: m.alternate_scroll,
     };
-    let selection_mode = terminal.selection_mode().into();
-    let selection = terminal
-        .selection_range()
-        .map(|((sr, sc), (er, ec))| FfiSelectionRange {
-            start_row: sr as u32,
-            start_col: sc as u32,
-            end_row: er as u32,
-            end_col: ec as u32,
-            mode: selection_mode,
-        });
+    let selection = selection_from_terminal(terminal, 0);
     let graphics_placements = terminal
         .viewport_graphics_placements()
         .into_iter()
@@ -80,6 +71,22 @@ pub(crate) fn snapshot_from_terminal(terminal: &mut Terminal) -> FfiSnapshot {
         selection,
         graphics_placements,
     }
+}
+
+/// The selection in a picture with `below` rows from beneath the viewport.
+pub(crate) fn selection_from_terminal(
+    terminal: &Terminal,
+    below: usize,
+) -> Option<FfiSelectionRange> {
+    terminal.selection_range_with_rows_below(below).map(
+        |((start_row, start_col), (end_row, end_col))| FfiSelectionRange {
+            start_row: start_row as u32,
+            start_col: start_col as u32,
+            end_row: end_row as u32,
+            end_col: end_col as u32,
+            mode: terminal.selection_mode().into(),
+        },
+    )
 }
 
 pub(crate) fn viewport_packed_from_terminal(terminal: &Terminal) -> (Vec<u8>, Vec<FfiGrapheme>) {

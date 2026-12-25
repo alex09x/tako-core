@@ -109,6 +109,17 @@ final class SubCellScrollTests: XCTestCase {
         XCTAssertEqual(acc.presentedRows, carried)
     }
 
+    /// A place says the same as the way to it, and is never a row behind.
+    func testAPlaceIsTheNextWholeRowAndWhatIsTooMuch() {
+        var acc = SubCellScrollAccumulator()
+        for (rows, offset, part) in [(0.0, 0, 0.0), (0.25, 1, -0.75), (1, 1, 0), (7.5, 8, -0.5), (8, 8, 0)] {
+            XCTAssertEqual(acc.present(rows: CGFloat(rows)), offset)
+            XCTAssertEqual(acc.presentedRows, CGFloat(part), accuracy: 1e-12)
+            XCTAssertLessThanOrEqual(acc.presentedRows, 0)
+            XCTAssertGreaterThan(acc.presentedRows, -1)
+        }
+    }
+
     /// A new gesture starts from nothing.
     func testGestureStartDropsThePreviousTail() {
         var acc = SubCellScrollAccumulator()

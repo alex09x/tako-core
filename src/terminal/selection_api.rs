@@ -150,6 +150,14 @@ impl Terminal {
     /// The viewport-relative `(start, end)` bounds of the current selection for rendering highlight,
     /// or `None` if no selection exists or if the selection does not overlap the visible viewport.
     pub fn selection_range(&self) -> Option<((usize, usize), (usize, usize))> {
+        self.selection_range_with_rows_below(0)
+    }
+
+    /// The same for a picture that also shows rows from below the viewport.
+    pub(crate) fn selection_range_with_rows_below(
+        &self,
+        below: usize,
+    ) -> Option<((usize, usize), (usize, usize))> {
         let (mode, (start_abs_row, start_col), (end_abs_row, end_col)) =
             self.current_selection_retained_bounds()?;
         let grid = self.active_grid();
@@ -157,7 +165,7 @@ impl Terminal {
         let scrollback_len = grid.scrollback_len();
 
         let vp_top_abs = scrollback_len.saturating_sub(self.viewport_offset);
-        let vp_bottom_abs = vp_top_abs + rows.saturating_sub(1);
+        let vp_bottom_abs = vp_top_abs + rows.saturating_sub(1) + below;
 
         match mode {
             SelectionMode::Linear => {

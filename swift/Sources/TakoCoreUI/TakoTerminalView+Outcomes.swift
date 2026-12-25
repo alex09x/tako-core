@@ -99,7 +99,8 @@ extension TakoTerminalView {
 
         cols = restore.cols
         rows = restore.rows
-        lastReportedScrollPosition = core.scrollPosition()
+        subCellScroll.clear()
+        lastReportedScrollPosition = scrollPosition
         // After the size: the host hears of the zoom and can choose another grid.
         if fixedGrid != nil { fixedGrid = TerminalGridSize(cols: restore.cols, rows: restore.rows) }
         TakoLog.resize.info("checkpoint restored \(restore.cols)×\(restore.rows)")
@@ -213,7 +214,7 @@ extension TakoTerminalView {
     }
 
     func notifyScrollPositionIfChanged() {
-        let position = core.scrollPosition()
+        let position = scrollPosition
         guard abs(position - lastReportedScrollPosition) > 0.0001 else { return }
         lastReportedScrollPosition = position
         delegate?.terminalView(self, didScrollTo: position)

@@ -180,10 +180,13 @@ extension TakoTerminalView {
             fill: TakoTerminalView.marginFill(theme.windowPaddingColor)
         )
         let origin = gridOrigin
+        let frame = currentRenderFrame()
+        metalRenderer.clipBottom = historyClip.map { Int(($0 * CGFloat(scale)).rounded()) }
         let stats = metalRenderer.render(
-            frame: currentRenderFrame(),
+            frame: frame,
             in: metalLayer,
-            verticalPixelOffset: Float(origin.y) * scale,
+            overscanRows: frameOverscanRows,
+            verticalPixelOffset: Float(origin.y + historyShift) * scale,
             horizontalPixelOffset: Float(origin.x) * scale
         )
         lastFrameStatistics = stats
@@ -207,11 +210,6 @@ extension TakoTerminalView {
     private func clearPresentationRetry() {
         unpresentedFrameCount = 0
         presentationRetryPending = false
-    }
-
-    func currentRenderFrame() -> FfiRenderFrame {
-        frameFetchCount += 1
-        return core.renderFrame()
     }
 
     final class DisplayLinkProxy: NSObject {

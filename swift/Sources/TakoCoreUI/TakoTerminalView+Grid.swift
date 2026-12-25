@@ -107,6 +107,7 @@ extension TakoTerminalView {
     /// reset, has happened when this returns.
     private func resize(cols: Int, rows: Int) {
         (self.cols, self.rows) = (cols, rows)
+        subCellScroll.clear()
         parserCoordinator.resize(cols: cols, rows: rows)
     }
 
@@ -157,12 +158,15 @@ extension TakoTerminalView {
 
     // MARK: - Places
 
-    /// The row and the column below a point, or the nearest ones.
+    /// The row and the column below a point, or the nearest ones. In the history a
+    /// row can be one that is drawn below the grid.
     func cell(at point: CGPoint) -> (row: Int, col: Int) {
-        let offset = gridWindow?.offset ?? .zero
+        let offset = gridWindow?.offset ?? .zero, shift = historyShift
+        let y = min(point.y, (historyClip ?? bounds.height) - 1)
         let col = Int((point.x + offset.x) / renderer.metrics.cellWidth)
-        let row = Int((point.y + offset.y) / renderer.metrics.cellHeight)
-        return (min(max(row, 0), rows - 1), min(max(col, 0), cols - 1))
+        let row = Int((y + offset.y - shift) / renderer.metrics.cellHeight)
+        let last = viewportOffset > 0 ? rows + 1 : rows - 1
+        return (min(max(row, 0), last), min(max(col, 0), cols - 1))
     }
 
     /// Where the grid is drawn, in whole pixels.
@@ -174,44 +178,46 @@ extension TakoTerminalView {
 
     // MARK: - One finger
 
-    /// Moves the window. What is left at its upper and lower edge scrolls
-    /// through the history. The history is behind the upper edge, so on the way
-    /// down it comes first.
-    func moveWindow(by way: CGPoint, at point: CGPoint) {
+    /// Moves the terminal under the finger. A window goes first; what is left at its
+    /// upper and lower edge scrolls the history or the program. The history is
+    /// behind the upper edge, so on the way down it comes first.
+    /// `way` is the way of the view over the lines, positive to newer ones.
+    func move(by way: CGPoint, at point: CGPoint) {
+        let isProgram = scrollsProgram
         var way = way
-        if way.y > 0, viewportOffset > 0 || panAccumulatedY < 0, !scrollsProgram {
-            way.y = scrollHistory(by: way.y, at: point)
-        }
+        if way.y > 0, !isProgram { way.y = -moveHistory(by: -way.y) }
         // Not before: the host has heard of the history and can have changed it.
-        guard var window = gridWindow else { return }
-        let rest = window.move(by: way)
-        if window != gridWindow {
-            gridWindow = window
-            setNeedsDisplay()
+        var rest = way
+        if var window = gridWindow {
+            rest = window.move(by: way)
+            if window != gridWindow {
+                gridWindow = window
+                setNeedsDisplay()
+            }
         }
-        if rest.y != 0, scrollHistory(by: rest.y, at: point) > 0 { glide.y = 0 }
+        if isProgram {
+            scrollProgram(by: rest.y, at: point)
+        } else {
+            if rest.y < 0 { rest.y = -moveHistory(by: -rest.y) }
+            if rest.y != 0 { stopVertically() }
+        }
         if rest.x != 0 { glide.x = 0 }
     }
 
-    private var scrollsProgram: Bool {
+    /// Whether scrolling is for the program, or for nobody, and not for the history.
+    var scrollsProgram: Bool {
         let modes = scrollModes
         return modes.alternateScreen || modes.mouseTracking != .off
     }
 
-    /// Scrolls whole lines, and keeps what is less than one for the next time.
-    /// Returns the way that is left behind the live screen.
-    private func scrollHistory(by way: CGFloat, at point: CGPoint) -> CGFloat {
+    /// A program knows whole lines. What is less than one waits for the next time.
+    private func scrollProgram(by way: CGFloat, at point: CGPoint) {
         panAccumulatedY += way
         let height = renderer.metrics.cellHeight
-        var lines = Int(panAccumulatedY / height)
-        if lines > 0, !scrollsProgram { lines = min(lines, viewportOffset) }
-        if lines != 0 {
-            panAccumulatedY -= CGFloat(lines) * height
-            scroll(lines: abs(lines), direction: lines > 0 ? .down : .up, at: point)
-        }
-        guard panAccumulatedY > 0, viewportOffset == 0, !scrollsProgram else { return 0 }
-        defer { panAccumulatedY = 0 }
-        return panAccumulatedY
+        let lines = Int(panAccumulatedY / height)
+        guard lines != 0 else { return }
+        panAccumulatedY -= CGFloat(lines) * height
+        scroll(lines: abs(lines), direction: lines > 0 ? .down : .up, at: point)
     }
 }
 

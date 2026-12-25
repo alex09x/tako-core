@@ -59,12 +59,19 @@ extension TakoTerminalView {
         core.bufferText()
     }
 
+    /// From 0 at the oldest line to 1 at the live screen, by pixels while a finger
+    /// moves the history. Setting it goes to a whole row, `presentedScrollRows`
+    /// does not.
     public var scrollPosition: Double {
-        get { core.scrollPosition() }
+        get {
+            let rows = presentedScrollRows, length = scrollbackLength
+            return length == 0 ? 1 : 1 - Double(rows) / Double(length)
+        }
         set {
             cancelKineticScroll()
+            subCellScroll.clear()
             core.setScrollPosition(position: newValue)
-            lastReportedScrollPosition = core.scrollPosition()
+            lastReportedScrollPosition = scrollPosition
             setNeedsDisplay()
         }
     }
@@ -78,11 +85,13 @@ extension TakoTerminalView {
     }
 
     public func scrollViewportUp(lines: Int = 1) {
+        subCellScroll.clear()
         core.scrollViewportUp(lines: UInt32(max(lines, 1)))
         setNeedsDisplay()
     }
 
     public func scrollViewportDown(lines: Int = 1) {
+        subCellScroll.clear()
         core.scrollViewportDown(lines: UInt32(max(lines, 1)))
         setNeedsDisplay()
     }
@@ -95,6 +104,7 @@ extension TakoTerminalView {
 
     public func scrollToOffset(_ offset: Int) {
         cancelKineticScroll()
+        subCellScroll.clear()
         core.scrollViewportBottom()
         if offset > 0 {
             core.scrollViewportUp(lines: UInt32(offset))

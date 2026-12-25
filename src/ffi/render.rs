@@ -10,8 +10,8 @@
 
 use super::core::{TakoCore, lock_recover};
 use super::pack::{
-    collapse_row_ranges, packed_rows_from_terminal, snapshot_from_terminal,
-    viewport_packed_from_terminal,
+    collapse_row_ranges, packed_rows_from_terminal, selection_from_terminal,
+    snapshot_from_terminal, viewport_packed_from_terminal,
 };
 use super::render_types::{
     FfiRenderFrame, FfiRenderFrameDelta, FfiRenderFrameOverscan, FfiResyncReason, FfiSnapshot,
@@ -129,11 +129,13 @@ impl TakoCore {
     }
 
     /// `render_frame`, plus up to `rows_below` rows from beneath the viewport.
+    /// The selection goes on into them.
     pub fn render_frame_overscan(&self, rows_below: u32) -> FfiRenderFrameOverscan {
         let mut terminal = lock_recover(&self.inner);
         let epoch = terminal.epoch;
-        let snapshot = snapshot_from_terminal(&mut terminal);
+        let mut snapshot = snapshot_from_terminal(&mut terminal);
         let overscan_rows = rows_below.min(MAX_OVERSCAN_ROWS);
+        snapshot.selection = selection_from_terminal(&terminal, overscan_rows as usize);
         let rows = terminal.active_grid().rows() as u32;
         let indices: Vec<u32> = (0..rows.saturating_add(overscan_rows)).collect();
         let (packed_cells, graphemes) = packed_rows_from_terminal(&terminal, &indices);

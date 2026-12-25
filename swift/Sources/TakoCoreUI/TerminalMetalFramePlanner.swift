@@ -243,14 +243,14 @@ public final class TerminalMetalFramePlanner {
         selectedColumnsByRow = [:]
         if let selection = snapshot.selection,
            palette.selectionForeground != nil || palette.selectionInvertsColors {
-            for span in Self.selectionSpans(for: selection, cols: cols, rows: rows) {
+            for span in Self.selectionSpans(for: selection, cols: cols, rows: rows + overscanRows) {
                 selectedColumnsByRow[span.row] = span.firstColumn...span.lastColumn
             }
         }
         planCellPasses(cells, snapshot: snapshot, into: &stats)
         planMargins(cells, snapshot: snapshot, rows: rows)
         if let selection = snapshot.selection, !palette.selectionInvertsColors {
-            planSelection(selection, cols: cols, rows: rows)
+            planSelection(selection, cols: cols, rows: rows + overscanRows)
         }
         planImages(
             snapshot.graphicsPlacements,

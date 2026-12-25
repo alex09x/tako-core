@@ -73,6 +73,7 @@ extension TakoTerminalView {
         guard let target = pendingGridSize else { return }
         pendingGridSize = nil
         guard target.cols != cols || target.rows != rows else { return }
+        subCellScroll.clear()
 
         TakoLog.resize.info("resize \(cols)×\(rows) → \(target.cols)×\(target.rows)")
         cols = target.cols
@@ -121,19 +122,21 @@ extension TakoTerminalView {
         guard let context = UIGraphicsGetCurrentContext() else { return }
         let renderFrame = currentRenderFrame()
         let snapshot = renderFrame.snapshot
+        let rows = Int(snapshot.rows) + frameOverscanRows
         let cell = CGSize(width: renderer.metrics.cellWidth, height: renderer.metrics.cellHeight)
-        // The renderer counts from below, and a fixed grid can be larger than
-        // the view.
+        // The renderer counts from below, and a fixed grid or the history can be
+        // larger than the view.
         let size = CGSize(width: max(bounds.width, cell.width * CGFloat(snapshot.cols)),
-                          height: max(bounds.height, cell.height * CGFloat(snapshot.rows)))
+                          height: max(bounds.height, cell.height * CGFloat(rows)))
         context.saveGState()
-        context.translateBy(x: gridOrigin.x, y: size.height + gridOrigin.y)
+        if let clip = historyClip { context.clip(to: CGRect(x: 0, y: 0, width: bounds.width, height: clip)) }
+        context.translateBy(x: gridOrigin.x, y: size.height + gridOrigin.y + historyShift)
         context.scaleBy(x: 1, y: -1)
 
         let cells = TerminalFrame(
             packed: renderFrame.packedCells,
             cols: Int(snapshot.cols),
-            rows: Int(snapshot.rows)
+            rows: rows
         )
 
         let cursorVisible = snapshot.cursorVisible
@@ -151,7 +154,7 @@ extension TakoTerminalView {
             paddingColor: theme.windowPaddingColor,
             alternateScreen: snapshot.modes.alternateScreen,
             cols: Int(snapshot.cols),
-            rows: Int(snapshot.rows),
+            rows: rows,
             rowProvider: { cells.row($0) },
             graphemes: renderFrame.graphemes,
             cursorRow: Int(snapshot.cursorRow),

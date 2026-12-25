@@ -11,7 +11,7 @@
 use crate::ffi::core::TakoCore;
 use crate::ffi::pack::collapse_row_ranges;
 use crate::ffi::render_types::{FfiRenderFrameOverscan, FfiRowRange};
-use crate::ffi::types::{MAX_OVERSCAN_ROWS, PACKED_CELL_SIZE};
+use crate::ffi::types::{FfiSelectionMode, MAX_OVERSCAN_ROWS, PACKED_CELL_SIZE};
 
 #[test]
 fn test_collapse_row_ranges_merges_runs_only() {
@@ -114,6 +114,32 @@ fn test_overscan_viewport_prefix_matches_render_frame_exactly() {
         over.snapshot.viewport_offset,
         plain.snapshot.viewport_offset
     );
+}
+
+#[test]
+fn test_a_selection_goes_on_into_the_overscan_rows() {
+    let core = TakoCore::new(20, 5);
+    for i in 0..20 {
+        core.feed(format!("L{i}\r\n").into_bytes());
+    }
+    core.scroll_viewport_up(4);
+    let rows_of = |below| {
+        let selection = core.render_frame_overscan(below).snapshot.selection;
+        selection.map(|s| (s.start_row, s.end_row, s.end_col))
+    };
+
+    // The first row below the viewport is a place for a finger as well.
+    core.start_selection(3, 0, FfiSelectionMode::Linear);
+    core.extend_selection(5, 1);
+    assert_eq!(core.render_frame().snapshot.selection.unwrap().end_row, 4);
+    assert_eq!(rows_of(0), Some((3, 4, 19)));
+    assert_eq!(rows_of(1), Some((3, 5, 1)));
+    assert_eq!(rows_of(2), Some((3, 5, 1)));
+    // One that is only there has nothing to show in the viewport.
+    core.start_selection(6, 2, FfiSelectionMode::Linear);
+    core.extend_selection(6, 4);
+    assert_eq!(rows_of(1), None);
+    assert_eq!(rows_of(2), Some((6, 6, 4)));
 }
 
 #[test]

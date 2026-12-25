@@ -53,6 +53,15 @@ public struct SubCellScrollAccumulator: Equatable, Sendable {
         return Int(deltaY.rounded())
     }
 
+    /// Present a place in the scrollback, in rows above the live screen.
+    ///
+    /// - Returns: the viewport offset that goes with it.
+    public mutating func present(rows: CGFloat) -> Int {
+        let whole = rows.rounded(.up)
+        presentedRows = rows - whole
+        return Int(whole)
+    }
+
     /// Present an exact boundary instead of a fraction past one.
     ///
     /// Called with what the viewport offset actually became. Past a clamp --

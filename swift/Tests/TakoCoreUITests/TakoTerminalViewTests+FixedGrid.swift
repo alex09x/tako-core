@@ -136,7 +136,7 @@ extension TakoTerminalViewTests {
     }
 
     /// The pixels of the next picture, and how many are in a row.
-    private func picture(of view: TakoTerminalView) throws -> (pixels: [UInt8], width: Int) {
+    func picture(of view: TakoTerminalView) throws -> (pixels: [UInt8], width: Int) {
         let layer = try XCTUnwrap(view.metalLayer), renderer = try XCTUnwrap(view.metalRenderer)
         layer.framebufferOnly = false
         var taken: [UInt8] = []

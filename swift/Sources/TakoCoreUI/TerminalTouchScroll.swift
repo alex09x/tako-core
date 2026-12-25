@@ -188,22 +188,7 @@ public struct TerminalKineticDeceleration: Sendable, Equatable {
         cellHeight: Double
     ) -> (lines: Int, direction: TerminalPanDirection)? {
         guard isDecelerating, cellHeight > 0, deltaTime > 0 else { return nil }
-
-        let decay = pow(decelerationRate, deltaTime * 1000.0)
-        let alphaCoeff = 1000.0 * log(decelerationRate)
-
-        // Exact integral: deltaY = v * (decay - 1) / alpha
-        let deltaY = (abs(alphaCoeff) > 1e-9)
-            ? velocity * (decay - 1.0) / alphaCoeff
-            : velocity * deltaTime
-
-        velocity *= decay
-        accumulatedPoints += deltaY
-
-        if abs(velocity) < stopVelocity {
-            isDecelerating = false
-            velocity = 0
-        }
+        accumulatedPoints += advance(deltaTime: deltaTime)
 
         let lines = Int(abs(accumulatedPoints) / cellHeight)
         if lines >= 1 {
@@ -216,6 +201,27 @@ public struct TerminalKineticDeceleration: Sendable, Equatable {
             }
             return nil
         }
+    }
+
+    /// The way of `deltaTime` seconds in points, positive toward older lines, for
+    /// a picture that can show a part of a line.
+    public mutating func advance(deltaTime: TimeInterval) -> Double {
+        guard isDecelerating, deltaTime > 0 else { return 0 }
+
+        let decay = pow(decelerationRate, deltaTime * 1000.0)
+        let alphaCoeff = 1000.0 * log(decelerationRate)
+
+        // Exact integral: deltaY = v * (decay - 1) / alpha
+        let deltaY = (abs(alphaCoeff) > 1e-9)
+            ? velocity * (decay - 1.0) / alphaCoeff
+            : velocity * deltaTime
+
+        velocity *= decay
+        if abs(velocity) < stopVelocity {
+            isDecelerating = false
+            velocity = 0
+        }
+        return deltaY
     }
 
     /// Cancels active deceleration and resets velocity and accumulators.

@@ -154,7 +154,11 @@ public class TakoTerminalView: UIView, UIKeyInput {
     var panGesture: UIPanGestureRecognizer?
     var longPressGesture: UILongPressGestureRecognizer?
     var tapGesture: UITapGestureRecognizer?
+    /// What is less than a line of a movement in a program.
     var panAccumulatedY: CGFloat = 0
+    /// The part of a row of a place in the history (TakoTerminalView+History.swift).
+    var subCellScroll = SubCellScrollAccumulator()
+    var frameOverscanRows = 0
 
     public static var allowOffscreenKineticStepForTesting: Bool = false
     var kineticDeceleration = TerminalKineticDeceleration()
