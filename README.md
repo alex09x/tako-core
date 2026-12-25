@@ -68,7 +68,7 @@ SSH authenticates the connection and carries the [Terminal Remote Protocol](docs
 
 TRP uses a 12-byte header, JSON-RPC for control and binary frames for input, output and resize. The sender batches output per stream up to 32 KiB with a 500 µs target. The first output after idle and replies to input bypass the batching delay. The [local PTY protocol](docs/session-protocol.md) is at version 4 and still serves clients and daemons of version 3.
 
-Client authors can start with the [specification](docs/draft-panasenko-terminal-remote-protocol-00.md), the [Rust and Swift examples](remote/README.md) and the [wire test vectors](remote/tests/trp-v1-vectors.json). The specification is an Internet-Draft that has not been submitted yet. What this implementation adds to it, its limits and the differences between versions are in [docs/trp-v1.md](docs/trp-v1.md). The Swift package exports `TakoRemote`. Rust clients depend on `tako-client`.
+Client authors can start with the [specification](docs/draft-panasenko-terminal-remote-protocol-00.md), the [Rust and Swift examples](remote/README.md) and the [wire test vectors](remote/tests/trp-v1-vectors.json). The specification is an Internet-Draft that has not been submitted yet. What our server adds to it, and its limits, are in the [guide to Tako Remote](remote/README.md). The Swift package exports `TakoRemote`. Rust clients depend on `tako-client`.
 
 ## Use the engine
 

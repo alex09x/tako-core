@@ -12,7 +12,7 @@ public enum TRPNotification: Equatable, Sendable {
     /// The restored screen or the missed output is complete; live output
     /// starts at this offset. Input is allowed from here on.
     case ready(offset: UInt64)
-    /// The program has taken the input up to this offset.
+    /// The terminal of the session has taken the input up to this offset.
     case accepted(offset: UInt64)
     /// A viewer starts over: reset the terminal and give it this size.
     case restore(rows: Int, columns: Int)

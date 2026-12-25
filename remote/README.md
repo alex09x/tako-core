@@ -1,12 +1,12 @@
 # Tako Remote
 
-This directory in tako-core has the server and the client libraries of the
+This directory in tako-core has a server and client libraries for the
 [Terminal Remote Protocol](../docs/draft-panasenko-terminal-remote-protocol-00.md),
-TRP 1 for short, with [wire examples](tests/trp-v1-vectors.json) and
-[service templates](services/). [docs/trp-v1.md](../docs/trp-v1.md) tells what this
-implementation adds to the protocol, and its limits. The existing
-[tako-session](../tako-session/) process owns each PTY. Its private protocol is
-separate from TRP.
+TRP 1 for short. Write a client or a server of your own from that specification
+and check its framing with the [test vectors](tests/trp-v1-vectors.json). This
+page is about ours. There are [service templates](services/) for a host. The
+existing [tako-session](../tako-session/) process owns each PTY. Its private
+protocol is separate from TRP.
 
 ## Install the host tools
 
@@ -34,6 +34,22 @@ has them. Because of them a server that is linked against glibc 2.39 or later
 demands 2.39, although it can do without.
 `python3 ../scripts/older-glibc.py target/release/tako-server` takes this demand
 out and prints the version that the program still needs.
+
+## On the host
+
+SSH runs `exec "$HOME/.local/bin/tako" server connect` without a PTY. The command
+passes frames between its standard input and output and a Unix socket, and starts
+the server if none is running. Diagnostics go to standard error. A login banner on
+standard output breaks the framing.
+
+The socket is `broker.sock` in `/tmp/tako-remote-UID`, a directory that only the
+account can open. The sockets of the sessions are in its directory `s`.
+`TAKO_SERVER_DIR` names another directory, with an absolute path of at most 52
+bytes. The layout and the metadata are kept in `~/.tako-layout`, or in
+`TAKO_SERVER_DIR` if it is set.
+
+Whoever can open the socket can run commands as the account, read its terminals
+and close its sessions. Do not offer it on a network.
 
 ## Watching, taking over and returning
 
@@ -109,23 +125,32 @@ store secrets.
 ## Shared layouts
 
 The [specification](../docs/draft-panasenko-terminal-remote-protocol-00.md)
-describes the document in its section "Shared layout", and
-[docs/trp-v1.md](../docs/trp-v1.md#shared-layout-optional-feature-layoutv1) the
-members that Tako adds. Run `tako --json server layout get` or
-`tako --json remote layout HOST get`.
-Pipe the document into `tako --json server layout set BASE` using the revision
-from the previous read. Rust exposes `Client::layout` and `Client::set_layout`.
-The Swift client accepts a Codable document via `layout(as:)` and
-`setLayout(_:base:)`.
+describes the document in its section "Shared layout". Run
+`tako --json server layout get` or `tako --json remote layout HOST get`. Pipe the
+document into `tako --json server layout set BASE` using the revision from the
+previous read. Rust exposes `Client::layout` and `Client::set_layout`. The Swift
+client accepts a Codable document via `layout(as:)` and `setLayout(_:base:)`.
+
+Tako stores some members of its own, and the server keeps them: `collapsed` and
+`sidebar` in the document, `collapsed` in a workspace, and `collapsed`,
+`fullscreen` and `zoomed` in a tab. `zoomed` has the `path` to what fills the tab,
+an array of `{"left":{}}` and `{"right":{}}`. The order of `panes` is the order of
+the minimized panes in the shelf. Tako restores the layout of a remote host only
+if the panes have UUIDs as ids and the views have `pid` and `created`.
 
 ## Ending a confirmed set of sessions
 
 Read `session.list` and show the host and sessions before asking for confirmation.
 Use `Client::close_all` in Rust or `closeAll(confirmed:)` in Swift with the
 confirmed list. The CLI accepts the saved JSON output from
-`tako --json remote list HOST` on stdin for `tako remote close-all HOST --confirmed`.
-Only servers advertising `session.closeAll` support this operation. If it fails,
-check the live sessions again. Some may have already ended.
+`tako --json remote list HOST` on stdin for
+`tako remote close-all HOST --confirmed`. Only servers advertising
+`session.closeAll` support this operation.
+
+The list has to have every live session with its process ID and start time. If one
+is missing, gone or another by now, the server closes nothing. A later failure can
+leave a part of them closed. Then read the list again and ask again. Do not close
+by name instead.
 
 ## Rust
 
@@ -184,7 +209,7 @@ For a standalone local build, point SwiftPM at `tako-core/remote`.
 The library uses Foundation and has no AppKit dependency.
 A caller can use `RemoteCLI` with the installed app CLI or run TRP directly
 over connected handles. The example assumes the caller started SSH with
-the [fixed bridge command](../docs/trp-v1.md#getting-a-connection) and owns the
+the [fixed bridge command](#on-the-host) and owns the
 subprocess.
 Use a background thread, serialize calls and close the handles on cancellation.
 
@@ -201,11 +226,11 @@ func sessions(stdout: FileHandle, stdin: FileHandle) throws -> [RemoteSession] {
 Use `attach` or `run` to open one interactive stream. If its answer has
 `ready == true`, do not call `send`, `resize` or `describe` before `.ready`
 arrives, or the server ends the stream. `detach()` and `ping()` are allowed.
-Otherwise you can type at once. Process `receive()` frames until END. With the
-extensions the notification `.end` comes before it. It has the reason and, if the
-program has ended, the exit status or the signal. An END without a byte tells
-nothing about them. To detach, send `detach()` and wait for END. Create a fresh
-client after a transport failure. Do not replay input or retry run.
+Otherwise you can type at once. Process `receive()` frames until END. On a stream
+with `ready == true` the notification `.end` comes before it. It has the reason
+and, if the program has ended, the exit status or the signal. An END without a
+byte tells nothing about them. To detach, send `detach()` and wait for END. Create
+a fresh client after a transport failure. Do not replay input or retry run.
 
 `TRPClient(read: stdout, write: stdin, features: TRPClient.features)` asks for the
 extensions.
@@ -221,6 +246,100 @@ nil when nothing has come, and call `ping()` in between, also while output arriv
 `RemoteAttachOptions.modes` says what the client's terminal can do. The
 server then refuses a program that needs more with `unsupported_modes`.
 A terminal built on TakoCore passes `RemoteAttachOptions.allModes`.
+
+## Agent signals
+
+An agent or a script in a session can report what it is doing. The method
+`session.signal` takes the `name` of the session and one of these:
+
+- `status`: `working`, `idle`, `done`, `error`, `needs_approval` or
+  `waiting_for_input`;
+- `progress`: a string from `"0"` to `"100"`, or `indeterminate`, `pause`, `clear`
+  or `error`;
+- `notify`: true, together with a `text`;
+- `event`, which sets both labels at once.
+
+| Event | Status | Progress |
+| --- | --- | --- |
+| `user_prompt_submit`, `pre_invocation`, `question_answered` | working | indeterminate |
+| `permission_request` | needs_approval | pause |
+| `question` | waiting_for_input | pause |
+| `stop` | done | clear |
+| `error` | error | clear |
+| `interrupt`, `session_end` | idle | clear |
+
+A `text` has up to 512 bytes of UTF-8 and no control characters. The session keeps
+the last status and progress as labels. Texts are not kept. The server tries to
+pass each signal to everybody attached, viewers included, as a notification on
+their stream:
+
+```json
+{"jsonrpc":"2.0","method":"session.signal","params":{"status":"needs_approval","progress":"pause","text":"Approval requested"}}
+```
+
+The result `{"queued":true}` says that the signal is on its way to at least one
+client. It does not prove delivery. A signal grants nothing: the user answers an
+approval or a question in the agent's own UI.
+
+## What this server adds to the protocol
+
+Four names in `features` are not in the specification. They are older than its
+rule for names. A client does not offer them in `hello`, and they do not appear in
+`enabled`. Use what a name stands for only if the server lists it.
+
+| Name | What it stands for |
+| --- | --- |
+| `attach.identity` | `session.attach` takes `"identity":{"pid":123,"created":1797211381}` from a session record and refuses a session that has another process ID or start time. This is for sessions without a `sessionId`. A server without the feature ignores the parameter |
+| `session.signal` | the method and the notification of [agent signals](#agent-signals), and the object `signal` with the last `status` and `progress` in session records and in the result of an attach |
+| `agent.event` | the parameter `event` of `session.signal` |
+| `session.closeAll` | the method `session.closeAll` with `sessions`, an array of `{name,pid,created}`. The result is `{"closed":N}` once all of them are gone |
+
+`server.stop` is not in the list. It takes no parameters and needs a connection
+without open streams. The result `{"stopping":true}` comes when another server can
+be started. All clients are disconnected, and the sessions keep running.
+
+The result of `hello` also has the `pid` of the server and the boolean `runtime`,
+which tells whether the server has found a `tako-session` to start. The runtimes
+of version 0.3 and older count connections that only ask for something in
+`clients`, so one answer above zero does not prove that a session is in use.
+
+## Limits
+
+| What | Limit |
+| --- | --- |
+| open streams on a connection | 32 |
+| watches on a connection | 16 |
+| an OUTPUT frame that the server sends | at most 32,768 bytes, collected for about 0.5 ms |
+| a write to a client that takes nothing | 15 seconds, then the connection closes. A connection without traffic stays open |
+| unsent output of a stream, beyond its restore | 4 MiB, then a writer holds the program up and a viewer starts over |
+| output kept for a resume | at most the last 262,144 bytes |
+| input of a writer that the terminal has not taken (`inputWindow`) | 262,144 bytes |
+| one read or write of a session that does not answer | 5 seconds, then the request fails with `unavailable`, and `session.list` leaves the session out |
+| wait for a writer that is just leaving | up to 0.5 seconds |
+| `text` of `session.snapshot` | 174,762 bytes of UTF-8 |
+| `retain.seconds` | 1 to 604,800 |
+| metadata value | 65,536 bytes |
+| entries of a metadata scope | 256 |
+| keys, types and values of a scope together | 1,048,576 bytes |
+| encoded values in one response of `metadata.get` or `metadata.list` | 524,288 bytes |
+| deleted keys of a scope that a watch can still be told about | 256 |
+| metadata of a session that has ended | deleted by an hourly check once the session has been missing for 7 days |
+| layout | 786,432 bytes, 64 windows, 256 tabs and 1024 panes. At least 50 splits fit one inside the other |
+
+## Hosts with version 0.4.0
+
+The released 0.4.0 differs from the specification in these points. They are
+corrected on main.
+
+- An invalid session name is `unknown_method`, except in `session.create`. More
+  than 32 streams are `invalid_request`, and the next stream can be refused for a
+  moment after an END. A wrong layout, a session that does not answer, a relative
+  `cwd` and a JSON frame that holds no JSON are `failed`.
+- `session.create`, `session.run`, `session.closeAll` and `layout.set` can report
+  the `effects` `"none"` although they have changed something before they failed.
+  Look at the state before you repeat them.
+- The padding of base64 counts as part of a value in the size of a metadata scope.
+- The Swift library needs the boolean `runtime` in the result of `hello`.
 
 ## Focused checks
 
