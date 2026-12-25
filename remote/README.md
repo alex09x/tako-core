@@ -289,19 +289,21 @@ rule for names. A client does not offer them in `hello`, and they do not appear 
 
 | Name | What it stands for |
 | --- | --- |
-| `attach.identity` | `session.attach` takes `"identity":{"pid":123,"created":1797211381}` from a session record and refuses a session that has another process ID or start time. This is for sessions without a `sessionId`. A server without the feature ignores the parameter |
+| `attach.identity` | `session.attach` takes `"identity":{"pid":123,"created":1797211381}` from a session record and refuses a session that has another process ID or start time. This is the best there is for sessions without a `sessionId`, and no exact identity. A server without the feature ignores the parameter |
 | `session.signal` | the method and the notification of [agent signals](#agent-signals), and the object `signal` with the last `status` and `progress` in session records and in the result of an attach |
 | `agent.event` | the parameter `event` of `session.signal` |
-| `session.closeAll` | the method `session.closeAll` with `sessions`, an array of `{name,pid,created}`. The result is `{"closed":N}` once all of them are gone |
+| `session.closeAll` | the method `session.closeAll` with `sessions`, a nonempty array of `{name,pid,created}`. The result is `{"closed":N}` once all of them are gone |
 
-`server.stop` is not in the list. It takes no parameters and needs a connection
-without open streams. The result `{"stopping":true}` comes when another server can
-be started. All clients are disconnected, and the sessions keep running.
+`server.stop` is not in the list. Call it without parameters on stream 0 of a
+fresh connection: it needs one without open streams. The result
+`{"stopping":true}` comes when another server can be started. All clients are
+disconnected, and the sessions keep running.
 
 The result of `hello` also has the `pid` of the server and the boolean `runtime`,
-which tells whether the server has found a `tako-session` to start. The runtimes
-of version 0.3 and older count connections that only ask for something in
-`clients`, so one answer above zero does not prove that a session is in use.
+which tells whether the server has found a `tako-session` to start. In `clients`,
+sessions that tako-core 0.3 or older has started also count connections that only
+ask for something. One answer above zero does not prove that such a session is in
+use.
 
 ## Limits
 
@@ -339,6 +341,8 @@ corrected on main.
   the `effects` `"none"` although they have changed something before they failed.
   Look at the state before you repeat them.
 - The padding of base64 counts as part of a value in the size of a metadata scope.
+- The Rust client does not check whether the `inputOffset` of a response is
+  possible. The servers of tako-core always send a right one.
 - The Swift library needs the boolean `runtime` in the result of `hello`.
 
 ## Focused checks

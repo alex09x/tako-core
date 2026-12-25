@@ -1610,7 +1610,10 @@ against real pseudo-terminals.
 Version 0.4.0, the first with the extensions, differs from this text in a
 few points. Some errors have a more general code than {{codes}} says. A
 change that fails late can report the `effects` `"none"`, so a client of
-that version looks at the state after every failed change. Its Swift
+that version looks at the state after every failed change. The size of a
+metadata scope includes the padding of base64, and the place of a stream
+can become free a moment after its END. The Rust client does not check
+whether the `inputOffset` of a response is possible ({{input}}). The Swift
 library needs the boolean member `runtime` in the result of `hello`.
 
 The Tako terminal emulator runs its local and remote terminals on this
