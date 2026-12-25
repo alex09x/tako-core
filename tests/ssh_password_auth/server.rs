@@ -287,17 +287,17 @@ impl ServerHandler for TestSshHandler {
 
     async fn pty_request(
         &mut self,
-        _channel: ChannelId,
+        channel: ChannelId,
         _term: &str,
         cols: u32,
         rows: u32,
         _pw: u32,
         _ph: u32,
         _modes: &[(russh::Pty, u32)],
-        _session: &mut Session,
+        session: &mut Session,
     ) -> Result<(), Self::Error> {
         *self.pty_size.lock().unwrap() = Some((cols, rows));
-        Ok(())
+        session.channel_success(channel)
     }
 
     /// A shell that says one thing, which is all a transport test needs from
@@ -308,6 +308,7 @@ impl ServerHandler for TestSshHandler {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         self.served.store(true, Ordering::SeqCst);
+        session.channel_success(channel)?;
         let greeting: bytes::Bytes = format!("{GREETING}\r\n").into_bytes().into();
         session.data(channel, greeting)?;
         Ok(())

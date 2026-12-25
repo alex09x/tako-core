@@ -13,6 +13,8 @@
 #[cfg(feature = "ssh")]
 mod algorithms;
 #[cfg(feature = "ssh")]
+mod channels;
+#[cfg(feature = "ssh")]
 mod host_and_auth;
 #[cfg(feature = "ssh")]
 mod server;

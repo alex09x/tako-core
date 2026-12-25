@@ -27,13 +27,22 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod carrier;
+mod channels;
 mod connection;
+mod keys;
+mod login;
 mod shell;
 
+pub use channels::{
+    SshChannel, SshChannelEnd, SshChannelEvents, SshConnection, SshConnectionEvents, SshEnd,
+    SshHost, SshUnreachable,
+};
 use connection::{Command, run};
+pub use keys::{SshKey, SshKeyError, ssh_new_key, ssh_read_key};
 
 /// How to prove who we are.
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Clone, PartialEq, uniffi::Enum)]
 pub enum SshAuth {
     /// A password, as typed.
     Password { password: String },
@@ -43,6 +52,16 @@ pub enum SshAuth {
         pem: String,
         passphrase: Option<String>,
     },
+}
+
+/// Names what there is. The secrets do not belong into a log.
+impl std::fmt::Debug for SshAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Password { .. } => "Password(..)",
+            Self::PrivateKey { .. } => "PrivateKey(..)",
+        })
+    }
 }
 
 /// One question a server asked during keyboard-interactive authentication.

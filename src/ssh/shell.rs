@@ -19,7 +19,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::timeout;
 
 use super::SshEvents;
-use super::connection::{Command, Handler};
+use super::connection::Command;
+use super::login::Handler;
 
 /// How long a host that leaves waits for the server to take what it typed
 /// before.

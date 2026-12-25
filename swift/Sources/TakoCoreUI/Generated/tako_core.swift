@@ -656,6 +656,425 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
+ * A shell or a command on the server. Dropping it is the same as `close`.
+ */
+public protocol SshChannelProtocol: AnyObject, Sendable {
+
+    /**
+     * Ends the channel, also while the login is still going on. As long as the
+     * server has not been told to start the command or the shell, it never
+     * will be. Shortly after that it can run without an `on_open`. From an
+     * open channel the server has up to a second to take the input that was
+     * sent before, and what still runs there loses its terminal or its pipes.
+     */
+    func close()
+
+    /**
+     * There is no more input: the command reads its end. Output still comes.
+     */
+    func finish()
+
+    /**
+     * Tells a shell the size of its terminal, in order with the input.
+     */
+    func resize(cols: UInt32, rows: UInt32)
+
+    /**
+     * Sends input. It waits for the channel to open, and is dropped once the
+     * channel has ended.
+     */
+    func send(data: Data)
+
+}
+/**
+ * A shell or a command on the server. Dropping it is the same as `close`.
+ */
+open class SshChannel: SshChannelProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_tako_core_fn_clone_sshchannel(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_tako_core_fn_free_sshchannel(handle, $0) }
+    }
+
+
+
+
+    /**
+     * Ends the channel, also while the login is still going on. As long as the
+     * server has not been told to start the command or the shell, it never
+     * will be. Shortly after that it can run without an `on_open`. From an
+     * open channel the server has up to a second to take the input that was
+     * sent before, and what still runs there loses its terminal or its pipes.
+     */
+open func close()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_sshchannel_close(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * There is no more input: the command reads its end. Output still comes.
+     */
+open func finish()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_sshchannel_finish(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Tells a shell the size of its terminal, in order with the input.
+     */
+open func resize(cols: UInt32, rows: UInt32)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_sshchannel_resize(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(cols),
+        FfiConverterUInt32.lower(rows),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Sends input. It waits for the channel to open, and is dropped once the
+     * channel has ended.
+     */
+open func send(data: Data)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_sshchannel_send(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(data),uniffiCallStatus
+    )
+}
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSshChannel: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SshChannel
+
+    public static func lift(_ handle: UInt64) throws -> SshChannel {
+        return SshChannel(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SshChannel) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SshChannel {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SshChannel, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshChannel_lift(_ handle: UInt64) throws -> SshChannel {
+    return try FfiConverterTypeSshChannel.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshChannel_lower(_ value: SshChannel) -> UInt64 {
+    return FfiConverterTypeSshChannel.lower(value)
+}
+
+
+
+
+
+
+/**
+ * One login to a host, and any number of channels.
+ *
+ * It owns a thread with a runtime of its own, like `SshSession`. Dropping it
+ * ends the connection.
+ */
+public protocol SshConnectionProtocol: AnyObject, Sendable {
+
+    /**
+     * See `SshSession::answer_keyboard_interactive`.
+     */
+    func answerKeyboardInteractive(challengeId: UInt64, responses: [String])
+
+    /**
+     * Refuses the challenge. The connection ends.
+     */
+    func cancelKeyboardInteractive(challengeId: UInt64)
+
+    /**
+     * Ends the connection and all of its channels, whatever they are doing.
+     * Close a channel first if its input has to arrive.
+     */
+    func disconnect()
+
+    /**
+     * Runs `command` in the user's shell on the server, without a terminal:
+     * its input and output are not changed on the way. A command that is
+     * opened before `on_ready` waits for it.
+     */
+    func run(command: String, events: SshChannelEvents)  -> SshChannel
+
+    /**
+     * Opens a login shell on a terminal of this size. `term` is the value of
+     * `TERM`.
+     */
+    func shell(term: String, cols: UInt32, rows: UInt32, events: SshChannelEvents)  -> SshChannel
+
+}
+/**
+ * One login to a host, and any number of channels.
+ *
+ * It owns a thread with a runtime of its own, like `SshSession`. Dropping it
+ * ends the connection.
+ */
+open class SshConnection: SshConnectionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_tako_core_fn_clone_sshconnection(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_tako_core_fn_free_sshconnection(handle, $0) }
+    }
+
+
+    /**
+     * Begins to connect and returns at once.
+     */
+public static func `open`(host: SshHost, events: SshConnectionEvents) -> SshConnection  {
+    return try!  FfiConverterTypeSshConnection_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_constructor_sshconnection_open(
+        FfiConverterTypeSshHost_lower(host),
+        FfiConverterCallbackInterfaceSshConnectionEvents_lower(events),uniffiCallStatus
+    )
+})
+}
+
+
+
+    /**
+     * See `SshSession::answer_keyboard_interactive`.
+     */
+open func answerKeyboardInteractive(challengeId: UInt64, responses: [String])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_sshconnection_answer_keyboard_interactive(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(challengeId),
+        FfiConverterSequenceString.lower(responses),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Refuses the challenge. The connection ends.
+     */
+open func cancelKeyboardInteractive(challengeId: UInt64)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_sshconnection_cancel_keyboard_interactive(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(challengeId),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Ends the connection and all of its channels, whatever they are doing.
+     * Close a channel first if its input has to arrive.
+     */
+open func disconnect()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_sshconnection_disconnect(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Runs `command` in the user's shell on the server, without a terminal:
+     * its input and output are not changed on the way. A command that is
+     * opened before `on_ready` waits for it.
+     */
+open func run(command: String, events: SshChannelEvents) -> SshChannel  {
+    return try!  FfiConverterTypeSshChannel_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_sshconnection_run(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(command),
+        FfiConverterCallbackInterfaceSshChannelEvents_lower(events),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Opens a login shell on a terminal of this size. `term` is the value of
+     * `TERM`.
+     */
+open func shell(term: String, cols: UInt32, rows: UInt32, events: SshChannelEvents) -> SshChannel  {
+    return try!  FfiConverterTypeSshChannel_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_sshconnection_shell(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(term),
+        FfiConverterUInt32.lower(cols),
+        FfiConverterUInt32.lower(rows),
+        FfiConverterCallbackInterfaceSshChannelEvents_lower(events),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSshConnection: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SshConnection
+
+    public static func lift(_ handle: UInt64) throws -> SshConnection {
+        return SshConnection(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SshConnection) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SshConnection {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SshConnection, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshConnection_lift(_ handle: UInt64) throws -> SshConnection {
+    return try FfiConverterTypeSshConnection.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshConnection_lower(_ value: SshConnection) -> UInt64 {
+    return FfiConverterTypeSshConnection.lower(value)
+}
+
+
+
+
+
+
+/**
  * One SSH connection carrying one interactive shell.
  *
  * The connection owns a thread with its own single-threaded runtime. The
@@ -5401,6 +5820,188 @@ public func FfiConverterTypeSshConfig_lower(_ value: SshConfig) -> RustBuffer {
 
 
 /**
+ * Where to connect, and as whom.
+ */
+public struct SshHost: Equatable, Hashable {
+    public var host: String
+    public var port: UInt16
+    public var username: String
+    public var auth: SshAuth
+    /**
+     * Seconds until the server has to have shown its key. 0 leaves this to
+     * the system, which can wait for more than a minute.
+     */
+    public var timeout: UInt32
+    /**
+     * After so many seconds without a word from the server it is asked for a
+     * sign of life. The connection is lost when the third such request stays
+     * without an answer. 0 never asks.
+     */
+    public var keepalive: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(host: String, port: UInt16, username: String, auth: SshAuth,
+        /**
+         * Seconds until the server has to have shown its key. 0 leaves this to
+         * the system, which can wait for more than a minute.
+         */timeout: UInt32,
+        /**
+         * After so many seconds without a word from the server it is asked for a
+         * sign of life. The connection is lost when the third such request stays
+         * without an answer. 0 never asks.
+         */keepalive: UInt32) {
+        self.host = host
+        self.port = port
+        self.username = username
+        self.auth = auth
+        self.timeout = timeout
+        self.keepalive = keepalive
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SshHost: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSshHost: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SshHost {
+        return
+            try SshHost(
+                host: FfiConverterString.read(from: &buf),
+                port: FfiConverterUInt16.read(from: &buf),
+                username: FfiConverterString.read(from: &buf),
+                auth: FfiConverterTypeSshAuth.read(from: &buf),
+                timeout: FfiConverterUInt32.read(from: &buf),
+                keepalive: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SshHost, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.host, into: &buf)
+        FfiConverterUInt16.write(value.port, into: &buf)
+        FfiConverterString.write(value.username, into: &buf)
+        FfiConverterTypeSshAuth.write(value.auth, into: &buf)
+        FfiConverterUInt32.write(value.timeout, into: &buf)
+        FfiConverterUInt32.write(value.keepalive, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshHost_lift(_ buf: RustBuffer) throws -> SshHost {
+    return try FfiConverterTypeSshHost.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshHost_lower(_ value: SshHost) -> RustBuffer {
+    return FfiConverterTypeSshHost.lower(value)
+}
+
+
+/**
+ * A private key and what a server gets to see of it.
+ */
+public struct SshKey: Equatable, Hashable {
+    /**
+     * The private key without a passphrase, as `SshAuth::PrivateKey` takes it.
+     * Keep it where the system keeps secrets.
+     */
+    public var pem: String
+    /**
+     * The line for `~/.ssh/authorized_keys` on the server.
+     */
+    public var publicLine: String
+    /**
+     * The name of the algorithm, such as `ssh-ed25519`.
+     */
+    public var algorithm: String
+    /**
+     * The `SHA256:...` form of `ssh-keygen -l`.
+     */
+    public var fingerprint: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The private key without a passphrase, as `SshAuth::PrivateKey` takes it.
+         * Keep it where the system keeps secrets.
+         */pem: String,
+        /**
+         * The line for `~/.ssh/authorized_keys` on the server.
+         */publicLine: String,
+        /**
+         * The name of the algorithm, such as `ssh-ed25519`.
+         */algorithm: String,
+        /**
+         * The `SHA256:...` form of `ssh-keygen -l`.
+         */fingerprint: String) {
+        self.pem = pem
+        self.publicLine = publicLine
+        self.algorithm = algorithm
+        self.fingerprint = fingerprint
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SshKey: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSshKey: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SshKey {
+        return
+            try SshKey(
+                pem: FfiConverterString.read(from: &buf),
+                publicLine: FfiConverterString.read(from: &buf),
+                algorithm: FfiConverterString.read(from: &buf),
+                fingerprint: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SshKey, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.pem, into: &buf)
+        FfiConverterString.write(value.publicLine, into: &buf)
+        FfiConverterString.write(value.algorithm, into: &buf)
+        FfiConverterString.write(value.fingerprint, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshKey_lift(_ buf: RustBuffer) throws -> SshKey {
+    return try FfiConverterTypeSshKey.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshKey_lower(_ value: SshKey) -> RustBuffer {
+    return FfiConverterTypeSshKey.lower(value)
+}
+
+
+/**
  * One question a server asked during keyboard-interactive authentication.
  *
  * `echo` is the server's own instruction about the answer: false for a
@@ -7341,6 +7942,437 @@ public func FfiConverterTypeSshAuth_lower(_ value: SshAuth) -> RustBuffer {
 
 
 
+/**
+ * How a channel ended.
+ */
+
+public enum SshChannelEnd: Equatable, Hashable {
+
+    /**
+     * The program ended with this status. 127 is what a shell reports for a
+     * command that does not exist.
+     */
+    case exited(status: UInt32
+    )
+    /**
+     * A signal ended the program, for example `KILL`.
+     */
+    case signaled(name: String
+    )
+    /**
+     * The server gave no channel, no terminal, or did not run the command.
+     */
+    case refused(detail: String
+    )
+    /**
+     * `close` was called, or the server ended the channel without a word
+     * about the program.
+     */
+    case closed
+    /**
+     * The connection is gone, or there was none. The program may run on.
+     */
+    case lost
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SshChannelEnd: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSshChannelEnd: FfiConverterRustBuffer {
+    typealias SwiftType = SshChannelEnd
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SshChannelEnd {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .exited(status: try FfiConverterUInt32.read(from: &buf)
+        )
+
+        case 2: return .signaled(name: try FfiConverterString.read(from: &buf)
+        )
+
+        case 3: return .refused(detail: try FfiConverterString.read(from: &buf)
+        )
+
+        case 4: return .closed
+
+        case 5: return .lost
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SshChannelEnd, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .exited(status):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt32.write(status, into: &buf)
+
+
+        case let .signaled(name):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(name, into: &buf)
+
+
+        case let .refused(detail):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(detail, into: &buf)
+
+
+        case .closed:
+            writeInt(&buf, Int32(4))
+
+
+        case .lost:
+            writeInt(&buf, Int32(5))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshChannelEnd_lift(_ buf: RustBuffer) throws -> SshChannelEnd {
+    return try FfiConverterTypeSshChannelEnd.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshChannelEnd_lower(_ value: SshChannelEnd) -> RustBuffer {
+    return FfiConverterTypeSshChannelEnd.lower(value)
+}
+
+
+
+/**
+ * How a connection ended.
+ */
+
+public enum SshEnd: Equatable, Hashable {
+
+    /**
+     * `disconnect` was called.
+     */
+    case closed
+    case unreachable(why: SshUnreachable, detail: String
+    )
+    /**
+     * `on_host_key` said no.
+     */
+    case hostKeyRefused
+    /**
+     * The server accepts neither the key nor the password. `methods` are the
+     * names of what it would still try, such as `password`.
+     */
+    case rejected(methods: [String]
+    )
+    /**
+     * The private key cannot be read. If it is `encrypted`, it needs a
+     * passphrase, or another one.
+     */
+    case badKey(encrypted: Bool, detail: String
+    )
+    /**
+     * A question of the server was refused, or got the wrong number of
+     * answers.
+     */
+    case canceled
+    /**
+     * The connection broke, or the server ended it. `detail` can be empty.
+     */
+    case lost(detail: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SshEnd: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSshEnd: FfiConverterRustBuffer {
+    typealias SwiftType = SshEnd
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SshEnd {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .closed
+
+        case 2: return .unreachable(why: try FfiConverterTypeSshUnreachable.read(from: &buf), detail: try FfiConverterString.read(from: &buf)
+        )
+
+        case 3: return .hostKeyRefused
+
+        case 4: return .rejected(methods: try FfiConverterSequenceString.read(from: &buf)
+        )
+
+        case 5: return .badKey(encrypted: try FfiConverterBool.read(from: &buf), detail: try FfiConverterString.read(from: &buf)
+        )
+
+        case 6: return .canceled
+
+        case 7: return .lost(detail: try FfiConverterString.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SshEnd, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .closed:
+            writeInt(&buf, Int32(1))
+
+
+        case let .unreachable(why,detail):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeSshUnreachable.write(why, into: &buf)
+            FfiConverterString.write(detail, into: &buf)
+
+
+        case .hostKeyRefused:
+            writeInt(&buf, Int32(3))
+
+
+        case let .rejected(methods):
+            writeInt(&buf, Int32(4))
+            FfiConverterSequenceString.write(methods, into: &buf)
+
+
+        case let .badKey(encrypted,detail):
+            writeInt(&buf, Int32(5))
+            FfiConverterBool.write(encrypted, into: &buf)
+            FfiConverterString.write(detail, into: &buf)
+
+
+        case .canceled:
+            writeInt(&buf, Int32(6))
+
+
+        case let .lost(detail):
+            writeInt(&buf, Int32(7))
+            FfiConverterString.write(detail, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshEnd_lift(_ buf: RustBuffer) throws -> SshEnd {
+    return try FfiConverterTypeSshEnd.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshEnd_lower(_ value: SshEnd) -> RustBuffer {
+    return FfiConverterTypeSshEnd.lower(value)
+}
+
+
+
+/**
+ * Why a private key cannot be used.
+ */
+public
+enum SshKeyError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+
+
+    /**
+     * It needs a passphrase, or another one than this.
+     */
+    case Encrypted
+    case Unreadable(detail: String
+    )
+
+
+
+
+
+
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+
+}
+
+#if compiler(>=6)
+extension SshKeyError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSshKeyError: FfiConverterRustBuffer {
+    typealias SwiftType = SshKeyError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SshKeyError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+
+
+
+        case 1: return .Encrypted
+        case 2: return .Unreadable(
+            detail: try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SshKeyError, into buf: inout [UInt8]) {
+        switch value {
+
+
+
+
+
+        case .Encrypted:
+            writeInt(&buf, Int32(1))
+
+
+        case let .Unreadable(detail):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(detail, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshKeyError_lift(_ buf: RustBuffer) throws -> SshKeyError {
+    return try FfiConverterTypeSshKeyError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshKeyError_lower(_ value: SshKeyError) -> RustBuffer {
+    return FfiConverterTypeSshKeyError.lower(value)
+}
+
+
+/**
+ * Why no connection to the host came about.
+ */
+
+public enum SshUnreachable: Equatable, Hashable {
+
+    /**
+     * The name of the host has no address.
+     */
+    case unknownHost
+    /**
+     * The host is there, but nothing listens on the port.
+     */
+    case refused
+    case timedOut
+    case other
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SshUnreachable: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSshUnreachable: FfiConverterRustBuffer {
+    typealias SwiftType = SshUnreachable
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SshUnreachable {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .unknownHost
+
+        case 2: return .refused
+
+        case 3: return .timedOut
+
+        case 4: return .other
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SshUnreachable, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .unknownHost:
+            writeInt(&buf, Int32(1))
+
+
+        case .refused:
+            writeInt(&buf, Int32(2))
+
+
+        case .timedOut:
+            writeInt(&buf, Int32(3))
+
+
+        case .other:
+            writeInt(&buf, Int32(4))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshUnreachable_lift(_ buf: RustBuffer) throws -> SshUnreachable {
+    return try FfiConverterTypeSshUnreachable.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSshUnreachable_lower(_ value: SshUnreachable) -> RustBuffer {
+    return FfiConverterTypeSshUnreachable.lower(value)
+}
+
+
+
 public
 enum TakoCheckpointError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -7584,6 +8616,471 @@ public func FfiConverterCallbackInterfaceSecretFinder_lift(_ handle: UInt64) thr
 #endif
 public func FfiConverterCallbackInterfaceSecretFinder_lower(_ v: SecretFinder) -> UInt64 {
     return FfiConverterCallbackInterfaceSecretFinder.lower(v)
+}
+
+
+
+
+/**
+ * What the host is told about a channel, on the thread of its connection. A
+ * channel that is ordered after the end of the connection gets its
+ * `on_closed` before `run` or `shell` returns, on the thread of the caller.
+ */
+public protocol SshChannelEvents: AnyObject, Sendable {
+
+    /**
+     * The shell or the command runs.
+     */
+    func onOpen()
+
+    /**
+     * Output, unchanged. The next piece waits until this returns.
+     */
+    func onData(data: Data)
+
+    /**
+     * What the command writes to its standard error. For a shell on a
+     * terminal this is rare.
+     */
+    func onDiagnostics(data: Data)
+
+    /**
+     * Always the last call, also for a channel that never opened.
+     */
+    func onClosed(end: SshChannelEnd)
+
+}
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceSshChannelEvents {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceSshChannelEvents = UniffiVTableCallbackInterfaceSshChannelEvents(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterCallbackInterfaceSshChannelEvents.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface SshChannelEvents: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterCallbackInterfaceSshChannelEvents.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface SshChannelEvents: handle missing in uniffiClone")
+            }
+        },
+        onOpen: { (
+            uniffiHandle: UInt64,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceSshChannelEvents.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onOpen(
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onData: { (
+            uniffiHandle: UInt64,
+            data: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceSshChannelEvents.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onData(
+                     data: try FfiConverterData.lift(data)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onDiagnostics: { (
+            uniffiHandle: UInt64,
+            data: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceSshChannelEvents.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onDiagnostics(
+                     data: try FfiConverterData.lift(data)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onClosed: { (
+            uniffiHandle: UInt64,
+            end: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceSshChannelEvents.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onClosed(
+                     end: try FfiConverterTypeSshChannelEnd_lift(end)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceSshChannelEvents> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceSshChannelEvents>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitSshChannelEvents() {
+    uniffi_tako_core_fn_init_callback_vtable_sshchannelevents(UniffiCallbackInterfaceSshChannelEvents.vtablePtr)
+}
+
+// FfiConverter protocol for callback interfaces
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterCallbackInterfaceSshChannelEvents {
+    fileprivate static let handleMap = UniffiHandleMap<SshChannelEvents>()
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+extension FfiConverterCallbackInterfaceSshChannelEvents : FfiConverter {
+    typealias SwiftType = SshChannelEvents
+    typealias FfiType = UInt64
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ handle: UInt64) throws -> SwiftType {
+        try handleMap.get(handle: handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lower(_ v: SwiftType) -> UInt64 {
+        return handleMap.insert(obj: v)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(v))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceSshChannelEvents_lift(_ handle: UInt64) throws -> SshChannelEvents {
+    return try FfiConverterCallbackInterfaceSshChannelEvents.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceSshChannelEvents_lower(_ v: SshChannelEvents) -> UInt64 {
+    return FfiConverterCallbackInterfaceSshChannelEvents.lower(v)
+}
+
+
+
+
+/**
+ * What the host is told about a connection. The calls come on the thread of
+ * the connection, one after the other, and hold it up: return soon.
+ */
+public protocol SshConnectionEvents: AnyObject, Sendable {
+
+    /**
+     * See `SshEvents::on_host_key`.
+     */
+    func onHostKey(algorithm: String, fingerprint: String)  -> Bool
+
+    /**
+     * See `SshEvents::on_keyboard_interactive`. The answer goes to
+     * `SshConnection`.
+     */
+    func onKeyboardInteractive(challengeId: UInt64, name: String, instructions: String, prompts: [SshPrompt])
+
+    /**
+     * The server has accepted the login. The channels begin to open.
+     */
+    func onReady()
+
+    /**
+     * Always the last call. Every channel has had its `on_closed` before.
+     */
+    func onClosed(end: SshEnd)
+
+}
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceSshConnectionEvents {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceSshConnectionEvents = UniffiVTableCallbackInterfaceSshConnectionEvents(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterCallbackInterfaceSshConnectionEvents.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface SshConnectionEvents: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterCallbackInterfaceSshConnectionEvents.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface SshConnectionEvents: handle missing in uniffiClone")
+            }
+        },
+        onHostKey: { (
+            uniffiHandle: UInt64,
+            algorithm: RustBuffer,
+            fingerprint: RustBuffer,
+            uniffiOutReturn: UnsafeMutablePointer<Int8>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> Bool in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceSshConnectionEvents.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onHostKey(
+                     algorithm: try FfiConverterString.lift(algorithm),
+                     fingerprint: try FfiConverterString.lift(fingerprint)
+                )
+            }
+
+
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterBool.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onKeyboardInteractive: { (
+            uniffiHandle: UInt64,
+            challengeId: UInt64,
+            name: RustBuffer,
+            instructions: RustBuffer,
+            prompts: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceSshConnectionEvents.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onKeyboardInteractive(
+                     challengeId: try FfiConverterUInt64.lift(challengeId),
+                     name: try FfiConverterString.lift(name),
+                     instructions: try FfiConverterString.lift(instructions),
+                     prompts: try FfiConverterSequenceTypeSshPrompt.lift(prompts)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onReady: { (
+            uniffiHandle: UInt64,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceSshConnectionEvents.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onReady(
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        onClosed: { (
+            uniffiHandle: UInt64,
+            end: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceSshConnectionEvents.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onClosed(
+                     end: try FfiConverterTypeSshEnd_lift(end)
+                )
+            }
+
+
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceSshConnectionEvents> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceSshConnectionEvents>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitSshConnectionEvents() {
+    uniffi_tako_core_fn_init_callback_vtable_sshconnectionevents(UniffiCallbackInterfaceSshConnectionEvents.vtablePtr)
+}
+
+// FfiConverter protocol for callback interfaces
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterCallbackInterfaceSshConnectionEvents {
+    fileprivate static let handleMap = UniffiHandleMap<SshConnectionEvents>()
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+extension FfiConverterCallbackInterfaceSshConnectionEvents : FfiConverter {
+    typealias SwiftType = SshConnectionEvents
+    typealias FfiType = UInt64
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ handle: UInt64) throws -> SwiftType {
+        try handleMap.get(handle: handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lower(_ v: SwiftType) -> UInt64 {
+        return handleMap.insert(obj: v)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(v))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceSshConnectionEvents_lift(_ handle: UInt64) throws -> SshConnectionEvents {
+    return try FfiConverterCallbackInterfaceSshConnectionEvents.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceSshConnectionEvents_lower(_ v: SshConnectionEvents) -> UInt64 {
+    return FfiConverterCallbackInterfaceSshConnectionEvents.lower(v)
 }
 
 
@@ -8732,6 +10229,31 @@ public func redactCheckpoint(blob: Data, finder: SecretFinder)throws  -> Data  {
     )
 })
 }
+/**
+ * Makes an Ed25519 key. `comment` is the end of its public line, by which
+ * the owner of the server recognizes it.
+ */
+public func sshNewKey(comment: String)throws  -> SshKey  {
+    return try  FfiConverterTypeSshKey_lift(try rustCallWithError(FfiConverterTypeSshKeyError_lift) {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_func_ssh_new_key(
+        FfiConverterString.lower(comment),uniffiCallStatus
+    )
+})
+}
+/**
+ * Reads a private key in any form that `SshAuth::PrivateKey` takes, and
+ * returns it without its passphrase.
+ */
+public func sshReadKey(pem: String, passphrase: String?)throws  -> SshKey  {
+    return try  FfiConverterTypeSshKey_lift(try rustCallWithError(FfiConverterTypeSshKeyError_lift) {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_func_ssh_read_key(
+        FfiConverterString.lower(pem),
+        FfiConverterOptionString.lower(passphrase),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -8749,6 +10271,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.contractVersionMismatch
     }
     if (uniffi_tako_core_checksum_func_redact_checkpoint() != 23546) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_func_ssh_new_key() != 57664) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_func_ssh_read_key() != 28325) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tako_core_checksum_method_takocore_checkpoint() != 49665) {
@@ -9090,10 +10618,40 @@ private let initializationResult: InitializationResult = {
     if (uniffi_tako_core_checksum_method_sshsession_send() != 34617) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tako_core_checksum_method_sshchannel_close() != 52713) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshchannel_finish() != 16588) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshchannel_resize() != 46451) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshchannel_send() != 16635) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshconnection_answer_keyboard_interactive() != 63921) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshconnection_cancel_keyboard_interactive() != 48347) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshconnection_disconnect() != 30534) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshconnection_run() != 55832) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshconnection_shell() != 25113) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tako_core_checksum_constructor_takocore_new() != 47620) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tako_core_checksum_constructor_sshsession_connect() != 20172) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_constructor_sshconnection_open() != 55381) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tako_core_checksum_method_secretfinder_find() != 11349) {
@@ -9114,8 +10672,34 @@ private let initializationResult: InitializationResult = {
     if (uniffi_tako_core_checksum_method_sshevents_on_closed() != 26691) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tako_core_checksum_method_sshchannelevents_on_open() != 33237) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshchannelevents_on_data() != 1671) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshchannelevents_on_diagnostics() != 15399) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshchannelevents_on_closed() != 22001) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshconnectionevents_on_host_key() != 53364) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshconnectionevents_on_keyboard_interactive() != 32761) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshconnectionevents_on_ready() != 52660) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_sshconnectionevents_on_closed() != 21455) {
+        return InitializationResult.apiChecksumMismatch
+    }
 
     uniffiCallbackInitSecretFinder()
+    uniffiCallbackInitSshChannelEvents()
+    uniffiCallbackInitSshConnectionEvents()
     uniffiCallbackInitSshEvents()
     return InitializationResult.ok
 }()

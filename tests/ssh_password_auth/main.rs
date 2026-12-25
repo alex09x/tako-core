@@ -11,6 +11,8 @@
 #![cfg(feature = "ssh")]
 
 #[cfg(feature = "ssh")]
+mod connection;
+#[cfg(feature = "ssh")]
 mod fixture;
 #[cfg(feature = "ssh")]
 mod flow;
