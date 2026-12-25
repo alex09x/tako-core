@@ -652,15 +652,17 @@ client takes over, or the server gives up the connection ({{flow}}).
 of `session.create`, those with the names `size`, `accepted`, `lease`,
 `replies` and `terminal` from the list above, and `pipe_input`. `argv` MUST
 name a program here. The program starts after the client is attached, so
-that the first output is not lost.
+that the first output is not lost. Its output and its error messages arrive
+together, as on any terminal.
 
 The restore of such a stream is empty: a client whose standard output is a
 file can store what it gets. The stream ends with the program, and the END
 frame carries the exit status as one byte. A program that a signal has
 ended has the status 128 plus the number of the signal. The status is 127
 if there is no such program, and 126 if it cannot be started. If the stream
-ends for another reason, such as a takeover, END is empty. The session is
-like any other, and goes on if the client leaves before the end.
+ends for another reason, such as a takeover, END is empty. A client MUST
+NOT take an empty END or the loss of the connection for success. The
+session is like any other, and goes on if the client leaves before the end.
 
 With `pipe_input: true` the terminal starts without echo. This is for a
 client whose own input is a file or a pipe. The protocol has no message for
@@ -946,7 +948,7 @@ NOT send anything again.
 The user typed it before the interruption, looking at a screen that may
 have changed since. A client SHOULD NOT resend input unless the user has
 asked for that behavior, and SHOULD tell the user when input was lost. If
-`sameWriter` is false, a client MUST NOT resend.
+`sameWriter` is false or missing, a client MUST NOT resend.
 
 "Taken by the terminal" says that the operating system accepted the bytes.
 The program may not have read them, and may never do so.

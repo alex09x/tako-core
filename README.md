@@ -2,7 +2,7 @@
 
 [Tako](https://github.com/alex09x/tako) uses this Rust engine to interpret terminal output and draw it through a Metal view on macOS and iOS. With Tako Remote, a shell can keep running on a Mac or Linux host while your laptop disconnects.
 
-[Tako Remote quick start](#tako-remote) · [TRP 1 specification](docs/trp-v1.md) · [Rust and Swift SDKs](remote/README.md) · [Downloads](https://github.com/alex09x/tako-core/releases)
+[Tako Remote quick start](#tako-remote) · [Protocol specification](docs/draft-panasenko-terminal-remote-protocol-00.md) · [Rust and Swift SDKs](remote/README.md) · [Downloads](https://github.com/alex09x/tako-core/releases)
 
 [![CI](https://github.com/alex09x/tako-core/actions/workflows/ci.yml/badge.svg)](https://github.com/alex09x/tako-core/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -14,7 +14,7 @@
 | **`tako_core`** | The engine, in Rust. It parses what a program writes, keeps the screen and scrollback, and encodes keys and mouse input. It draws nothing and starts no processes. | the root crate, `src/` |
 | **`TakoCoreUI`** | Swift views drawn with Metal: `TakoTerminalNSView` (AppKit) and `TakoTerminalView` (UIKit). The engine comes in as a prebuilt `TakoCore.xcframework`. | the root `Package.swift`, `swift/Sources/TakoCoreUI` |
 | **`tako-session`** | One small daemon per session owns the PTY and the screen. Clients attach, detach and come back to the same screen, across window closes and app relaunches. | [`tako-session/`](tako-session/README.md) |
-| **Tako Remote** | A host broker, a Rust client and a Swift client for persistent terminal sessions over SSH. | [SDKs and server](remote/README.md) · [TRP 1 draft](docs/trp-v1.md) |
+| **Tako Remote** | A host broker, a Rust client and a Swift client for persistent terminal sessions over SSH. | [SDKs and server](remote/README.md) · [protocol](docs/draft-panasenko-terminal-remote-protocol-00.md) |
 
 The engine supports:
 
@@ -64,11 +64,11 @@ Run `tako --json remote layout build-mac get` to see the saved windows, tabs and
 
 ### How the protocol works
 
-SSH authenticates the connection and carries [Tako Remote Protocol 1](docs/trp-v1.md). The host starts a broker on demand. Each `tako-session` process owns a PTY and keeps the screen current while the client is away. On reconnect the client receives terminal sequences that restore the screen, then live output. Agent status and progress travel separately.
+SSH authenticates the connection and carries the [Terminal Remote Protocol](docs/draft-panasenko-terminal-remote-protocol-00.md), TRP 1 for short. The host starts a broker on demand. Each `tako-session` process owns a PTY and keeps the screen current while the client is away. On reconnect the client receives terminal sequences that restore the screen, then live output. Agent status and progress travel separately.
 
 TRP uses a 12-byte header, JSON-RPC for control and binary frames for input, output and resize. The sender batches output per stream up to 32 KiB with a 500 µs target. The first output after idle and replies to input bypass the batching delay. The [local PTY protocol](docs/session-protocol.md) is at version 4 and still serves clients and daemons of version 3.
 
-Client authors can start with the [Rust and Swift examples](remote/README.md), [method reference](docs/trp-v1.md#method-reference) and [wire test vectors](remote/tests/trp-v1-vectors.json). The Swift package exports `TakoRemote`. Rust clients depend on `tako-client`. TRP 1 is a draft. The complete protocol is written up as an [Internet-Draft](docs/draft-panasenko-terminal-remote-protocol-00.md) that has not been submitted yet.
+Client authors can start with the [specification](docs/draft-panasenko-terminal-remote-protocol-00.md), the [Rust and Swift examples](remote/README.md) and the [wire test vectors](remote/tests/trp-v1-vectors.json). The specification is an Internet-Draft that has not been submitted yet. What this implementation adds to it, its limits and the differences between versions are in [docs/trp-v1.md](docs/trp-v1.md). The Swift package exports `TakoRemote`. Rust clients depend on `tako-client`.
 
 ## Use the engine
 

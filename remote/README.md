@@ -1,9 +1,12 @@
 # Tako Remote
 
-This directory in tako-core owns the [TRP 1 specification](../docs/trp-v1.md),
-[wire examples](tests/trp-v1-vectors.json), server, client libraries and
-[service templates](services/). The existing [tako-session](../tako-session/)
-process owns each PTY. Its private protocol is separate from TRP.
+This directory in tako-core has the server and the client libraries of the
+[Terminal Remote Protocol](../docs/draft-panasenko-terminal-remote-protocol-00.md),
+TRP 1 for short, with [wire examples](tests/trp-v1-vectors.json) and
+[service templates](services/). [docs/trp-v1.md](../docs/trp-v1.md) tells what this
+implementation adds to the protocol, and its limits. The existing
+[tako-session](../tako-session/) process owns each PTY. Its private protocol is
+separate from TRP.
 
 ## Install the host tools
 
@@ -102,8 +105,10 @@ store secrets.
 
 ## Shared layouts
 
-Read the [layout schema](../docs/trp-v1.md#shared-layout-optional-feature-layoutv1).
-Run `tako --json server layout get` or `tako --json remote layout HOST get`.
+The [specification](../docs/draft-panasenko-terminal-remote-protocol-00.md)
+describes the document in its section "Shared layout", and
+[docs/trp-v1.md](../docs/trp-v1.md#shared-layout-optional-feature-layoutv1) the
+members that Tako adds. Run `tako --json server layout get` or `tako --json remote layout HOST get`.
 Pipe the document into `tako --json server layout set BASE` using the revision
 from the previous read. Rust exposes `Client::layout` and `Client::set_layout`.
 The Swift client accepts a Codable document via `layout(as:)` and
@@ -165,7 +170,8 @@ For a standalone local build, point SwiftPM at `tako-core/remote`.
 The library uses Foundation and has no AppKit dependency.
 A caller can use `RemoteCLI` with the installed app CLI or run TRP directly
 over connected handles. The example assumes the caller started SSH with
-the fixed bridge command documented in TRP 1 and owns the subprocess.
+the [fixed bridge command](../docs/trp-v1.md#getting-a-connection) and owns the
+subprocess.
 Use a background thread, serialize calls and close the handles on cancellation.
 
 ```swift
