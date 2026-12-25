@@ -246,6 +246,51 @@ nil when nothing has come, and call `ping()` in between, also while output arriv
 server then refuses a program that needs more with `unsupported_modes`.
 A terminal built on TakoCore passes `RemoteAttachOptions.allModes`.
 
+### In an app
+
+`TRPClient` blocks its thread and has one stream. `TRPConnection` has `async`
+requests and any number of streams, and takes its bytes from wherever you get
+them. On an iPhone that is a channel of `SshConnection` from TakoCoreUI, which
+runs the bridge command over a login of its own:
+
+```swift
+import Foundation
+import TakoCoreUI
+import TakoRemote
+
+/// Hands the bytes of an SSH channel to the protocol client.
+final class Wire: SshChannelEvents, @unchecked Sendable {
+    private let lock = NSLock()
+    private var channel: SshChannel?
+    private(set) var server: TRPConnection!
+
+    init(on ssh: SshConnection) {
+        server = TRPConnection(send: { [weak self] in self?.open()?.send(data: $0) },
+                               close: { [weak self] in self?.open()?.close() })
+        let command = #"exec "$HOME/.local/bin/tako" server connect"#
+        let channel = ssh.run(command: command, events: self)
+        lock.withLock { self.channel = channel }
+    }
+
+    private func open() -> SshChannel? { lock.withLock { channel } }
+
+    func onOpen() {}
+    func onData(data: Data) { server.received(data) }
+    func onDiagnostics(data: Data) {}
+    func onClosed(end: SshChannelEnd) { server.ended() }
+}
+```
+
+`onDiagnostics` tells why there is no server: the shell of the account says that
+it has not found the program. After `try await wire.server.greet()` open a stream
+with `attach` or `view`, up to 32 at a time, and read its `events` until the last
+one. `send` returns false as long as the server does not expect input, so nothing
+is typed too early. When the reader falls behind by more than 4 MiB, `received`
+waits for it, and the program on the host slows down. The other streams wait as
+well, so call `detach()` when you stop reading. Letting go of the `TRPStream` or
+canceling the task that reads it does the same. Keep the `TRPConnection` as long as
+you use its streams: they end with `.lost` when nothing refers to it any more.
+
 ## Agent signals
 
 An agent or a script in a session can report what it is doing. The method

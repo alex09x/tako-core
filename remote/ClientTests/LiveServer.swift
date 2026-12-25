@@ -39,15 +39,35 @@ final class LiveServer {
         return p
     }
 
-    func client(features: [String] = []) throws -> TRPClient {
+    private func bridge() throws -> (Process, Pipe, Pipe) {
         let bridge = process(["server", "connect"])
         let stdin = Pipe(), stdout = Pipe()
         bridge.standardInput = stdin
         bridge.standardOutput = stdout
         try bridge.run()
         bridges.append((bridge, stdin))
+        return (bridge, stdin, stdout)
+    }
+
+    func client(features: [String] = []) throws -> TRPClient {
+        let (_, stdin, stdout) = try bridge()
         return try TRPClient(read: stdout.fileHandleForReading, write: stdin.fileHandleForWriting,
                              features: features)
+    }
+
+    /// The process that carries the connection comes along, to break it.
+    func connection() throws -> (TRPConnection, Process) {
+        let (process, stdin, stdout) = try bridge()
+        let connection = TRPConnection(
+            send: { try? stdin.fileHandleForWriting.write(contentsOf: $0) },
+            close: { try? stdin.fileHandleForWriting.close() })
+        stdout.fileHandleForReading.readabilityHandler = { handle in
+            let bytes = handle.availableData
+            guard bytes.isEmpty else { return connection.received(bytes) }
+            handle.readabilityHandler = nil
+            connection.ended()
+        }
+        return (connection, process)
     }
 
     func stop(sessions: [String] = []) {

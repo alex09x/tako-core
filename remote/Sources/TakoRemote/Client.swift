@@ -9,7 +9,7 @@ import Foundation
 
 /// Synchronous client for a connected broker or the two pipes of an SSH
 /// process. Keep it off the main thread and serialize calls per connection.
-/// For concurrent streams use TRPFrame and TRPDecoder directly.
+/// For concurrent streams, or where nothing may block, use TRPConnection.
 public final class TRPClient {
     /// Everything a client may ask a newer server to turn on.
     public static let features = [
@@ -225,14 +225,6 @@ public final class TRPClient {
     }
 
     private struct Head: Decodable { let id: UInt64?; let method: String? }
-    private struct Reply<T: Decodable>: Decodable {
-        struct Failure: Decodable { let code: Int; let message: String; let data: RemoteRefusal? }
-        let jsonrpc: String
-        let id: UInt64
-        let result: T?
-        let error: Failure?
-    }
-
     private func post(_ method: String, _ params: [String: Any], stream: UInt32) throws -> UInt64 {
         id += 1
         let object: [String:Any] = ["jsonrpc":"2.0","method":method,"id":id,"params":params]
@@ -260,9 +252,7 @@ public final class TRPClient {
                 notices.append(response)
                 continue
             }
-            guard response.stream == stream else { throw TRPError.invalidReply }
-            let reply = try decoder.decode(Reply<T>.self, from: response.payload)
-            guard reply.jsonrpc == "2.0", reply.id == id else { throw TRPError.invalidReply }
+            let reply = try TRPReply<T>.read(response, id: id, stream: stream)
             if let e = reply.error {
                 refusal = e.data
                 throw TRPError.remote(e.code, e.message)
