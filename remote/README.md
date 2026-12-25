@@ -1,7 +1,7 @@
 # Tako Remote
 
 This directory in tako-core has a server and client libraries for the
-[Terminal Remote Protocol](../docs/draft-alex09x-terminal-remote-protocol-00.md),
+[Terminal Remote Protocol](https://datatracker.ietf.org/doc/draft-alex09x-terminal-remote-protocol/),
 TRP 1 for short. Write a client or a server of your own from that specification
 and check its framing with the [test vectors](tests/trp-v1-vectors.json). This
 page is about ours. There are [service templates](services/) for a host. The
@@ -124,7 +124,7 @@ store secrets.
 
 ## Shared layouts
 
-The [specification](../docs/draft-alex09x-terminal-remote-protocol-00.md)
+The [specification](https://datatracker.ietf.org/doc/draft-alex09x-terminal-remote-protocol/)
 describes the document in its section "Shared layout". Run
 `tako --json server layout get` or `tako --json remote layout HOST get`. Pipe the
 document into `tako --json server layout set BASE` using the revision from the

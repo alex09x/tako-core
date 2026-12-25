@@ -2,7 +2,7 @@
 
 [Tako](https://github.com/alex09x/tako) uses this Rust engine to interpret terminal output and draw it through a Metal view on macOS and iOS. With Tako Remote, a shell can keep running on a Mac or Linux host while your laptop disconnects.
 
-[Tako Remote quick start](#tako-remote) · [Protocol specification](docs/draft-alex09x-terminal-remote-protocol-00.md) · [Rust and Swift SDKs](remote/README.md) · [Downloads](https://github.com/alex09x/tako-core/releases)
+[Tako Remote quick start](#tako-remote) · [Protocol specification](https://datatracker.ietf.org/doc/draft-alex09x-terminal-remote-protocol/) · [Rust and Swift SDKs](remote/README.md) · [Downloads](https://github.com/alex09x/tako-core/releases)
 
 [![CI](https://github.com/alex09x/tako-core/actions/workflows/ci.yml/badge.svg)](https://github.com/alex09x/tako-core/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -14,7 +14,7 @@
 | **`tako_core`** | The engine, in Rust. It parses what a program writes, keeps the screen and scrollback, and encodes keys and mouse input. It draws nothing and starts no processes. | the root crate, `src/` |
 | **`TakoCoreUI`** | Swift views drawn with Metal: `TakoTerminalNSView` (AppKit) and `TakoTerminalView` (UIKit). The engine comes in as a prebuilt `TakoCore.xcframework`. | the root `Package.swift`, `swift/Sources/TakoCoreUI` |
 | **`tako-session`** | One small daemon per session owns the PTY and the screen. Clients attach, detach and come back to the same screen, across window closes and app relaunches. | [`tako-session/`](tako-session/README.md) |
-| **Tako Remote** | A host broker, a Rust client and a Swift client for persistent terminal sessions over SSH. | [SDKs and server](remote/README.md) · [protocol](docs/draft-alex09x-terminal-remote-protocol-00.md) |
+| **Tako Remote** | A host broker, a Rust client and a Swift client for persistent terminal sessions over SSH. | [SDKs and server](remote/README.md) · [protocol](https://datatracker.ietf.org/doc/draft-alex09x-terminal-remote-protocol/) |
 
 The engine supports:
 
@@ -64,11 +64,11 @@ Run `tako --json remote layout build-mac get` to see the saved windows, tabs and
 
 ### How the protocol works
 
-SSH authenticates the connection and carries the [Terminal Remote Protocol](docs/draft-alex09x-terminal-remote-protocol-00.md), TRP 1 for short. The host starts a broker on demand. Each `tako-session` process owns a PTY and keeps the screen current while the client is away. On reconnect the client receives the output it has missed, or terminal sequences that restore the whole screen, and then live output. Agent status and progress travel separately.
+SSH authenticates the connection and carries the [Terminal Remote Protocol](https://datatracker.ietf.org/doc/draft-alex09x-terminal-remote-protocol/), TRP 1 for short. The host starts a broker on demand. Each `tako-session` process owns a PTY and keeps the screen current while the client is away. On reconnect the client receives the output it has missed, or terminal sequences that restore the whole screen, and then live output. Agent status and progress travel separately.
 
 TRP uses a 12-byte header, JSON-RPC for control and binary frames for input, output and resize. The sender batches output per stream up to 32 KiB with a 500 µs target. The first output after idle and replies to input bypass the batching delay. The [local PTY protocol](docs/session-protocol.md) is at version 4 and still serves clients and daemons of version 3.
 
-Client authors can start with the [specification](docs/draft-alex09x-terminal-remote-protocol-00.md), the [Rust and Swift examples](remote/README.md) and the [wire test vectors](remote/tests/trp-v1-vectors.json). The specification is an Internet-Draft that has not been submitted yet. What our server adds to it, and its limits, are in the [guide to Tako Remote](remote/README.md). The Swift package exports `TakoRemote`. Rust clients depend on `tako-client`.
+Client authors can start with the [specification](https://datatracker.ietf.org/doc/draft-alex09x-terminal-remote-protocol/), the [Rust and Swift examples](remote/README.md) and the [wire test vectors](remote/tests/trp-v1-vectors.json). The specification is an Internet-Draft, which is work in progress and no IETF standard. Its source is [docs/draft-alex09x-terminal-remote-protocol-00.md](docs/draft-alex09x-terminal-remote-protocol-00.md). What our server adds to it, and its limits, are in the [guide to Tako Remote](remote/README.md). The Swift package exports `TakoRemote`. Rust clients depend on `tako-client`.
 
 ## Use the engine
 
