@@ -181,7 +181,6 @@ extension TakoTerminalView {
         )
         let origin = gridOrigin
         let frame = currentRenderFrame()
-        metalRenderer.clipBottom = historyClip.map { Int(($0 * CGFloat(scale)).rounded()) }
         let stats = metalRenderer.render(
             frame: frame,
             in: metalLayer,

@@ -50,10 +50,19 @@ impl Terminal {
     /// the viewport, where the renderer clips it rather than rescaling it.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn viewport_graphics_placements(&self) -> Vec<(GraphicsPlacement, i32)> {
+        self.graphics_placements_with_rows_below(0)
+    }
+
+    /// The same for a picture with `below` rows from beneath the viewport.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn graphics_placements_with_rows_below(
+        &self,
+        below: usize,
+    ) -> Vec<(GraphicsPlacement, i32)> {
         let top = self
             .graphics_live_top()
             .saturating_sub(self.viewport_offset.min(i64::MAX as usize) as i64);
-        let bottom = top.saturating_add(self.active_grid().rows() as i64);
+        let bottom = top.saturating_add((self.active_grid().rows() + below) as i64);
         self.graphics_placements
             .iter()
             .filter_map(|p| {

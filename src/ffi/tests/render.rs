@@ -142,6 +142,79 @@ fn test_a_selection_goes_on_into_the_overscan_rows() {
     assert_eq!(rows_of(2), Some((6, 6, 4)));
 }
 
+/// A terminal with more rows shows what the picture does.
+#[test]
+fn test_a_taller_picture_is_that_of_a_taller_terminal() {
+    let feed = |rows, lines: usize| {
+        let core = TakoCore::new(20, rows);
+        let text: Vec<String> = (0..lines).map(|i| format!("L{i}")).collect();
+        core.feed(text.join("\r\n").into_bytes());
+        core
+    };
+    for (lines, back, above) in [(20, 0, 3), (20, 4, 3), (6, 0, 1), (3, 0, 0), (20, 14, 1)] {
+        let core = feed(5, lines);
+        core.scroll_viewport_up(back);
+        let taller = feed(5 + above, lines);
+        taller.scroll_viewport_up(back);
+        // It asks for three rows. The history can have fewer.
+        let (frame, expected) = (
+            core.render_frame_taller(3, 2),
+            taller.render_frame_overscan(2),
+        );
+        assert_eq!(frame.packed_cells, expected.packed_cells);
+        assert_eq!(frame.snapshot.rows, 5 + above);
+        // Scrolled back it is a row of the live screen, as in every frame.
+        let cursor = if back == 0 {
+            &expected
+        } else {
+            &core.render_frame_overscan(0)
+        };
+        assert_eq!(frame.snapshot.cursor_row, cursor.snapshot.cursor_row);
+        assert_eq!(frame.snapshot.viewport_offset, back);
+        assert_eq!(core.viewport_offset(), back, "it has moved the terminal");
+
+        core.start_selection_above(3, 1, 2, FfiSelectionMode::Linear);
+        core.extend_selection_above(3, 5, 4);
+        taller.start_selection(1, 2, FfiSelectionMode::Linear);
+        taller.extend_selection(5, 4);
+        assert_eq!(core.selected_text(), taller.selected_text());
+        assert_eq!(
+            core.render_frame_taller(3, 2).snapshot.selection,
+            taller.render_frame_overscan(2).snapshot.selection
+        );
+    }
+}
+
+/// A full history drops its oldest line for each new one, but not from under the
+/// eyes of whoever reads it above the viewport.
+#[test]
+fn test_a_full_history_keeps_the_rows_above_for_a_reader() {
+    let core = TakoCore::new(20, 5);
+    core.set_scrollback_limit(50);
+    let feed = |count: usize| core.feed("x\r\n".repeat(count).into_bytes());
+    core.feed(
+        (0..60)
+            .flat_map(|i| format!("L{i}\r\n").into_bytes())
+            .collect(),
+    );
+    // As many rows as the history has: 45 back there are five.
+    for (back, asked, above, kept) in [(45, 8, 5, 70), (30, 8, 8, 58), (45, 0, 0, 65)] {
+        core.scroll_viewport_bottom();
+        assert_eq!(core.scrollback_len(), 50, "the lines of the last reader");
+        core.scroll_viewport_up(back);
+        let picture = || core.render_frame_taller(asked, 0);
+        let first = picture();
+        assert_eq!(first.snapshot.rows, 5 + above);
+        // Somebody else looks at the terminal as well.
+        core.render_frame();
+        core.render_frame_overscan(1);
+        feed(20);
+        assert_eq!(core.scrollback_len(), kept, "{back} back");
+        assert_eq!(core.viewport_offset(), back + 20);
+        assert_eq!(picture().packed_cells, first.packed_cells);
+    }
+}
+
 #[test]
 fn test_overscan_frame_carries_the_same_epoch_as_the_plain_frame() {
     let core = TakoCore::new(20, 5);

@@ -100,7 +100,7 @@ extension TakoTerminalViewTests {
         defer { TakoTerminalView.isMetalDisabledForTesting = false }
         let (view, _) = watching()
         XCTAssertNil(view.metalLayer)
-        view.pinch = .init(start: view.renderer.metrics.cellWidth, place: .zero, point: .zero)
+        view.beginPinch(at: .zero)
         view.pinchText(by: 2, isLast: true)
         view.endPinch()
         let blank = String(repeating: " ", count: 156)
@@ -158,7 +158,7 @@ extension TakoTerminalViewTests {
         let text = Data(("\u{1b}[?25l" + lines.joined(separator: "\r\n")).utf8)
         let (view, _) = watching()
         view.feed(data: text)
-        view.pinch = .init(start: view.renderer.metrics.cellWidth, place: .zero, point: .zero)
+        view.beginPinch(at: .zero)
         view.pinchText(by: 2, isLast: true)
         view.endPinch()
         pan(view, by: CGPoint(x: -371, y: -205))
@@ -170,7 +170,7 @@ extension TakoTerminalViewTests {
         whole.isReadOnly = true
         whole.gridFit = .custom
         whole.startOver(grid: grid)
-        whole.pinch = .init(start: metrics.cellWidth, place: .zero, point: .zero)
+        whole.pinch = .init(start: metrics.cellWidth, place: whole.anchor(at: .zero), point: .zero)
         whole.pinchText(by: 1, isLast: true)
         whole.endPinch()
         XCTAssertEqual(whole.renderer.metrics.cellWidth, metrics.cellWidth)
@@ -233,18 +233,26 @@ extension TakoTerminalViewTests {
 
     /// The phone goes dark in the evening, and the text stays as it was.
     func testANewThemeKeepsTheSizeThatTheUserHasChosen() {
-        let (view, _) = watching()
-        view.pinch = .init(start: view.renderer.metrics.cellWidth, place: .zero, point: .zero)
+        let (view, delegate) = watching()
+        view.beginPinch(at: .zero)
         view.pinchText(by: 1.4, isLast: true)
         view.endPinch()
         pan(view, by: CGPoint(x: -150, y: -30))
         let (width, origin) = (view.renderer.metrics.cellWidth, view.gridOrigin)
         XCTAssertNotEqual(view.zoom, 1)
+        XCTAssertEqual(delegate.zooms.last, view.zoom)
+        delegate.zooms = []
         var theme = view.theme
         theme.background = CGColor(gray: 0, alpha: 1)
         view.theme = theme
         XCTAssertEqual(view.renderer.metrics.cellWidth, width)
         XCTAssertEqual(view.gridOrigin, origin)
+        XCTAssertEqual(delegate.zooms, [], "the size is the same")
+        // Without such a grid it is that of the theme, which the host knows.
+        view.fixedGrid = nil
+        XCTAssertEqual(delegate.zooms, [])
+        view.fixedGrid = grid
+        XCTAssertEqual(delegate.zooms, [view.zoom])
     }
 
     /// Somebody who types into a grid larger than the phone sees the cursor.

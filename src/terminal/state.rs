@@ -128,6 +128,10 @@ pub struct Terminal {
     /// Viewport offset into scrollback: 0 = bottom (live screen), N = N
     /// lines up. Any print/scroll snaps it back to the bottom.
     pub(crate) viewport_offset: usize,
+    /// Rows above the viewport in the last picture that could have some
+    /// (`TakoCore::render_frame_taller`). They are read as well. Other pictures
+    /// leave it as it is: they can be previews of the same terminal.
+    pub(crate) rows_above: usize,
     /// Active DCS command (from `hook`), and its accumulated payload.
     pub(crate) dcs: Option<DcsKind>,
     pub(crate) dcs_buf: Vec<u8>,
@@ -258,6 +262,7 @@ impl Terminal {
             last_cwd: None,
             input_start: None,
             viewport_offset: 0,
+            rows_above: 0,
             dcs: None,
             dcs_buf: Vec::new(),
             default_fg: None,

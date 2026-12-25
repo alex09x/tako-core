@@ -14,7 +14,8 @@ use crate::grid::Grid;
 
 impl Terminal {
     /// While the viewport is scrolled back on the primary screen, output does
-    /// not drop the line at its top, the one being read: history above it
+    /// not drop the line at its top, the one being read, or the one at the top
+    /// of a picture that begins above it (`rows_above`): history above that
     /// goes as usual, and the history grows past its capacity only by what
     /// keeps that line, at most `HISTORY_HOLD_FACTOR` more times its
     /// capacity. Past that, the oldest lines go again. While reading, what is
@@ -25,9 +26,10 @@ impl Terminal {
         let reading = self.viewport_offset > 0 && self.active == ScreenBuffer::Primary;
         let capacity = self.primary.scrollback_capacity();
         let extra = if reading {
-            // The viewport's top line stays while the history keeps at least
-            // as many lines as the viewport is (and will be) back from the bottom.
-            let needed = self.viewport_offset.saturating_add(incoming);
+            // The top line stays while the history keeps at least as many lines
+            // as it is (and will be) back from the bottom.
+            let top = self.viewport_offset.saturating_add(self.rows_above);
+            let needed = top.saturating_add(incoming);
             needed
                 .saturating_sub(capacity)
                 .max(self.primary.scrollback_hold())
@@ -93,6 +95,21 @@ impl Terminal {
         self.sync_history_hold(0);
         self.refresh_graphics_rows();
         self.active_grid_mut().mark_all_dirty();
+    }
+
+    /// Looks at the terminal as if the viewport began up to `above` rows further
+    /// up, as many as the history has. `look` gets their number.
+    pub(crate) fn seen_from_above<T>(
+        &mut self,
+        above: usize,
+        look: impl FnOnce(&mut Self, usize) -> T,
+    ) -> T {
+        let history = self.active_grid().scrollback_len();
+        let above = above.min(history.saturating_sub(self.viewport_offset));
+        self.viewport_offset += above;
+        let seen = look(self, above);
+        self.viewport_offset -= above;
+        seen
     }
 
     /// Current viewport offset in lines above the live screen.

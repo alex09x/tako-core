@@ -23,6 +23,27 @@ impl TakoCore {
         lock_recover(&self.inner).extend_selection(row as usize, col as usize);
     }
 
+    /// `start_selection` in a picture of `render_frame_taller`, which begins
+    /// `rows_above` rows above the viewport.
+    pub fn start_selection_above(
+        &self,
+        rows_above: u32,
+        row: u32,
+        col: u32,
+        mode: FfiSelectionMode,
+    ) {
+        lock_recover(&self.inner).seen_from_above(rows_above as usize, |terminal, _| {
+            terminal.start_selection(row as usize, col as usize, mode.into());
+        });
+    }
+
+    /// `extend_selection` in the same picture.
+    pub fn extend_selection_above(&self, rows_above: u32, row: u32, col: u32) {
+        lock_recover(&self.inner).seen_from_above(rows_above as usize, |terminal, _| {
+            terminal.extend_selection(row as usize, col as usize);
+        });
+    }
+
     /// Selects the word under `(row, col)`.
     pub fn select_word(&self, row: u32, col: u32) {
         lock_recover(&self.inner).select_word(row as usize, col as usize);

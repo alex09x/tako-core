@@ -100,9 +100,6 @@ public final class MetalTerminalRenderer {
     /// format; otherwise frames are drawn without a capture.
     public var committedFrameCaptureForTesting: ((FfiRenderFrame, [UInt8]) -> Void)?
 
-    /// Nothing is drawn below this row of pixels.
-    var clipBottom: Int?
-
     public internal(set) var customShaders: [TerminalCustomShader] = []
     public internal(set) var customShaderErrors: [String] = []
     var customShaderClock: () -> CFTimeInterval = { CACurrentMediaTime() }

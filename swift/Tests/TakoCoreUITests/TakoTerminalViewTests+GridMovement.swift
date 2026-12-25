@@ -21,7 +21,7 @@ extension TakoTerminalViewTests {
         let (view, delegate) = watching()
         view.feed(data: Data((1...200).map { "line \($0)\r\n" }.joined().utf8))
         view.gridFit = .custom
-        view.pinch = .init(start: view.renderer.metrics.cellWidth, place: .zero, point: .zero)
+        view.beginPinch(at: .zero)
         view.pinchText(by: 1.5, isLast: true)
         view.endPinch()
         let height = view.renderer.metrics.cellHeight
@@ -64,7 +64,7 @@ extension TakoTerminalViewTests {
     func testADoubleTapKeepsThePlaceBelowTheFinger() throws {
         let (view, _) = watching()
         view.startOver(grid: TerminalGridSize(cols: 80, rows: 200))
-        view.pinch = .init(start: view.renderer.metrics.cellWidth, place: .zero, point: .zero)
+        view.beginPinch(at: .zero)
         view.pinchText(by: 3, isLast: true)
         view.endPinch()
         pan(view, by: CGPoint(x: 0, y: -1500))
@@ -83,8 +83,8 @@ extension TakoTerminalViewTests {
         let (view, _) = watching()
         pan(view, by: CGPoint(x: -150, y: 0))
         let point = CGPoint(x: 200, y: 300)
-        let place = try XCTUnwrap(view.gridWindow).place(at: point)
-        view.pinch = .init(start: view.renderer.metrics.cellWidth, place: place, point: point)
+        let place = view.anchor(at: point)
+        view.beginPinch(at: point)
         let layer = try XCTUnwrap(view.metalLayer)
         let small = view.renderer.metrics.cellWidth
         view.pinchText(by: 1.1, isLast: false)
@@ -96,8 +96,7 @@ extension TakoTerminalViewTests {
         XCTAssertEqual(view.renderer.metrics.cellWidth, small * 1.7, accuracy: 0.34)
         XCTAssertTrue(layer.affineTransform().isIdentity)
         XCTAssertTrue(view.metalLayer === layer, "the picture was gone for a moment")
-        let after = try XCTUnwrap(view.gridWindow).place(at: point)
-        XCTAssertEqual(after.x, place.x, accuracy: 0.05)
+        XCTAssertEqual(view.anchor(at: point).col, place.col, accuracy: 0.05)
         XCTAssertEqual(view.gridFit, .custom)
         // There is an end in both directions.
         for (factor, limit) in [(100.0, view.themeMetrics.cellWidth * 2), (0.001, 390.0 / 156)] {
@@ -135,7 +134,7 @@ extension TakoTerminalViewTests {
     private func zoomedIn(history lines: Int) -> (TakoTerminalView, MockTerminalViewDelegate) {
         let (view, delegate) = watching()
         view.feed(data: Data((1...(lines + 45)).map { "line \($0)\r\n" }.joined().utf8))
-        view.pinch = .init(start: view.renderer.metrics.cellWidth, place: .zero, point: .zero)
+        view.beginPinch(at: .zero)
         view.pinchText(by: 1.5, isLast: true)
         view.endPinch()
         view.move(by: CGPoint(x: 0, y: view.gridOrigin.y), at: .zero)
@@ -164,7 +163,7 @@ extension TakoTerminalViewTests {
             delegate.onZoom = nil
             view.fixedGrid = TerminalGridSize(cols: 60, rows: 20)
         }
-        view.pinch = .init(start: view.renderer.metrics.cellWidth, place: .zero, point: CGPoint(x: 50, y: 50))
+        view.beginPinch(at: CGPoint(x: 50, y: 50))
         view.pinchText(by: 1.33, isLast: false)
         XCTAssertNil(delegate.onZoom, "it has not heard of it")
         XCTAssertNil(view.pinch)

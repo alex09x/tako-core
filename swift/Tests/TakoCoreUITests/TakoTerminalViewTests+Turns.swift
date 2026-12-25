@@ -163,6 +163,76 @@ extension TakoTerminalViewTests {
         XCTAssertLessThan(view.cols, 300)
     }
 
+    /// The host starts over when it hears that the history has moved. What is left
+    /// of the way does not move the next session.
+    func testAMovementEndsWithTheSession() throws {
+        let (view, delegate) = watching()
+        view.beginPinch(at: .zero)
+        view.pinchText(by: 1.5, isLast: true)
+        view.endPinch()
+        view.feed(data: Data(String(repeating: "x\r\n", count: 100).utf8))
+        view.presentedScrollRows = 2
+        view.gridWindow?.reveal(row: 0, col: 0)
+        delegate.onScroll = {
+            delegate.onScroll = nil
+            view.startOver(grid: self.grid)
+        }
+        view.move(by: CGPoint(x: 30, y: 200), at: .zero)
+        XCTAssertNil(delegate.onScroll, "it has not heard of it")
+        XCTAssertEqual(view.gridWindow?.offset, .zero)
+    }
+
+    /// The host turns to another grid when it hears that the history has moved, or
+    /// that the text has got another size. What it chooses there stays.
+    func testAnotherGridKeepsItsOwnSize() throws {
+        let other = try XCTUnwrap(TerminalGridSize(cols: 60, rows: 20))
+        for way in 0..<4 {
+            for isNewSession in [false, true] {
+                let (view, delegate) = watching()
+                view.startOver(grid: try XCTUnwrap(TerminalGridSize(cols: 100, rows: 12)))
+                view.feed(data: Data((1...300).map { "line \($0)" }.joined(separator: "\r\n").utf8))
+                view.beginPinch(at: .zero)
+                view.pinchText(by: 1.5, isLast: true)
+                view.endPinch()
+                XCTAssertEqual(view.gridFit, .custom)
+                view.presentedScrollRows = 100
+                var turns = 0
+                let turn = {
+                    delegate.onScroll = nil
+                    delegate.onZoom = nil
+                    turns += 1
+                    if isNewSession { view.startOver(grid: other) } else { view.fixedGrid = other }
+                    view.gridFit = .wholeHeight
+                }
+                if way % 2 == 0 { delegate.onZoom = { _ in turn() } } else { delegate.onScroll = turn }
+                if way < 2 { view.toggleWholeWidth() } else { view.gridFit = .wholeWidth }
+                XCTAssertEqual(turns, 1, "it has not heard of it")
+                XCTAssertEqual(view.fixedGrid, other)
+                XCTAssertEqual(view.gridFit, .wholeHeight, "way \(way), new session: \(isNewSession)")
+                XCTAssertEqual(view.gridWindow?.grid, other)
+                XCTAssertEqual(view.zoom, 1, "20 rows have room in the size of the theme")
+                // Whatever the order, what the host has heard last is what there is.
+                XCTAssertEqual(delegate.zooms.last, view.zoom)
+                XCTAssertEqual(delegate.scrollPositions.last, view.scrollPosition)
+            }
+        }
+    }
+
+    /// The rest of a movement is not for another grid of the same session either.
+    func testAMovementEndsWithTheGrid() throws {
+        let (view, delegate) = watching()
+        view.feed(data: Data(String(repeating: "x\r\n", count: 100).utf8))
+        view.presentedScrollRows = 2
+        delegate.onScroll = {
+            delegate.onScroll = nil
+            view.fixedGrid = TerminalGridSize(cols: 200, rows: 90)
+        }
+        let start = CGPoint(x: 0, y: 200)
+        view.move(by: CGPoint(x: 30, y: start.y), at: .zero)
+        XCTAssertNil(delegate.onScroll, "it has not heard of it")
+        XCTAssertEqual(view.gridWindow?.offset.x, 0)
+    }
+
     /// The host hears of the zoom before it hears of the checkpoint.
     func testStartingOverEndsTheNewsOfACheckpoint() throws {
         let saved = try TakoCore(cols: 300, rows: 90).checkpointExport(flags: 0, maxBytes: 1 << 20)
@@ -206,6 +276,17 @@ extension TakoTerminalViewTests {
         XCTAssertNil(delegate.onZoom, "it has not heard of it")
         XCTAssertEqual([view.cols, view.rows], [60, 20])
         XCTAssertEqual([view.core.cols(), view.core.rows()], [60, 20])
+
+        // And a place in it.
+        delegate.onZoom = { view in
+            delegate.onZoom = nil
+            view.fixedGrid = TerminalGridSize(cols: 200, rows: 60)
+            view.move(by: CGPoint(x: 50, y: 0), at: .zero)
+        }
+        view.startOver(grid: grid)
+        XCTAssertNil(delegate.onZoom, "it has not heard of it")
+        XCTAssertEqual(view.fixedGrid?.cols, 200)
+        XCTAssertEqual(view.gridWindow?.offset.x, 50)
     }
 }
 #endif

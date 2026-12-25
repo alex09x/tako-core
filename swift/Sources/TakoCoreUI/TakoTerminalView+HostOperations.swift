@@ -64,15 +64,14 @@ extension TakoTerminalView {
     /// does not.
     public var scrollPosition: Double {
         get {
-            let rows = presentedScrollRows, length = scrollbackLength
-            return length == 0 ? 1 : 1 - Double(rows) / Double(length)
+            let rows = presentedScrollRows, length = hiddenRows
+            // Output between the two questions can have made it more than there is.
+            return length == 0 ? 1 : min(max(1 - Double(rows) / Double(length), 0), 1)
         }
         set {
-            cancelKineticScroll()
-            subCellScroll.clear()
-            core.setScrollPosition(position: newValue)
+            guard newValue.isFinite else { return }
+            scrollToOffset(Int(((1 - min(max(newValue, 0), 1)) * Double(hiddenRows)).rounded()))
             lastReportedScrollPosition = scrollPosition
-            setNeedsDisplay()
         }
     }
 
@@ -86,7 +85,9 @@ extension TakoTerminalView {
 
     public func scrollViewportUp(lines: Int = 1) {
         subCellScroll.clear()
-        core.scrollViewportUp(lines: UInt32(max(lines, 1)))
+        // The oldest lines can be in the room above the grid already.
+        let lines = min(max(lines, 1), max(hiddenRows - viewportOffset, 0))
+        if lines > 0 { core.scrollViewportUp(lines: UInt32(lines)) }
         setNeedsDisplay()
     }
 
@@ -98,6 +99,7 @@ extension TakoTerminalView {
 
     public func scrollViewportToBottom() {
         cancelKineticScroll()
+        subCellScroll.clear()
         core.scrollViewportBottom()
         setNeedsDisplay()
     }
@@ -105,10 +107,7 @@ extension TakoTerminalView {
     public func scrollToOffset(_ offset: Int) {
         cancelKineticScroll()
         subCellScroll.clear()
-        core.scrollViewportBottom()
-        if offset > 0 {
-            core.scrollViewportUp(lines: UInt32(offset))
-        }
+        core.scrollViewport(from: viewportOffset, to: min(offset, hiddenRows))
         setNeedsDisplay()
     }
 

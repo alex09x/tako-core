@@ -44,7 +44,8 @@ public protocol TakoTerminalViewDelegate: AnyObject {
     /// The shell reported its working directory (OSC 7).
     func terminalView(_ view: TakoTerminalView, didChangeWorkingDirectory url: String)
 
-    /// The viewport moved, as a fraction: 0 is the oldest retained line, 1 is the live screen.
+    /// The place in the history has changed, as a fraction: 0 is the oldest retained line, 1 is the live screen.
+    /// It also does when the history gets longer or shorter, or the view higher or lower.
     func terminalView(_ view: TakoTerminalView, didScrollTo position: Double)
 
     /// Screen content changed.

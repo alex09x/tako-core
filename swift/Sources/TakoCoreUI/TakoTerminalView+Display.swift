@@ -82,11 +82,12 @@ extension TakoTerminalView {
     }
 
     func applyOrderedResize(cols appliedCols: Int, rows appliedRows: Int) {
-        // Nothing gets lost by that: `startOver` always tells the size anew.
-        if fixedGrid == nil, !parserCoordinator.isCutOff(.everything) {
-            delegate?.terminalView(self, didResizeCols: appliedCols, rows: appliedRows)
-        }
         setNeedsDisplay()
+        // Nothing gets lost by that: `startOver` always tells the size anew.
+        guard fixedGrid == nil, !parserCoordinator.isCutOff(.everything) else { return }
+        delegate?.terminalView(self, didResizeCols: appliedCols, rows: appliedRows)
+        // Rows have come from the history or gone there.
+        notifyScrollPositionIfChanged()
     }
 
     func flushPendingResizeForTesting() {
@@ -129,7 +130,6 @@ extension TakoTerminalView {
         let size = CGSize(width: max(bounds.width, cell.width * CGFloat(snapshot.cols)),
                           height: max(bounds.height, cell.height * CGFloat(rows)))
         context.saveGState()
-        if let clip = historyClip { context.clip(to: CGRect(x: 0, y: 0, width: bounds.width, height: clip)) }
         context.translateBy(x: gridOrigin.x, y: size.height + gridOrigin.y + historyShift)
         context.scaleBy(x: 1, y: -1)
 

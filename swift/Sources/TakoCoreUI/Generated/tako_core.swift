@@ -1583,6 +1583,17 @@ public protocol TakoCoreProtocol: AnyObject, Sendable {
     func renderFrameOverscan(rowsBelow: UInt32)  -> FfiRenderFrameOverscan
 
     /**
+     * A picture that is higher than the terminal, for a view with more room: it
+     * begins `rows_above` rows above the viewport, or as many as the history has
+     * there. In the snapshot, `rows` has these rows too, and the selection and the
+     * images count from the top of the picture. So do the cursor and the damaged
+     * rows while `viewport_offset`, that of the terminal, is 0. Scrolled back they
+     * are rows of the live screen as in `render_frame`. A full history keeps what
+     * somebody reads there, as it does in the viewport.
+     */
+    func renderFrameTaller(rowsAbove: UInt32, rowsBelow: UInt32)  -> FfiRenderFrameOverscan
+
+    /**
      * Where the viewport sits as a fraction (0 oldest, 1 live).
      */
     func scrollPosition()  -> Double
@@ -1683,6 +1694,11 @@ public protocol TakoCoreProtocol: AnyObject, Sendable {
     func extendSelection(row: UInt32, col: UInt32)
 
     /**
+     * `extend_selection` in the same picture.
+     */
+    func extendSelectionAbove(rowsAbove: UInt32, row: UInt32, col: UInt32)
+
+    /**
      * Whether a selection is currently active.
      */
     func hasSelection()  -> Bool
@@ -1711,6 +1727,12 @@ public protocol TakoCoreProtocol: AnyObject, Sendable {
      * Begins a new selection at `(row, col)` in the given mode.
      */
     func startSelection(row: UInt32, col: UInt32, mode: FfiSelectionMode)
+
+    /**
+     * `start_selection` in a picture of `render_frame_taller`, which begins
+     * `rows_above` rows above the viewport.
+     */
+    func startSelectionAbove(rowsAbove: UInt32, row: UInt32, col: UInt32, mode: FfiSelectionMode)
 
     /**
      * Everything the terminal holds as plain text.
@@ -2545,6 +2567,26 @@ open func renderFrameOverscan(rowsBelow: UInt32) -> FfiRenderFrameOverscan  {
 }
 
     /**
+     * A picture that is higher than the terminal, for a view with more room: it
+     * begins `rows_above` rows above the viewport, or as many as the history has
+     * there. In the snapshot, `rows` has these rows too, and the selection and the
+     * images count from the top of the picture. So do the cursor and the damaged
+     * rows while `viewport_offset`, that of the terminal, is 0. Scrolled back they
+     * are rows of the live screen as in `render_frame`. A full history keeps what
+     * somebody reads there, as it does in the viewport.
+     */
+open func renderFrameTaller(rowsAbove: UInt32, rowsBelow: UInt32) -> FfiRenderFrameOverscan  {
+    return try!  FfiConverterTypeFfiRenderFrameOverscan_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_takocore_render_frame_taller(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(rowsAbove),
+        FfiConverterUInt32.lower(rowsBelow),uniffiCallStatus
+    )
+})
+}
+
+    /**
      * Where the viewport sits as a fraction (0 oldest, 1 live).
      */
 open func scrollPosition() -> Double  {
@@ -2793,6 +2835,20 @@ open func extendSelection(row: UInt32, col: UInt32)  {try! rustCall() {
 }
 
     /**
+     * `extend_selection` in the same picture.
+     */
+open func extendSelectionAbove(rowsAbove: UInt32, row: UInt32, col: UInt32)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_takocore_extend_selection_above(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(rowsAbove),
+        FfiConverterUInt32.lower(row),
+        FfiConverterUInt32.lower(col),uniffiCallStatus
+    )
+}
+}
+
+    /**
      * Whether a selection is currently active.
      */
 open func hasSelection() -> Bool  {
@@ -2861,6 +2917,22 @@ open func startSelection(row: UInt32, col: UInt32, mode: FfiSelectionMode)  {try
         uniffiCallStatus in
     uniffi_tako_core_fn_method_takocore_start_selection(
             self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(row),
+        FfiConverterUInt32.lower(col),
+        FfiConverterTypeFfiSelectionMode_lower(mode),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * `start_selection` in a picture of `render_frame_taller`, which begins
+     * `rows_above` rows above the viewport.
+     */
+open func startSelectionAbove(rowsAbove: UInt32, row: UInt32, col: UInt32, mode: FfiSelectionMode)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_tako_core_fn_method_takocore_start_selection_above(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(rowsAbove),
         FfiConverterUInt32.lower(row),
         FfiConverterUInt32.lower(col),
         FfiConverterTypeFfiSelectionMode_lower(mode),uniffiCallStatus
@@ -10443,6 +10515,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_tako_core_checksum_method_takocore_render_frame_overscan() != 37310) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tako_core_checksum_method_takocore_render_frame_taller() != 63370) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tako_core_checksum_method_takocore_scroll_position() != 55535) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10503,6 +10578,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_tako_core_checksum_method_takocore_extend_selection() != 58604) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tako_core_checksum_method_takocore_extend_selection_above() != 6742) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tako_core_checksum_method_takocore_has_selection() != 51627) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10519,6 +10597,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tako_core_checksum_method_takocore_start_selection() != 18898) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tako_core_checksum_method_takocore_start_selection_above() != 57359) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tako_core_checksum_method_takocore_buffer_text() != 24420) {

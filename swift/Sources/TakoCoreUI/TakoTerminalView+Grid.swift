@@ -38,6 +38,12 @@ extension TakoTerminalView {
         core.clearSelection()
         // A full reset takes the history along.
         enqueue(data: Data("\u{1b}c".utf8))
+        if var window = gridWindow {
+            _ = window.move(by: CGPoint(x: -window.offset.x, y: -window.offset.y))
+            gridWindow = window
+        }
+        setNeedsDisplay()
+        // Last, because the host hears of it and can start over once more then.
         if grid != fixedGrid {
             fixedGrid = grid
         } else if let grid {
@@ -45,11 +51,6 @@ extension TakoTerminalView {
         } else {
             fitToBounds()
         }
-        if var window = gridWindow {
-            _ = window.move(by: CGPoint(x: -window.offset.x, y: -window.offset.y))
-            gridWindow = window
-        }
-        setNeedsDisplay()
     }
 
     /// Between the whole width and the size before, as with a double tap. Without
@@ -79,6 +80,8 @@ extension TakoTerminalView {
         guard let fixedGrid else {
             gridWindow = nil
             draw(with: themeMetrics)
+            // The size of the theme again, which the host knows by itself.
+            lastReportedZoom = zoom
             fitToBounds()
             return
         }
@@ -130,14 +133,21 @@ extension TakoTerminalView {
         if isNew { window.reveal(row: Int(core.cursorRow()), col: 0) }
         gridWindow = window
         draw(withColumnOf: width)
+        settleHistory()
+        notifyGeometryIfChanged()
+    }
+
+    /// The last thing that another size of the view or of the text does. The host can
+    /// turn to another session or grid when it hears of the one, and then hears of
+    /// the other as it is there.
+    private func notifyGeometryIfChanged() {
+        notifyScrollPositionIfChanged()
+        notifyZoomIfChanged()
     }
 
     private func draw(withColumnOf width: Int) {
-        guard width != columnWidth || renderer.metrics.cellHeight != gridScale.cell(width).height else {
-            return setNeedsDisplay()
-        }
-        draw(with: .init(themeMetrics, cell: gridScale.cell(width)))
-        delegate?.terminalViewDidZoom(self)
+        let isNew = width != columnWidth || renderer.metrics.cellHeight != gridScale.cell(width).height
+        if isNew { draw(with: .init(themeMetrics, cell: gridScale.cell(width))) } else { setNeedsDisplay() }
     }
 
     private func draw(with metrics: TerminalRenderer.Metrics) {
@@ -158,15 +168,11 @@ extension TakoTerminalView {
 
     // MARK: - Places
 
-    /// The row and the column below a point, or the nearest ones. In the history a
-    /// row can be one that is drawn below the grid.
+    /// The row and the column of the grid below a point, or the nearest ones, for a
+    /// program that wants to know.
     func cell(at point: CGPoint) -> (row: Int, col: Int) {
-        let offset = gridWindow?.offset ?? .zero, shift = historyShift
-        let y = min(point.y, (historyClip ?? bounds.height) - 1)
-        let col = Int((point.x + offset.x) / renderer.metrics.cellWidth)
-        let row = Int((y + offset.y - shift) / renderer.metrics.cellHeight)
-        let last = viewportOffset > 0 ? rows + 1 : rows - 1
-        return (min(max(row, 0), last), min(max(col, 0), cols - 1))
+        let (row, col) = pictureCell(at: point)
+        return (min(max(row - rowsAbove, 0), rows - 1), col)
     }
 
     /// Where the grid is drawn, in whole pixels.
@@ -185,8 +191,11 @@ extension TakoTerminalView {
     func move(by way: CGPoint, at point: CGPoint) {
         let isProgram = scrollsProgram
         var way = way
+        let session = cutCount, grid = fixedGrid
         if way.y > 0, !isProgram { way.y = -moveHistory(by: -way.y) }
-        // Not before: the host has heard of the history and can have changed it.
+        // The host has heard of the history. The rest is not for another session or
+        // another grid.
+        guard cutCount == session, fixedGrid == grid else { return }
         var rest = way
         if var window = gridWindow {
             rest = window.move(by: way)
@@ -224,11 +233,24 @@ extension TakoTerminalView {
 extension TakoTerminalView {
     // MARK: - Two fingers
 
+    /// A place in the lines, for a change of the size of the text: its column, and its
+    /// row counted from the end of the live screen.
+    struct Anchor: Equatable {
+        var col: CGFloat = 0
+        var fromEnd: CGFloat = 0
+    }
+
+    func anchor(at point: CGPoint) -> Anchor {
+        let cell = CGSize(width: renderer.metrics.cellWidth, height: renderer.metrics.cellHeight)
+        return Anchor(col: (point.x + (gridWindow?.offset.x ?? 0)) / cell.width,
+                      fromEnd: (lowerEnd - point.y) / cell.height)
+    }
+
     struct Pinch {
         /// The width of a column when the fingers came down.
         let start: CGFloat
-        /// The place of the grid that stays between them.
-        let place: CGPoint
+        /// The place that stays between them.
+        let place: Anchor
         var point: CGPoint
     }
 
@@ -250,10 +272,10 @@ extension TakoTerminalView {
 
     private func zoomToggle(at point: CGPoint) {
         guard let fixedGrid, let window = gridWindow else { return }
+        let place = anchor(at: point)
         cancelKineticScroll()
         let scale = gridScale
         let whole = scale.wholeWidth(fixedGrid, in: bounds.size)
-        let place = window.place(at: point)
         let fit: GridFit, width: Int
         if columnWidth != whole {
             sizeBefore = (gridFit, window.cell)
@@ -265,24 +287,30 @@ extension TakoTerminalView {
             // Text that is as large as that already grows to the size of the theme.
             (fit, width) = wanted > whole ? (before.fit, wanted) : (.custom, scale.fullWidth)
         }
+        chosenFit = fit
         zoomTo(width: width, keeping: place, at: point)
-        gridFit = fit
     }
 
-    private func zoomTo(width: Int, keeping place: CGPoint, at point: CGPoint) {
+    /// Goes with a `chosenFit`: the host can choose another one when it hears of this.
+    private func zoomTo(width: Int, keeping place: Anchor, at point: CGPoint) {
         guard var window = gridWindow else { return }
-        window.resize(cell: gridScale.cell(width), keeping: place, at: point)
+        let row = CGFloat(rows) + presentedScrollRows - place.fromEnd
+        window.resize(cell: gridScale.cell(width), keeping: CGPoint(x: place.col, y: row), at: point)
         gridWindow = window
         draw(withColumnOf: width)
+        // A window that is lower than the view does not move. The history does, but
+        // whoever sees the live screen goes on seeing it.
+        if presentedScrollRows > 0 {
+            _ = shiftHistory(by: point.y - (lowerEnd - place.fromEnd * renderer.metrics.cellHeight))
+        }
+        settleHistory()
+        notifyGeometryIfChanged()
     }
 
     @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
         switch gesture.state {
         case .began:
-            guard let window = gridWindow else { return }
-            cancelKineticScroll()
-            let point = gesture.location(in: self)
-            pinch = Pinch(start: renderer.metrics.cellWidth, place: window.place(at: point), point: point)
+            beginPinch(at: gesture.location(in: self))
         case .changed:
             // With the first finger gone the point would jump to the other one.
             if gesture.numberOfTouches > 1 { pinch?.point = gesture.location(in: self) }
@@ -295,6 +323,12 @@ extension TakoTerminalView {
         }
     }
 
+    func beginPinch(at point: CGPoint) {
+        guard gridWindow != nil else { return }
+        cancelKineticScroll()
+        pinch = Pinch(start: renderer.metrics.cellWidth, place: anchor(at: point), point: point)
+    }
+
     /// The picture grows with the fingers. The text is drawn anew when that
     /// begins to show, and at the end.
     func pinchText(by factor: CGFloat, isLast: Bool) {
@@ -304,14 +338,14 @@ extension TakoTerminalView {
         let wanted = min(max(pinch.start * factor * pixels, CGFloat(choices.lowerBound)), CGFloat(choices.upperBound))
         let stretch = wanted / (window.cell.width * pixels)
         if isLast || !(0.8...1.25).contains(stretch) {
-            gridFit = .custom
+            chosenFit = .custom
             zoomTo(width: Int(wanted.rounded()), keeping: pinch.place, at: pinch.point)
         }
         // The host has heard of it and can have changed the grid, which ends this.
         guard self.pinch != nil, let window = gridWindow else { return }
         let rest = isLast ? 1 : wanted / (window.cell.width * pixels)
-        let drawn = CGPoint(x: pinch.place.x * window.cell.width - window.offset.x,
-                            y: pinch.place.y * window.cell.height - window.offset.y)
+        let drawn = CGPoint(x: pinch.place.col * window.cell.width - window.offset.x,
+                            y: lowerEnd - pinch.place.fromEnd * window.cell.height)
         stretchPicture(by: rest, around: drawn, to: isLast ? drawn : pinch.point)
     }
 

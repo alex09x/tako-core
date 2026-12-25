@@ -20,9 +20,6 @@ extension MetalTerminalRenderer {
         case (.displayP3, .displayEncoded): uniform._pad = 2
         case (.displayP3, .linear): uniform._pad = 3
         }
-        if let clipBottom, clipBottom > 0, clipBottom < Int(viewport.drawableHeight) {
-            encoder.setScissorRect(MTLScissorRect(x: 0, y: 0, width: Int(viewport.drawableWidth), height: clipBottom))
-        }
         for pass in Self.passOrder where !planner.isEmpty(pass) {
             switch pass {
             case .background:

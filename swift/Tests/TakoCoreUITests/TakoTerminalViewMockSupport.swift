@@ -78,6 +78,7 @@ final class MockTerminalViewDelegate: TakoTerminalViewDelegate {
     var onModifiersUsed: (() -> Void)?
     var onPasteOffer: (() -> Void)?
     var onContentChange: (() -> Void)?
+    var onScroll: (() -> Void)?
     var onZoom: ((TakoTerminalView) -> Void)?
 
     func terminalView(_ view: TakoTerminalView, sendInputData data: Data) {
@@ -91,7 +92,12 @@ final class MockTerminalViewDelegate: TakoTerminalViewDelegate {
     func terminalView(_ view: TakoTerminalView, didRestoreCheckpoint restore: TerminalCheckpointRestore) { restores += 1 }
     func terminalView(_ view: TakoTerminalView, didDropOverflowedReplies count: UInt32) { onOverflow?() }
     func terminalView(_ view: TakoTerminalView, didUpdateProgramStatus event: TerminalProgramStatusEvent) { statusUpdates += 1 }
-    func terminalViewDidZoom(_ view: TakoTerminalView) { onZoom?(view) }
+    /// The size of the text each time that the host has heard of it.
+    var zooms: [CGFloat] = []
+    func terminalViewDidZoom(_ view: TakoTerminalView) {
+        zooms.append(view.zoom)
+        onZoom?(view)
+    }
 
     func terminalView(_ view: TakoTerminalView, sendDeviceReplyData data: Data) {
         deviceReplyDataReceived.append(data)
@@ -150,6 +156,7 @@ final class MockTerminalViewDelegate: TakoTerminalViewDelegate {
 
     func terminalView(_ view: TakoTerminalView, didScrollTo position: Double) {
         scrollPositions.append(position)
+        onScroll?()
     }
 
     func terminalViewDidChangeContent(_ view: TakoTerminalView) {

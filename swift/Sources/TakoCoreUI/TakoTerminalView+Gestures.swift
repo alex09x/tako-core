@@ -72,7 +72,7 @@ extension TakoTerminalView {
             direction: direction,
             modes: scrollModes,
             touchCol: col,
-            touchRow: min(row, rows - 1),
+            touchRow: row,
             core: core
         ))
     }
@@ -101,17 +101,17 @@ extension TakoTerminalView {
         let point = gesture.location(in: self)
         guard renderer.metrics.cellWidth > 0, renderer.metrics.cellHeight > 0 else { return }
 
-        let (row, col) = cell(at: point)
+        let (row, col) = pictureCell(at: point), above = UInt32(rowsAbove)
 
         switch gesture.state {
         case .began:
             cancelKineticScroll()
             isSelecting = true
-            core.startSelection(row: UInt32(row), col: UInt32(col), mode: .linear)
+            core.startSelectionAbove(rowsAbove: above, row: UInt32(row), col: UInt32(col), mode: .linear)
             setNeedsDisplay()
         case .changed:
             if isSelecting {
-                core.extendSelection(row: UInt32(row), col: UInt32(col))
+                core.extendSelectionAbove(rowsAbove: above, row: UInt32(row), col: UInt32(col))
                 setNeedsDisplay()
             }
         case .ended:
@@ -270,7 +270,7 @@ extension TakoTerminalView {
         case .scrollViewportUp(let l):
             scrollViewportUp(lines: l)
             notifyScrollPositionIfChanged()
-            if viewportOffset >= scrollbackLength {
+            if viewportOffset >= hiddenRows {
                 stopVertically()
                 return false
             }

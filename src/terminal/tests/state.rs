@@ -132,6 +132,7 @@ fn state(t: &Terminal) -> Vec<(&'static str, String)> {
         // What `history` writes back.
         charsets_designated: _,
         // Of the host and its reader.
+        rows_above: _,
         selection: _,
         response: _,
         default_cursor_style: _,

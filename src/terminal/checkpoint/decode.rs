@@ -237,6 +237,7 @@ pub fn import_traced_reserving(
         last_cwd: commands.last_cwd,
         input_start: commands.input_start,
         viewport_offset,
+        rows_above: 0,
         dcs,
         dcs_buf,
         default_fg,

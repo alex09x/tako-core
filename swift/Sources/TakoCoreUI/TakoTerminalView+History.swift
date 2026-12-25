@@ -17,7 +17,30 @@ import UIKit
 /// it is asked for the next one further back, and the picture is drawn a part of a
 /// row higher. That uncovers the lower edge, which rows from below the viewport
 /// fill (`SubCellScrollAccumulator`).
+///
+/// A `fixedGrid` can be lower than the view. The history fills the room above it, as
+/// if the terminal was higher.
 extension TakoTerminalView {
+    /// The rows that a `fixedGrid` leaves free in the view.
+    private var room: Int {
+        guard fixedGrid != nil, renderer.metrics.cellHeight > 0 else { return 0 }
+        return max(Int(bounds.height / renderer.metrics.cellHeight + 1e-6) - rows, 0)
+    }
+
+    /// The rows of the history that are there, above the grid. Output that comes
+    /// between the two questions can have moved the viewport further.
+    var rowsAbove: Int { min(room, max(scrollbackLength - viewportOffset, 0)) }
+
+    /// The rows that one has to scroll to see the oldest line.
+    var hiddenRows: Int { max(scrollbackLength - room, 0) }
+
+    /// More room, or less history: the oldest line is never below the top of the
+    /// view. Whoever calls this tells the host.
+    func settleHistory() {
+        let beyond = presentedScrollRows - CGFloat(hiddenRows)
+        if beyond > 0 { _ = shiftHistory(by: -beyond * renderer.metrics.cellHeight) }
+    }
+
     /// How far the terminal is scrolled back, in rows above the live screen, which
     /// is 0. `viewportOffset` is the same without the part of a row.
     public var presentedScrollRows: CGFloat {
@@ -37,21 +60,22 @@ extension TakoTerminalView {
     /// Scrolls back by `way` points, or forward if it is negative, and returns what
     /// was left at the oldest line or at the live screen.
     func moveHistory(by way: CGFloat) -> CGFloat {
+        let rest = shiftHistory(by: way)
+        notifyScrollPositionIfChanged()
+        return rest
+    }
+
+    /// The same without a word to the host, for a change that is not complete yet.
+    func shiftHistory(by way: CGFloat) -> CGFloat {
         let height = renderer.metrics.cellHeight
         guard height > 0, way.isFinite, way != 0 else { return 0 }
         let offset = viewportOffset, place = presentedRows(at: offset)
         let wanted = place + way / height
-        var reached = min(max(wanted, 0), CGFloat(scrollbackLength))
+        var reached = min(max(wanted, 0), CGFloat(hiddenRows))
         // Parts that add up to a row.
         if abs(reached - reached.rounded()) < 1e-6 { reached = reached.rounded() }
-        // By rows and not to one: output that comes just now moves it as well.
-        let rows = subCellScroll.present(rows: reached) - offset
-        if rows > 0 { core.scrollViewportUp(lines: UInt32(rows)) }
-        if rows < 0 { core.scrollViewportDown(lines: UInt32(-rows)) }
-        if reached != place {
-            setNeedsDisplay()
-            notifyScrollPositionIfChanged()
-        }
+        core.scrollViewport(from: offset, to: subCellScroll.present(rows: reached))
+        if reached != place { setNeedsDisplay() }
         return (wanted - reached) * height
     }
 
@@ -65,21 +89,28 @@ extension TakoTerminalView {
     func currentRenderFrame() -> FfiRenderFrame {
         frameFetchCount += 1
         frameOverscanRows = 0
-        guard viewportOffset > 0 else { return core.renderFrame() }
-        // One for the shift, and one for the rest of the view below the grid.
-        let frame = core.renderFrameOverscan(rowsBelow: 2)
+        let above = rowsAbove, isBack = viewportOffset > 0
+        guard isBack || above > 0 else { return core.renderFrame() }
+        // Below, one for the shift and one for the rest of the view.
+        let frame = core.renderFrameTaller(rowsAbove: UInt32(above), rowsBelow: isBack ? 2 : 0)
         frameOverscanRows = Int(frame.overscanRows)
         return FfiRenderFrame(snapshot: frame.snapshot, packedCells: frame.packedCells,
                               epoch: frame.epoch, graphemes: frame.graphemes)
     }
 
-    /// Where the grid ends if there is much room below it. In less than a row, the
-    /// rows from below go on to the edge of the view.
-    var historyClip: CGFloat? {
-        guard frameOverscanRows > 0 else { return nil }
-        let height = renderer.metrics.cellHeight
-        let bottom = gridOrigin.y + CGFloat(rows) * height
-        return bounds.height - bottom >= height ? bottom : nil
+    /// The row and the column of the picture below a point, or the nearest ones. It
+    /// begins `rowsAbove` rows above the grid, and in the history goes on below it.
+    func pictureCell(at point: CGPoint) -> (row: Int, col: Int) {
+        let offset = gridWindow?.offset ?? .zero
+        let col = Int((point.x + offset.x) / renderer.metrics.cellWidth)
+        let row = Int((point.y + offset.y - historyShift) / renderer.metrics.cellHeight)
+        let last = rowsAbove + rows + (viewportOffset > 0 ? 1 : -1)
+        return (min(max(row, 0), last), min(max(col, 0), cols - 1))
+    }
+
+    /// Where the live screen ends, in points from the top of the view.
+    var lowerEnd: CGFloat {
+        (CGFloat(rowsAbove + rows) + presentedScrollRows) * renderer.metrics.cellHeight - (gridWindow?.offset.y ?? 0)
     }
 
     /// Fast enough for the display of a phone that draws 120 pictures a second, as

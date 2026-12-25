@@ -100,9 +100,16 @@ public class TakoTerminalView: UIView, UIKeyInput {
     }
     /// How a `fixedGrid` is fitted. It becomes `.custom` when the user changes
     /// the size of the text.
-    public var gridFit: GridFit = .wholeHeight {
-        didSet { if gridFit != oldValue { fitGrid() } }
+    public var gridFit: GridFit {
+        get { chosenFit }
+        set {
+            guard newValue != chosenFit else { return }
+            chosenFit = newValue
+            fitGrid()
+        }
     }
+    /// `gridFit`, for whoever gives the text its size as well.
+    var chosenFit = GridFit.wholeHeight
     var gridWindow: GridWindow?
     /// Where `toggleWholeWidth()` goes back to.
     var sizeBefore: (fit: GridFit, cell: CGSize)?
@@ -182,6 +189,7 @@ public class TakoTerminalView: UIView, UIKeyInput {
     var editMenuInteractionDelegateStorage: Any?
 
     var lastReportedScrollPosition: Double = 1
+    var lastReportedZoom: CGFloat = 1
     let presentationClock = TerminalPresentationClock()
     public var presentationCadence: TerminalPresentationCadence { presentationClock.cadence }
 
