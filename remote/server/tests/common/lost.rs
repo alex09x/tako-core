@@ -161,9 +161,10 @@ fn a_long_break_is_told_below_the_cursor() {
 fn a_short_break_leaves_no_trace() {
     let (desk, f) = (Fixture::new(), host(FULL));
     let (mut p, _) = client(&desk, &f, "remote attach box one --reconnect", "*");
-    // Its echo shows that the client has got everything up to here.
-    p.input(1, b"a");
-    p.output(1, "a");
+    // Its echo shows that the client has got everything up to here. The letter
+    // is not in the picture, of which a part can still be on its way.
+    p.input(1, b"z");
+    p.output(1, "z");
     for _ in 0..10 {
         let start = Instant::now();
         cut(&f, "");
