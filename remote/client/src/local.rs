@@ -9,7 +9,7 @@ use super::wire::{Result, error, local as rt};
 use std::{
     io,
     os::unix::net::UnixStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -27,11 +27,19 @@ pub fn executable() -> Result<PathBuf> {
     if HOST.get().is_some() {
         return Ok(exe);
     }
-    let dir = exe.parent().ok_or("missing executable directory")?;
-    [dir.join("tako-server"), dir.join("../Helpers/tako-server")]
+    beside(&exe).ok_or("install tako-server beside the client".into())
+}
+
+/// The server that came with this client. macOS gives the path by which the
+/// client was started, which can be a link in a directory of its own.
+fn beside(client: &Path) -> Option<PathBuf> {
+    let real = client.canonicalize().ok();
+    [real.as_deref(), Some(client)]
         .into_iter()
-        .find(|p| p.is_file())
-        .ok_or("install tako-server beside the client".into())
+        .flatten()
+        .filter_map(Path::parent)
+        .flat_map(|dir| [dir.join("tako-server"), dir.join("../Helpers/tako-server")])
+        .find(|server| server.is_file())
 }
 
 pub fn connect(start: bool) -> Result<UnixStream> {
@@ -77,3 +85,7 @@ pub fn connect(start: bool) -> Result<UnixStream> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "local_tests.rs"]
+mod tests;
